@@ -1,10 +1,10 @@
 "use strict";
 const $ = selector => document.querySelector(selector);
-const script = $("#script"), BOTH = $("#both"), notice = $("#notice");
-const examples = ["欢迎回来。窗边那本书，我给你留在昨天那一页了。",
-  "等一下……这句你再说一遍，我刚才差点笑出声。",
+const script = $("#script"), generate = $("#generate"), notice = $("#notice");
+const examples = ["欢迎回来。窗边那本书，还翻在昨天那一页呢。",
+  "等一下……这句再说一遍，我刚才差点笑出声。",
   "周三下午三点半，场景 B 的第 12 个镜头换成 Live2D。"];
-const presets = [...document.querySelectorAll("#examples button")];
+const exampleButtons = [...document.querySelectorAll("#examples button")];
 let connected = false, running = false;
 
 function canvasSize(canvas) {
@@ -16,7 +16,7 @@ function canvasSize(canvas) {
   return {ctx, width, height};
 }
 
-// Decorative standing waves in the editor. The timelines below use PCM samples.
+// Decorative standing waves in the editor. The playback waveform uses PCM samples.
 function ribbon() {
   const {ctx, width, height} = canvasSize($("#ribbon"));
   const span = Math.min(490, width * .55), left = width - span;
@@ -41,8 +41,11 @@ function ribbon() {
 }
 new ResizeObserver(ribbon).observe($("#ribbon"));
 
-function draw(track) {
-  const {canvas, pcm, audio} = track;
+const canvas = $(".seek canvas"), audio = $("audio"), seek = $(".seek input");
+const play = $(".play"), save = $(".save"), error = $(".progress");
+let pcm, lastText;
+
+function draw() {
   const {ctx, width, height} = canvasSize(canvas);
   const color = getComputedStyle(canvas);
   const played = width * audio.currentTime / audio.duration || 0;
@@ -67,130 +70,62 @@ function clock(time) {
   return Math.floor(time / 60) + ":" + String(Math.floor(time % 60)).padStart(2, "0");
 }
 
-function track(key, name, variant, icon) {
-  const el = $("#track").content.firstElementChild.cloneNode(true);
-  el.classList.add(key);
-  el.setAttribute("aria-label", name);
-  const find = s => el.querySelector(s);
-  const audio = find("audio"), play = find(".play"), seek = find(".seek input");
-  const voice = find("select"), single = find(".single"), save = find(".save");
-  const t = {el, key, name, audio, play, seek, voice, single, save, canvas: find("canvas"),
-    progress: find(".progress"), caption: find(".caption"), file: find("input[type=file]"),
-    consent: find("input[type=checkbox]"), transcript: find("textarea")};
-  find("h3").textContent = name;
-  find(".avatar use").setAttribute("href", "#" + icon);
-  find(".variant").textContent = variant;
-  single.setAttribute("aria-label", "单独生成 " + name);
-  play.setAttribute("aria-label", "播放 " + name);
-  seek.setAttribute("aria-label", name + " 播放进度");
-  voice.setAttribute("aria-label", name + " 音色");
-  save.setAttribute("aria-label", "下载 " + name + " WAV");
-  save.title = "下载 WAV";
-  if (key === "kitten") {
-    voice.add(new Option("简体中文 · 预设声", "Chinese"));
-    voice.add(new Option("参考录音克隆", "clone"));
-  } else {
-    for (let sid = 3; sid <= 102; sid++) {
-      voice.add(new Option((sid < 58 ? "中文女声" : "中文男声") + " · " + sid, sid));
-    }
-    find(".clone").remove();
-  }
-  voice.onchange = () => {
-    if (key === "kitten") find(".clone").hidden = voice.value !== "clone";
-    t.progress.textContent = "";
-    update();
-  };
-  t.file.onchange = () => {
-    t.consent.checked = false;
-    t.progress.textContent = "";
-    update();
-  };
-  t.transcript.oninput = t.consent.onchange = () => {
-    t.progress.textContent = "";
-    update();
-  };
-  play.onclick = async () => {
-    if (!audio.paused) return audio.pause();
-    for (const other of tracks) if (other !== t) other.audio.pause();
-    try { await audio.play(); }
-    catch { t.progress.textContent = "浏览器未能播放音频，请下载 WAV 试听。"; }
-  };
-  audio.onplay = audio.onpause = () => {
-    play.querySelector("use").setAttribute("href", audio.paused ? "#play" : "#pause");
-    play.setAttribute("aria-label", (audio.paused ? "播放 " : "暂停 ") + name);
-  };
-  audio.ontimeupdate = () => {
-    const time = audio.currentTime;
-    seek.value = time;
-    seek.setAttribute("aria-valuetext", clock(time));
-    find(".position").textContent = clock(time);
-    draw(t);
-  };
-  seek.oninput = () => { audio.currentTime = Number(seek.value); };
-  single.onclick = () => generate([t]);
-  $("#tracks").append(el);
-  new ResizeObserver(() => draw(t)).observe(t.canvas);
-  return t;
-}
-
-const tracks = [
-  track("kitten", "KittenTTS 2", "1.7B · 中文 / 音色克隆", "cat"),
-  track("kokoro", "Kokoro", "82M · 中英双语 v1.1", "feather")
-];
-
-function settings(t) {
-  const options = {text: script.value.trim(), voice: t.voice.value};
-  if (options.voice === "clone") {
-    options.file = t.file.files[0];
-    options.transcript = t.transcript.value.trim();
-    options.consent = t.consent.checked;
-  }
-  return options;
-}
+new ResizeObserver(draw).observe(canvas);
+play.onclick = async () => {
+  if (!audio.paused) return audio.pause();
+  try { await audio.play(); }
+  catch { error.textContent = "浏览器未能播放音频，请下载 WAV 试听。"; }
+};
+audio.onplay = audio.onpause = () => {
+  play.querySelector("use").setAttribute("href", audio.paused ? "#play" : "#pause");
+  play.setAttribute("aria-label", (audio.paused ? "播放" : "暂停") + "艾斯特拉语音");
+};
+audio.ontimeupdate = () => {
+  seek.value = audio.currentTime;
+  seek.setAttribute("aria-valuetext", clock(audio.currentTime));
+  $(".position").textContent = clock(audio.currentTime);
+  draw();
+};
+seek.oninput = () => { audio.currentTime = Number(seek.value); };
 
 function update() {
   const text = script.value.trim();
   $("#counter").textContent = script.value.length + " / 120";
   $("#clearBtn").disabled = running || !script.value;
-  presets.forEach((button, i) => button.setAttribute("aria-pressed", text === examples[i]));
-  BOTH.disabled = !connected || running || !text;
-  for (const t of tracks) {
-    t.single.disabled = BOTH.disabled;
-    const current = settings(t);
-    const old = t.last;
-    const stale = old && Object.keys(current).some(k => current[k] !== old[k]);
-    t.caption.textContent = stale ? "上次结果 · " + old.label + "　" + old.text : "";
-  }
+  exampleButtons.forEach((button, i) => {
+    button.disabled = running;
+    button.setAttribute("aria-pressed", text === examples[i]);
+  });
+  script.disabled = running;
+  generate.disabled = !connected || running || !text;
+  $(".caption").textContent = lastText && lastText !== text ? "上次结果 · " + lastText : "";
 }
 
-async function display(t, response, options) {
+async function display(response, text) {
   if (!response.ok) throw new Error((await response.text()).slice(0, 150));
   const buffer = await response.arrayBuffer();
-  // Both adapters produce canonical mono PCM16 WAV through Python's wave writer.
+  // The local wave writer returns a 44-byte header followed by mono PCM16.
   const view = new DataView(buffer);
   const rate = view.getUint32(24, true);
   const duration = (buffer.byteLength - 44) / (2 * rate);
   const elapsed = Number(response.headers.get("X-Synthesis"));
-  const load = Number(response.headers.get("X-Load"));
   if (view.getUint32(0) !== 0x52494646 || !rate || !(duration > 0) || !elapsed)
     throw new Error("返回的 WAV 或计时数据不完整。");
-  t.pcm = new Int16Array(buffer, 44);
-  t.audio.pause();
+  pcm = new Int16Array(buffer, 44);
+  audio.pause();
   // Attenuate louder previews to about -24 dBFS RMS without changing the WAV.
   let energy = 0;
-  for (const value of t.pcm) energy += value * value;
-  t.audio.volume = Math.min(1, 2068 / Math.sqrt(energy / t.pcm.length));
-  if (t.url) URL.revokeObjectURL(t.url);
-  t.url = URL.createObjectURL(new Blob([buffer], {type: "audio/wav"}));
-  t.save.href = t.audio.src = t.url;
-  t.save.download = "DSS-" + t.key + "-" + options.voice + ".wav";
-  t.save.removeAttribute("aria-disabled");
-  t.seek.max = duration;
-  t.seek.value = 0;
-  t.play.disabled = t.seek.disabled = false;
-  t.el.querySelector(".position").textContent = "0:00";
-  t.el.querySelector(".duration").textContent = clock(duration);
-  const metrics = t.el.querySelectorAll("dd");
+  for (const value of pcm) energy += value * value;
+  audio.volume = Math.min(1, 2068 / Math.sqrt(energy / pcm.length));
+  if (audio.src) URL.revokeObjectURL(audio.src);
+  save.href = audio.src = URL.createObjectURL(new Blob([buffer], {type: "audio/wav"}));
+  save.removeAttribute("aria-disabled");
+  seek.max = duration;
+  seek.value = 0;
+  play.disabled = seek.disabled = false;
+  $(".position").textContent = "0:00";
+  $(".duration").textContent = clock(duration);
+  const metrics = document.querySelectorAll(".track dd");
   [duration, elapsed, elapsed / duration].forEach((value, i) => {
     metrics[i].textContent = value.toFixed(2);
     if (i !== 2) {
@@ -199,100 +134,114 @@ async function display(t, response, options) {
       metrics[i].append(unit);
     }
   });
-  t.last = options;
-  t.progress.textContent = "";
-  draw(t);
-  update();
-  return load;
+  lastText = text;
+  draw();
 }
 
-async function request(t) {
-  const input = settings(t);
-  const data = {model: t.key, text: input.text, voice: input.voice};
-  input.label = t.voice.selectedOptions[0].text;
-  if (input.voice === "clone") {
-    if (!input.file || !input.transcript || !input.consent)
-      throw new Error("请选择录音，填写逐字稿并确认有权使用该声音。");
-    if (input.file.size > 16 * 1024 * 1024) throw new Error("参考录音不能超过 16 MB。");
-    const reader = new FileReader();
-    data.audio = await new Promise((resolve, reject) => {
-      reader.onload = () => resolve(reader.result.split(",")[1]);
-      reader.onerror = () => reject(new Error("读取录音失败。"));
-      reader.readAsDataURL(input.file);
-    });
-    data.transcript = input.transcript;
-    data.consent = true;
-  }
-  const response = await fetch("/api/speech", {method: "POST",
-    headers: {"Content-Type": "application/json"}, body: JSON.stringify(data)});
-  return display(t, response, input);
-}
-
-async function generate(selected) {
-  if (running || !connected || !script.value.trim()) return;
+generate.onclick = async () => {
+  const text = script.value.trim();
+  if (running || !connected || !text) return;
   running = true;
-  const controls = document.querySelectorAll("#examples button, #script, select, .clone input, .clone textarea");
-  controls.forEach(el => el.disabled = true);
   update();
-  const status = [];
+  error.textContent = "";
+  $(".track").setAttribute("aria-busy", "true");
+  const started = Date.now();
+  const tick = () => { notice.textContent = "合成中 · " + Math.floor((Date.now() - started) / 1000) + " 秒"; };
+  tick();
+  const timer = setInterval(tick, 1000);
   try {
-    for (const t of selected) {
-      const started = Date.now();
-      const tick = () => { notice.textContent = t.name + " 合成中 · " + Math.floor((Date.now() - started) / 1000) + " 秒"; };
-      tick();
-      const timer = setInterval(tick, 1000);
-      t.progress.textContent = "";
-      t.el.setAttribute("aria-busy", "true");
-      try {
-        const load = await request(t);
-        status.push(t.name + (load > .05 ? " 载入 " + load.toFixed(1) + " 秒" : " 已生成"));
-      } catch (err) {
-        t.progress.textContent = err instanceof TypeError ? "本地连接中断，请检查启动窗口。" : err.message;
-        status.push(t.name + " 未生成");
-      } finally {
-        clearInterval(timer);
-        t.el.removeAttribute("aria-busy");
-      }
-    }
+    const response = await fetch("/api/speech", {method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({model: "kitten", voice: "estella", text})});
+    await display(response, text);
+    const load = Number(response.headers.get("X-Load"));
+    notice.textContent = load > .05 ? "已生成 · 模型载入 " + load.toFixed(1) + " 秒" : "已生成";
+  } catch (err) {
+    error.textContent = err instanceof TypeError ? "本地连接中断，请检查启动窗口。" : err.message;
+    notice.textContent = lastText ? "合成失败 · 已保留上次结果" : "合成失败";
   } finally {
+    clearInterval(timer);
+    $(".track").removeAttribute("aria-busy");
     running = false;
-    controls.forEach(el => el.disabled = false);
-    notice.textContent = status.join("　");
     update();
   }
-}
+};
 
 script.oninput = update;
-presets.forEach((button, i) => button.onclick = () => { script.value = examples[i]; update(); });
+exampleButtons.forEach((button, i) => button.onclick = () => { script.value = examples[i]; update(); });
 $("#clearBtn").onclick = () => { script.value = ""; update(); script.focus(); };
-BOTH.onclick = () => generate(tracks);
 $("#helpBtn").onclick = () => $("#helpDialog").showModal();
 $("#closeBtn").onclick = () => $("#helpDialog").close();
+
+function meter(id, percent, detail) {
+  const row = $(id), bar = row.querySelector("meter");
+  bar.hidden = !Number.isFinite(percent);
+  if (!bar.hidden) bar.value = percent;
+  row.querySelector("strong").textContent = bar.hidden ? "—" : percent.toFixed(1) + "%";
+  row.querySelector("span").textContent = detail;
+}
+
+const gib = bytes => (bytes / 2 ** 30).toFixed(2);
+function memory(id, data) {
+  if (!data) return meter(id, null, "不可用");
+  meter(id, 100 * data.used / data.total, gib(data.used) + " / " + gib(data.total) + " GiB");
+}
+
+async function monitor() {
+  if (!document.hidden) {
+    try {
+      const response = await fetch("/api/resources", {signal: AbortSignal.timeout(5000)});
+      if (!response.ok) throw new Error();
+      const {cpu, threads, ram, gpu, service} = await response.json();
+      meter("#cpu", cpu, threads + " 个逻辑处理器");
+      memory("#ram", ram);
+      meter("#gpu", gpu?.usage, gpu ? gpu.name.replace(/^NVIDIA GeForce | GPU$/g, "") : "不可用");
+      memory("#vram", gpu);
+      $("#serviceCpu").textContent = "CPU " + service.cpu.toFixed(1) + "%";
+      const size = service.ram < 2 ** 30 ? Math.round(service.ram / 2 ** 20) + " MiB" : gib(service.ram) + " GiB";
+      $("#serviceRam").textContent = "内存 " + size + " (" + (100 * service.ram / ram.total).toFixed(1) + "%)";
+      $("#live").textContent = "实时更新";
+      $("#live").className = "ok";
+    } catch {
+      for (const id of ["#cpu", "#ram", "#gpu", "#vram"]) meter(id, null, "—");
+      $("#serviceCpu").textContent = "CPU —";
+      $("#serviceRam").textContent = "内存 —";
+      $("#live").textContent = "读取失败，正在重试";
+      $("#live").className = "";
+    }
+  }
+  setTimeout(monitor, 500);
+}
 
 async function init() {
   script.value = examples[0];
   update();
+  if (location.protocol === "http:") monitor();
   try {
     const response = await fetch("/api/example");
+    if (!response.ok) {
+      $("#online").textContent = "声线不可用";
+      error.textContent = await response.text();
+      return;
+    }
     const example = await response.json();
+    if (script.value === examples[0]) script.value = example.text;
     examples[0] = example.text;
-    script.value = example.text;
-    await Promise.all(tracks.map(async t => {
-      try {
-        const sample = await fetch("/sample/" + t.key);
-        if (sample.ok) await display(t, sample, {text: example.text, voice: example.voices[t.key],
-          label: t.voice.options[0].text});
-      } catch {
-        t.progress.textContent = "示例无法读取，可以重新生成。";
-      }
-    }));
+    $("#reference").textContent = "参考录音 " + example.seconds.toFixed(2) + " 秒";
+    try {
+      const sample = await fetch("/sample/estella");
+      if (sample.ok) await display(sample, example.text);
+    } catch {
+      error.textContent = "示例无法读取，可以重新生成。";
+    }
     connected = true;
     $("#online").textContent = "本机 CPU";
     $("#online").className = "ok";
-    notice.textContent = tracks.every(t => t.last) ? "当前为本机预生成示例" : "首次生成需要加载模型";
+    notice.textContent = lastText ? "本机示例" : "首次生成需要加载模型";
   } catch {
     $("#online").textContent = "未连接";
     $("#offline").hidden = false;
+    $("#live").textContent = "未连接";
   }
   update();
 }

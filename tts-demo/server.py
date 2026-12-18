@@ -1,3 +1,4 @@
+import atexit
 import json
 import sys
 import threading
@@ -6,17 +7,49 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from speech import DEFAULTS, ROOT, SAMPLE, InvalidInput, synthesize
+import psutil
+import pynvml as nv
+
+from speech import ROOT, SAMPLE, VOICE, InvalidInput, reference, synthesize
 
 ADDRESS = ("127.0.0.1", 8726)
 HOST = "%s:%d" % ADDRESS
 URL = "http://" + HOST
 WEB = Path(__file__).with_name("web")
-EXAMPLE = {"text": SAMPLE, "voices": DEFAULTS}
+EXAMPLE = {"text": SAMPLE, "voice": VOICE}
 FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/studio.css": ("studio.css", "text/css"), "/studio.js": ("studio.js", "text/javascript"),
          "/font.css": ("font.css", "text/css"), "/OFL.txt": ("OFL.txt", "text/plain")}
 busy = threading.Lock()
+
+try:
+    nv.nvmlInit()
+    atexit.register(nv.nvmlShutdown)
+    gpu = nv.nvmlDeviceGetHandleByIndex(0)
+except (nv.NVMLError, OSError):
+    gpu = None
+
+
+def resources():
+    # Each HTTP request has its own thread. Sample both CPU counters over the same interval.
+    process = psutil.Process()
+    threads = psutil.cpu_count() or 1
+    process.cpu_percent()
+    cpu = psutil.cpu_percent(interval=.5)
+    share = round(process.cpu_percent() / threads, 1)
+    ram = psutil.virtual_memory()
+    result = {"cpu": cpu, "threads": threads, "ram": {"used": ram.total - ram.available, "total": ram.total},
+              "service": {"cpu": share, "ram": process.memory_info().rss}, "gpu": None}
+    if gpu is not None:
+        try:
+            # v2 reports driver reservations separately, matching nvidia-smi's memory.used.
+            vram = nv.nvmlDeviceGetMemoryInfo(gpu, version=nv.nvmlMemory_v2)
+            result["gpu"] = {"name": nv.nvmlDeviceGetName(gpu),
+                             "usage": nv.nvmlDeviceGetUtilizationRates(gpu).gpu,
+                             "used": vram.used, "total": vram.total}
+        except nv.NVMLError:
+            pass
+    return result
 
 
 class Studio(BaseHTTPRequestHandler):
@@ -47,14 +80,22 @@ class Studio(BaseHTTPRequestHandler):
         if self.path in FILES:
             name, mime = FILES[self.path]
             return self.reply(200, (WEB / name).read_bytes(), mime)
+        if self.path == "/api/resources":
+            return self.reply(200, json.dumps(resources()), "application/json")
         if self.path == "/api/example":
-            return self.reply(200, json.dumps(EXAMPLE), "application/json")
-        for key in DEFAULTS:
-            if self.path == "/sample/" + key:
-                base = ROOT / key
-                if base.with_suffix(".json").is_file() and base.with_suffix(".wav").is_file():
-                    times = json.loads(base.with_suffix(".json").read_text())
-                    return self.audio(base.with_suffix(".wav").read_bytes(), *times)
+            try:
+                _, _, seconds = reference()
+            except InvalidInput as error:
+                return self.reply(422, str(error))
+            return self.reply(200, json.dumps({**EXAMPLE, "seconds": seconds}), "application/json")
+        if self.path == "/sample/estella":
+            try:
+                reference()
+                times = json.loads((ROOT / "estella.json").read_text())
+                audio = (ROOT / "estella.wav").read_bytes()
+            except (OSError, ValueError):
+                return self.reply(404, "没有可用的本机示例。")
+            return self.audio(audio, *times)
         self.reply(404, "没有这个资源。")
 
     def do_POST(self):
@@ -65,8 +106,8 @@ class Studio(BaseHTTPRequestHandler):
         if self.headers.get_content_type() != "application/json":
             return self.reply(415, "请求格式有误。")
         size = self.headers.get("Content-Length", "")
-        if not size.isascii() or not size.isdecimal() or len(size) > 8 or int(size) > 23 * 1024 * 1024:
-            return self.reply(413, "参考录音不能超过 16 MB。")
+        if not size.isascii() or not size.isdecimal() or len(size) > 4 or int(size) > 4096:
+            return self.reply(413, "试听台词过长。")
         try:
             data = json.loads(self.rfile.read(int(size)))
             if not isinstance(data, dict):
@@ -94,7 +135,7 @@ if __name__ == "__main__":
         if "--open" in sys.argv:
             try:
                 with urllib.request.urlopen(URL + "/api/example", timeout=2) as response:
-                    if json.loads(response.read(2048)) == EXAMPLE:
+                    if json.loads(response.read(2048)).get("voice") == VOICE:
                         webbrowser.open(URL)
                         sys.exit(0)
             except (OSError, ValueError):
