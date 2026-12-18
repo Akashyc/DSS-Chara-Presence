@@ -1,6 +1,7 @@
 """Route each Agent reply to the authorized studio player, WAV output, or both."""
 import queue
 import threading
+import time
 import uuid
 from dataclasses import dataclass, field
 
@@ -34,6 +35,14 @@ class AgentAudio:
         self.reply_mode = "speak"
         self.job = None
         self.player = None
+        self.clients = {}
+
+    def connection(self, owner, active):
+        with self.lock:
+            if active:
+                self.clients[owner] = time.monotonic()
+            else:
+                self.clients.pop(owner, None)
 
     def settings(self, data):
         voice = data.get("voice")
@@ -45,7 +54,7 @@ class AgentAudio:
                 raise voices.InvalidInput("请选择有效的回复方式。")
             if "voice" not in data:
                 if not self.voice:
-                    raise voices.InvalidInput("请先开启 Agent 语音。")
+                    raise voices.InvalidInput("请先在「Agent 连接」中允许本次使用。")
                 voice = self.voice
             if self.voice != voice:
                 if self.job:
@@ -59,7 +68,7 @@ class AgentAudio:
     def connect(self):
         with self.lock:
             if not self.voice:
-                raise voices.InvalidInput("请先开启 Agent 语音。")
+                raise voices.InvalidInput("请先在「Agent 连接」中允许本次使用。")
             if self.player:
                 if self.job and self.job.status in ("accepted", "generating", "playing", "paused"):
                     raise voices.InvalidInput("请先停止当前播放，再切换播放页面。")
@@ -88,10 +97,13 @@ class AgentAudio:
 
     def info(self, owner=None):
         with self.lock:
+            cutoff = time.monotonic() - 12
+            self.clients = {key: t for key, t in self.clients.items() if t >= cutoff}
             job = self.job
             if job and owner is not None and owner != job.owner:
                 job = None
             return {"voice": self.voice, "replyMode": self.reply_mode, "connected": self.player is not None,
+                    "clientCount": len(self.clients),
                     "status": job.status if job else "idle", "mode": job.mode if job else None}
 
     def cancel(self, owner=None):
@@ -102,14 +114,14 @@ class AgentAudio:
     def begin(self, owner, action, model, text):
         with self.lock:
             if not self.voice:
-                raise voices.InvalidInput("请先在试听室的「Agent 语音」中允许本次使用。")
+                raise voices.InvalidInput("请先在「Agent 连接」中允许本次使用。")
             if action == "speak" and self.reply_mode != "speak":
                 raise voices.InvalidInput("请重新连接 DSS 语音 MCP 以使用新版回复方式。")
             if action == "file" and self.reply_mode == "speak":
-                raise voices.InvalidInput("试听室未开启「返回 WAV 文件」。")
+                raise voices.InvalidInput("请先在「Agent 连接」中允许返回 WAV 文件。")
             mode = "message" if action == "file" else self.reply_mode
             if mode != "message" and not self.player:
-                raise voices.InvalidInput("请打开试听室，点「在此页播放」连接播放器。")
+                raise voices.InvalidInput("请打开众生绘卷语音页面，点「在此页播放」连接播放器。")
             data = {"model": model, "voice": self.voice, "text": text}
             speech.validate(data)
             self.job = Job(owner, mode, self.player if mode != "message" else None)

@@ -242,6 +242,11 @@ class Studio(BaseHTTPRequestHandler):
 
     def mcp_call(self, data, owner):
         action = data.get("action")
+        # The first tool call can arrive before the initial heartbeat.
+        if action in ("heartbeat", "disconnect", "status", "stop", "reply", "speak", "file"):
+            agent.connection(owner, action != "disconnect")
+        if action in ("heartbeat", "disconnect"):
+            return self.send_json({"ok": True})
         if action in ("status", "stop"):
             if action == "stop":
                 agent.cancel(owner)
@@ -256,7 +261,7 @@ class Studio(BaseHTTPRequestHandler):
         job = None
         try:
             if not active:
-                return self.reply(409, "请先在试听室选择一个已安装的模型。")
+                return self.reply(409, "请先在模型库选择一个已安装的模型。")
             scan(active)
             if not active:
                 return self.reply(409, "模型文件已更改，请重新选择。")
@@ -289,7 +294,7 @@ class Studio(BaseHTTPRequestHandler):
             if not sent:
                 if isinstance(error, InvalidInput):
                     return self.reply(400, str(error))
-                return self.reply(500, "生成失败，请检查试听室。")
+                return self.reply(500, "生成失败，请在「Agent 连接」检查状态。")
         finally:
             busy.release()
 
@@ -463,7 +468,7 @@ if __name__ == "__main__":
         sys.exit(1)
     with server:
         initialize()
-        print(f"DSS 语音试听室  {URL}    Ctrl+C 退出", flush=True)
+        print(f"DSS 众生绘卷 · 语音  {URL}    Ctrl+C 退出", flush=True)
         if "--open" in sys.argv:
             webbrowser.open(URL)
         try:

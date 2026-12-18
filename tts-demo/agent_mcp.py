@@ -3,19 +3,20 @@ import asyncio
 import http.client
 import json
 import uuid
+from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.utilities.types import Audio
-from mcp.types import CallToolResult, TextContent
+from mcp.types import CallToolResult, InitializedNotification, TextContent
 
 PORT = 8726
 OUTPUT = Path(__file__).resolve().parents[1] / "outputs" / "agent-voice"
 bridge = uuid.uuid4().hex
 mcp = FastMCP("DSS 本地语音", log_level="WARNING", instructions=(
-    "用户开启语音互动后，搭话时调用一次 avatar_perform。试听室根据用户设置播放、返回 WAV 文件或同时执行。"
+    "用户开启语音互动后，搭话时调用一次 avatar_perform。众生绘卷根据用户设置播放、返回 WAV 文件或同时执行。"
     "只有用户明确要单独发文件且已允许时，才改用 avatar_voice_message。同一句只调用一次。"
     "如果返回了本地 WAV 文件链接，原样保留在回复中。不要构造网页地址。"
     "禁止朗读内部推理、凭据、工具日志或未确认的草稿。每句最多 120 字。"
@@ -42,7 +43,8 @@ def audio_result(data):
 
 
 def call(action, text=None):
-    connection = http.client.HTTPConnection("127.0.0.1", PORT, timeout=300 if text is not None else 10)
+    timeout = 1 if action in ("heartbeat", "disconnect") else 300 if text is not None else 10
+    connection = http.client.HTTPConnection("127.0.0.1", PORT, timeout=timeout)
     try:
         body = json.dumps({"action": action, "text": text}, ensure_ascii=False).encode()
         connection.request("POST", "/api/mcp", body, {
@@ -59,20 +61,36 @@ def call(action, text=None):
             return CallToolResult(content=[TextContent(type="text", text=data.decode())], structuredContent=result)
         return result
     except (OSError, http.client.HTTPException, json.JSONDecodeError) as error:
-        raise RuntimeError("请检查本机 DSS 试听室是否已启动。") from error
+        raise RuntimeError("请检查本机 DSS 语音服务是否已启动。") from error
     finally:
         connection.close()
 
 
+async def connection_status(_):
+    # The SDK cancels notification handlers on stdio EOF. A killed client expires server-side.
+    try:
+        while True:
+            with suppress(RuntimeError, ValueError):
+                await asyncio.to_thread(call, "heartbeat")
+            await asyncio.sleep(4)
+    finally:
+        with suppress(RuntimeError, ValueError):
+            call("disconnect")
+
+
+# FastMCP 1.30 exposes the initialized notification on its low-level server.
+mcp._mcp_server.notification_handlers[InitializedNotification] = connection_status
+
+
 @mcp.tool()
 def avatar_capabilities() -> dict:
-    """查看模型、授权音色、下一条回复方式 replyMode 和最近的任务。voice 为空时请用户开启 Agent 语音。"""
+    """查看 MCP 连接数、模型、授权音色、回复方式和最近任务。voice 为空时请用户在「Agent 连接」中授权。"""
     return call("status")
 
 
 @mcp.tool(structured_output=False)
 async def avatar_perform(text: str) -> CallToolResult:
-    """常规对话用这个工具。按试听室设置边生成边播、返回 WAV 或两者兼有。accepted 表示已接收朗读。"""
+    """常规对话用这个工具。按「Agent 连接」的设置边生成边播、返回 WAV 或两者兼有。accepted 表示已接收朗读。"""
     return await asyncio.to_thread(call, "reply", text)
 
 

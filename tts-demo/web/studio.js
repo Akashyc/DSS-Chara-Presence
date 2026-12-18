@@ -7,6 +7,20 @@ const examples = ["欢迎回来。窗边那本书，还翻在昨天那一页呢�
 const exampleButtons = [...document.querySelectorAll("#examples button")];
 let connected = false, running = false, live = null;
 
+function showView() {
+  const links = [...document.querySelectorAll("nav a")];
+  const active = links.find(link => link.hash === location.hash) || links[0];
+  for (const link of links) {
+    if (link === active) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  for (const view of document.querySelectorAll("[data-view]")) view.hidden = "#" + view.dataset.view !== active.hash;
+  document.title = active.textContent + " · 众生绘卷语音";
+  window.scrollTo(0, 0);
+}
+addEventListener("hashchange", showView);
+showView();
+
 function canvasSize(canvas) {
   const width = canvas.clientWidth, height = canvas.clientHeight;
   canvas.width = Math.round(width * devicePixelRatio);
@@ -197,6 +211,13 @@ function applyState(next) {
     if (item.status === "ready") $("#libraryStatus").textContent = catalog[key].name + " 已安装。";
     if (item.status === "failed") $("#libraryStatus").textContent = catalog[key].name + " 下载未完成。";
   }
+  if (next.agent && (state?.agent?.voice !== next.agent.voice || state?.agent?.replyMode !== next.agent.replyMode)) {
+    agentVoice.value = next.agent.voice || voice.value;
+    const mode = next.agent.replyMode;
+    for (const radio of replyModes.elements) radio.checked = radio.value === (mode === "message" ? mode : "speak");
+    returnAudio.checked = mode === "both";
+    $("#agentError").textContent = "";
+  }
   state = next;
   renderAgent();
   if (changed) showTrack();
@@ -207,6 +228,7 @@ function applyState(next) {
 function addVoice(item) {
   voices.set(item.id, item);
   voice.add(new Option(item.name, item.id));
+  agentVoice.add(new Option(item.name, item.id));
 }
 
 function showTrack() {
@@ -281,7 +303,7 @@ async function manage(action, key, options = {}) {
     revision++;
     renderLibrary();
     update();
-    if (action === "select" && state.active === key) picker.focus();
+    if (action === "select" && state.active === key && !$("#studioView").hidden) picker.focus();
   }
 }
 
@@ -357,6 +379,7 @@ $("#cloneForm").onsubmit = async event => {
     const item = await sendSettings("voices", data);
     addVoice(item);
     voice.value = item.id;
+    renderAgent();
     showTrack();
     update();
     cloneDialog.close();
@@ -424,8 +447,15 @@ function renderSpeaker() {
   const info = state.agent;
   if (lastClip && lastClip.voice !== info.voice) lastClip = null;
   deck.hidden = !info.voice || !info.replyMode || (info.replyMode === "message" && !agentLive);
-  if (deck.hidden) return;
-  $("#agentLabel").textContent = "Agent · " + (voices.get(info.voice)?.name || info.voice);
+  $("#fileState").hidden = !deck.hidden;
+  $("#receiver").textContent = !connected ? "—" : !info.voice ? "待授权" : deck.hidden ? "仅返回文件" :
+    speaker?.ready ? "本页接收" : speaker ? "正在连接" : info.connected ? "其他页面接收" : "未连接";
+  const label = "Agent · " + (voices.get(info.voice)?.name || info.voice);
+  if (deck.hidden) {
+    $("#fileState").textContent = label + (info.mode === "message" ? " · " + agentStates[info.status] : "");
+    return;
+  }
+  $("#agentLabel").textContent = label;
   listenHere.hidden = !!speaker;
   listenHere.disabled = info.connected && !!info.mode && ["playing", "generating", "paused"].includes(info.status);
   const clip = agentLive || lastClip;
@@ -530,7 +560,7 @@ async function listenToAgent(context) {
 listenHere.onclick = () => controlAgent({});
 window.addEventListener("pagehide", () => speaker?.controller.abort());
 
-const agentDialog = $("#agentDialog"), agentVoice = $("#agentVoice");
+const agentVoice = $("#agentVoice");
 const quickReply = $("#quickReply"), replyModes = $("#replyModes");
 const returnAudio = $("#returnAudio");
 function selectedMode() {
@@ -545,26 +575,30 @@ function renderAgent() {
   const info = state.agent;
   if (!info) return;
   const enabled = !!info.voice;
+  const mcp = $("#mcpStatus");
+  mcp.textContent = !connected ? "服务中断" : info.clientCount == null ? "请重启服务" :
+    info.clientCount ? "已连接 · " + info.clientCount : "等待连接";
+  mcp.classList.toggle("ok", connected && !!info.clientCount);
+  $("#agentGrant").textContent = !connected ? "—" : enabled ? "已授权 · " + (voices.get(info.voice)?.name || info.voice) : "未授权";
+  $("#agentModel").textContent = catalog[state.active]?.name || "选择模型";
+  $("#agentStatus").textContent = connected ? agentStates[info.status] || "暂无任务" : "—";
+  $("#agentTransport").hidden = !enabled;
+  $("#noVoices").hidden = !!voices.size;
+  agentVoice.disabled = !voices.size || !connected;
   const busy = ["accepted", "generating", "playing", "paused", "stopping"].includes(info.status);
-  $("#agentBtn").disabled = false;
-  $("#agentBtn").classList.toggle("enabled", enabled);
   quickReply.hidden = !enabled || !info.replyMode;
   quickReply.value = info.replyMode || "speak";
   replyModes.hidden = !info.replyMode;
-  $("#returnOption").hidden = !info.replyMode || selectedMode() === "message";
-  $("#fileHint").hidden = !info.replyMode || selectedMode() === "speak";
+  const mode = selectedMode();
+  $("#returnOption").hidden = $("#playHint").hidden = !info.replyMode || mode === "message";
+  $("#fileHint").hidden = !info.replyMode || mode === "speak";
   $("#stopAgent").hidden = !busy;
   $("#stopAgent").disabled = info.status === "stopping";
   $("#stopAgent").lastChild.textContent = info.mode === "message" ? "停止生成" : "停止朗读";
-  $("#disableAgent").disabled = !enabled;
-  const unchanged = agentVoice.value === info.voice && selectedMode() === info.replyMode;
-  $("#enableAgent").disabled = !agentVoice.value || unchanged;
+  $("#disableAgent").hidden = !enabled;
+  const unchanged = agentVoice.value === info.voice && mode === info.replyMode;
+  $("#enableAgent").disabled = !connected || !agentVoice.value || unchanged;
   $("#enableAgent").textContent = enabled ? "保存更改" : "允许本次使用";
-  const title = info.mode === "message" ? "语音文件" : "试听室语音";
-  const detail = agentStates[info.status];
-  $("#agentStatus").textContent = enabled
-    ? "已允许使用「" + (voices.get(info.voice)?.name || info.voice) + "」" + (detail ? " · " + title + detail : "")
-    : "未开启。Agent 无法自行打开授权。";
   renderSpeaker();
   if (busy && info.mode !== "message") {
     currentTrack?.audio.pause();
@@ -579,27 +613,18 @@ function showAgentConfig() {
   const config = "mcp_servers.dss_tts={command=" + command + ",args=" + args +
     ",startup_timeout_sec=35,tool_timeout_sec=300}";
   $("#agentConfig").textContent = codex ? "codex -c '" + config.replaceAll("'", "''") + "'" :
-    JSON.stringify({mcpServers: {dss_tts: mcpConfig}}, null, 2);
+    JSON.stringify({mcpServers: {dss_tts: mcpConfig}}, null, 2)
+      .replace(/\[\n[^]*?\n +\]/, () => JSON.stringify(mcpConfig.args));
   $("#connectHelp").textContent = codex
-    ? "在项目目录的 PowerShell 7 中运行。仅本次启动的 Codex 使用语音工具，不写入全局配置。"
-    : "添加到支持 stdio 的 Agent，已有其他服务时只合并 dss_tts。保持试听服务运行。";
-  $("#copyAgent").textContent = codex ? "复制命令" : "复制 JSON 配置";
+    ? "在项目目录的 PowerShell 7 运行，仅本次 Codex 会话生效。"
+    : "在 DeepSeek Harness 等宿主中添加此配置。已有其他服务时，仅合并 dss_tts。";
+  $("#copyAgent span").textContent = codex ? "复制命令" : "复制配置";
 }
 $("#clientFormat").onchange = showAgentConfig;
-$("#agentBtn").onclick = () => {
-  agentVoice.replaceChildren(...Array.from(voices.values(), item => new Option(item.name, item.id)));
-  agentVoice.value = state.agent.voice || voice.value;
-  const mode = state.agent.replyMode;
-  for (const radio of replyModes.elements) radio.checked = radio.value === (mode === "message" ? mode : "speak");
-  returnAudio.checked = mode === "both";
-  $("#agentError").textContent = "";
-  showAgentConfig();
-  renderAgent();
-  agentDialog.showModal();
-};
 agentVoice.onchange = replyModes.onchange = returnAudio.onchange = renderAgent;
 async function controlAgent(data) {
   const revisionNow = ++revision;
+  $("#agentError").textContent = "";
   let context;
   try {
     if (!speaker && !data.stop && data.voice !== null && data.replyMode !== "message") {
@@ -615,12 +640,10 @@ async function controlAgent(data) {
       }
     }
     if (context) context.close();
-    if (!data.stop) agentDialog.close();
   } catch (error) {
     if (context) context.close();
     quickReply.value = state.agent.replyMode;
-    const target = agentDialog.open ? $("#agentError") : notice;
-    target.textContent = error instanceof TypeError ? "本机连接中断，请检查启动窗口。" : error.message;
+    $("#agentError").textContent = error instanceof TypeError ? "本机连接中断，请检查启动窗口。" : error.message;
   }
 }
 $("#enableAgent").onclick = () => controlAgent({voice: agentVoice.value, replyMode: selectedMode()});
@@ -634,8 +657,8 @@ $("#stopAgent").onclick = () => controlAgent({stop: true});
 $("#copyAgent").onclick = async () => {
   try {
     await navigator.clipboard.writeText($("#agentConfig").textContent);
-    $("#copyAgent").textContent = "已复制";
-  } catch { $("#copyAgent").textContent = "请手动复制"; }
+    $("#copyAgent span").textContent = "已复制";
+  } catch { $("#copyAgent span").textContent = "请手动复制"; }
 };
 
 function draw({canvas, audio, pcm}, fraction = audio.currentTime / audio.duration) {
@@ -900,6 +923,17 @@ function memory(id, data) {
   meter(id, 100 * data.used / data.total, gib(data.used) + " / " + gib(data.total) + " GiB");
 }
 
+function setOnline(online) {
+  if (connected === online) return;
+  connected = online;
+  $("#online").textContent = online ? "本机服务在线" : "本机服务中断";
+  $("#online").classList.toggle("ok", online);
+  if (state) {
+    renderAgent();
+    update();
+  }
+}
+
 async function monitor() {
   if (!document.hidden) {
     try {
@@ -907,6 +941,7 @@ async function monitor() {
       const response = await fetch("/api/resources", {signal: AbortSignal.timeout(5000)});
       if (!response.ok) throw new Error();
       const {cpu, threads, ram, gpu, service, state: next} = await response.json();
+      setOnline(true);
       if (catalog && !managing && current === revision) {
         if (running) next.busy = false;
         if (JSON.stringify(next) !== JSON.stringify(state)) applyState(next);
@@ -921,6 +956,7 @@ async function monitor() {
       $("#live").textContent = "实时更新";
       $("#live").className = "ok";
     } catch {
+      setOnline(false);
       for (const id of ["#cpu", "#ram", "#gpu", "#vram"]) meter(id, null, "—");
       $("#serviceCpu").textContent = "CPU —";
       $("#serviceRam").textContent = "内存 —";
@@ -941,6 +977,12 @@ async function init() {
     catalog = data.catalog;
     runtime = data.runtime;
     mcpConfig = data.mcp;
+    if (mcpConfig) {
+      $("#clientFormat").disabled = $("#copyAgent").disabled = false;
+      showAgentConfig();
+    } else {
+      $("#agentConfig").textContent = "请重启语音服务以使用 MCP。";
+    }
     if (!data.mcp || typeof LiveAudio === "undefined" || !window.AudioContext ||
         !window.TextDecoderStream || !crypto.randomUUID) {
       $("#stream").checked = false;
@@ -955,15 +997,13 @@ async function init() {
     examples[0] = example.text;
     voice.replaceChildren();
     example.voices.forEach(addVoice);
-    connected = true;
+    setOnline(true);
     $("#proxy").disabled = false;
-    $("#online").textContent = "本机已连接";
-    $("#online").className = "ok";
     applyState(data.state);
-    if (location.hash === "#library") $("#library").scrollIntoView();
     monitor();
   } catch {
-    $("#online").textContent = "未连接";
+    $("#online").textContent = $("#mcpStatus").textContent = "未连接";
+    $("#agentConfig").textContent = "暂时无法获取配置，请启动本机语音服务后刷新。";
     $("#offline").hidden = false;
     $("#live").textContent = "未连接";
   }

@@ -17,7 +17,8 @@ button:disabled, [aria-disabled=true] { opacity: .45; cursor: default }
 button:not(:disabled):active, .save[href]:active { transform: translateY(1px) }
 :focus-visible { outline: 3px solid #218694; outline-offset: 3px }
 svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
-.symbols, [hidden], #liveOption[hidden], .transfer[hidden], .progress:empty, .caption:empty { display: none }
+[hidden] { display: none !important }
+.symbols, .progress:empty, .caption:empty { display: none }
 .wrap { width: min(1112px, 91%); margin: auto }
 header { background: #fff; border-bottom: 1px solid var(--line) }
 .bar, .brand, .row, .tools, .composer label, #online, .player { display: flex; align-items: center }
@@ -26,35 +27,62 @@ header { background: #fff; border-bottom: 1px solid var(--line) }
 .brand { font-size: 24px; letter-spacing: -.6px; font-weight: 800; gap: 8px }
 .brand svg { color: #ec603b; width: 28px; height: 28px; stroke-width: 2.6 }
 .product { margin-left: 17px; padding-left: 17px; border-left: 1px solid #d8dcde; line-height: 20px; font-weight: 600 }
-#online { margin-left: auto; gap: 8px; color: #536269; font-size: 13px }
-#online:before, #live:before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #b28b56 }
-#online.ok:before, #live.ok:before { background: #219275 }
-#agentBtn, #stopAgent { margin-left: 18px; min-height: 36px; font-size: 13px; white-space: nowrap }
-#agentBtn { padding: 0 10px; border: 1px solid #d7dddd; background: white; color: #475258 }
-#agentBtn.enabled { color: #10685d; background: #eff9f6; border-color: #bfdcd7 }
-#quickReply { margin-left: 6px; padding: 0 6px; height: 36px; border: 1px solid #bfdcd7; border-radius: 7px; font-size: 13px; background: white; color: #10685d; cursor: pointer }
-#stopAgent { gap: 3px; color: #a63c22 }
-#agentStatus { color: #10685d; overflow-wrap: anywhere }
-#agentVoice, #clientFormat { width: 100%; padding: 8px; background: #fff; border-radius: 8px; border: 1px solid #ced4d5 }
-#agentDialog details { margin-top: 18px; font-size: 14px }
-#agentDialog summary { cursor: pointer; font-weight: 600 }
-#agentDialog details p { margin-top: 8px; color: var(--muted); font-size: 13px }
-#agentDialog { width: min(530px,92vw) }
-#replyModes { margin: 16px 0; padding: 0; border: 0; min-width: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 10px }
-#replyModes[hidden], #returnOption[hidden], #agentPlayer[hidden] { display: none }
+#online { gap: 8px; color: #536269; font-size: 13px }
+#online:before, #live:before, #mcpStatus:before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #b28b56 }
+#online.ok:before, #live.ok:before, #mcpStatus.ok:before { background: #219275 }
+nav { display: flex; gap: 32px; margin: 0 auto; align-self: stretch }
+nav a {
+  display: flex; align-items: center; gap: 7px; color: #545d63; font-weight: 600; white-space: nowrap;
+  text-decoration: none; padding: 2px 4px 0; border-bottom: 2px solid transparent;
+}
+nav a:hover, nav a[aria-current] { color: #10685d }
+nav a[aria-current] { border-color: currentColor }
+.agent-grid { display: grid; grid-template-columns: minmax(0,1.45fr) minmax(360px,1fr); gap: 20px; margin-bottom: 32px }
+.agent-grid > section { min-width: 0 }
+.agent-grid h2 { font-size: 18px; white-space: nowrap }
+.agent-grid select, #quickReply {
+  height: 36px; padding: 0 8px; border-radius: 7px; border: 1px solid #ced4d5; background: #fff;
+  font-size: 14px; cursor: pointer; text-overflow: ellipsis;
+}
+.agent-grid .config { background: #20252a; color: white; display: flex; flex-direction: column; border-color: #20252a }
+.config :focus-visible { outline-color: #ffa17c }
+#clientFormat { margin-left: auto; background: #30373d; border-color: #5b6268; color: white }
+#copyAgent { padding: 0 12px; height: 36px; background: #ffe3d5; color: #4d271b; font-weight: 600; white-space: nowrap }
+#copyAgent:hover:enabled { background: #ffba99 }
+#copyAgent svg { width: 16px; height: 16px }
+#agentConfig {
+  flex: 1; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; tab-size: 2;
+  font: 13px/1.5 Consolas, monospace; color: #c3eee5; margin: 16px 0;
+}
+#connectHelp { color: #ced3d7; font-size: 13px }
+.connection { display: flex; flex-direction: column }
+.connection h2 { margin-bottom: 8px }
+.connection .row { flex: 1; min-height: 42px; font-size: 14px; color: var(--muted) }
+.connection .row + .row { border-top: 1px solid #eceeef }
+.connection strong { overflow-wrap: anywhere; text-align: right; color: var(--ink); font-weight: 550 }
+#mcpStatus { display: inline-flex; align-items: center; gap: 7px }
+#mcpStatus.ok, #agentModel, #noVoices a { color: #10685d; text-underline-offset: 4px }
+#agentModel { font-weight: 600 }
+.replies .row label { margin: 0 0 0 auto; color: var(--muted); font-weight: 400; white-space: nowrap }
+#agentVoice { min-width: 0; width: min(40%,185px) }
+.replies .confirm-actions { margin-top: 14px }
+#replyModes { margin: 12px 0; padding: 0; border: 0; min-width: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 10px }
 #replyModes legend { font-size: 14px; font-weight: 600; padding: 0; margin-bottom: 7px }
 #replyModes label { padding: 12px; border: 1px solid #ced4d5; border-radius: 9px; margin: 0; cursor: pointer }
 #replyModes label:has(:checked) { background: #eff9f6; border-color: #218477; color: #10685d }
 #replyModes input { accent-color: #10685d; vertical-align: -1px; margin: 0 7px 0 0 }
-#replyModes small { display: block; font-size: 12px; font-weight: 400; color: #536269; margin-top: 4px }
-#agentConfig { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; font: 12px/1.55 Consolas, monospace; padding: 10px; background: #f3f5f6; border-radius: 7px }
-#fileHint { font-size: 13px; overflow-wrap: anywhere }
-#agentPlayer {
-  --accent: #16766d; --wave: #69b7ae;
+#replyModes small { display: block; font-size: 13px; font-weight: 400; color: #536269; margin-top: 4px }
+#returnOption { margin: 0 0 8px; cursor: pointer; font-size: 14px }
+.replies p { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; margin-top: 6px }
+#agentTransport {
   display: flex; gap: 14px; align-items: center; min-height: 58px;
-  padding: 10px 18px; margin-bottom: 14px; border-radius: 12px; background: #e7f3f0; color: #125e56;
+  padding: 10px 18px; margin-top: 16px; border-radius: 12px; background: #e7f3f0; color: #125e56;
 }
-#agentLabel { overflow-wrap: anywhere; max-width: 32% }
+#quickReply { margin-left: auto; font-size: 13px; border-color: #afcec8 }
+#stopAgent { gap: 3px; min-height: 36px; color: #a63c22; white-space: nowrap }
+#agentPlayer { --accent: #16766d; --wave: #69b7ae; display: flex; gap: 14px; align-items: center; flex: 1; min-width: 0 }
+#fileState, #agentLabel { overflow-wrap: anywhere }
+#agentLabel { max-width: 32% }
 #agentProgress { font-size: 14px; overflow-wrap: anywhere }
 #agentPlayer canvas { flex: 1; width: 0; height: 34px; min-width: 0 }
 #agentTime { font-size: 13px; white-space: nowrap }
@@ -107,7 +135,7 @@ h2 { font-size: 20px; font-weight: 650 }
 #stream { width: 16px; height: 16px; margin: 0; accent-color: #ff986f; cursor: pointer }
 #generate.busy { background: #ffcfbb; color: #742e17 }
 #generate.busy:hover { background: #ffd9cb }
-.model-picker, .select-wrap, .model, #libraryTitle, .model-actions, .experimental, .transfer {
+.model-picker, .select-wrap, .model, #libraryTitle, .model-actions, .edition, .transfer {
   display: flex; align-items: center; gap: 12px;
 }
 .select-wrap { position: relative; border-radius: 9px; background: #343a40 }
@@ -122,7 +150,7 @@ h2 { font-size: 20px; font-weight: 650 }
 #openLibrary { font-size: 14px; color: #ffb595; text-underline-offset: 4px; white-space: nowrap }
 .tools { margin-left: auto }
 #notice, .foot, .hint, #empty, .size, .description span, #installed, #libraryStatus { color: var(--muted); font-size: 13px }
-.panels { display: grid; grid-template-columns: minmax(0,1.46fr) minmax(366px,1fr); gap: 20px; margin-top: 20px }
+#output { margin-top: 20px }
 .card {
   background: white; padding: 24px 26px; border: 1px solid var(--line); border-radius: 17px;
   box-shadow: 0 3px 6px #252d3204, 0 1px 2px #252d3204;
@@ -179,7 +207,7 @@ dialog p { color: #50595e; line-height: 1.8; font-size: 14px }
 dialog.settings { width: min(510px,92vw); max-width: none; max-height: 92dvh }
 .settings .row + p { margin: 8px 0 18px }
 .settings label { display: block; font-weight: 600; font-size: 14px; margin: 15px 0 6px }
-.settings label span, #proxyHint, #agentHint { font-size: 12px; font-weight: 400; color: var(--muted) }
+.settings label span, #proxyHint { font-size: 12px; font-weight: 400; color: var(--muted) }
 .settings label span { margin-left: 5px }
 .settings input[type=text], .settings textarea, .settings input[type=file] {
   width: 100%; display: block; background: #fff; padding: 9px 12px;
@@ -195,20 +223,17 @@ dialog.settings { width: min(510px,92vw); max-width: none; max-height: 92dvh }
 .consent input { margin: 2px 0; width: 16px; height: 16px; flex-shrink: 0; accent-color: #146e64 }
 .settings .primary { min-height: 40px; font-size: 14px; padding: 0 18px; border-radius: 7px }
 #preview { width: 100%; height: 42px; margin-top: 8px }
-#proxyHint, #agentHint { margin: 6px 0 12px }
+#proxyHint { margin: 6px 0 12px }
 #proxyStatus:not(:empty) { margin-top: 12px; color: #10685d }
 #proxyStatus.error { color: #a6331c }
-#library { scroll-margin-top: 22px }
-#library:focus { outline: none }
 .library-heading { margin-bottom: 6px }
 #libraryTitle { gap: 8px; flex-wrap: wrap }
-#libraryTitle svg { color: #a14326; width: 23px; height: 23px }
 #installed { font-weight: 400; margin-left: 6px }
 #libraryStatus:not(:empty) { margin-top: 9px; color: #176b62 }
 .outline { padding: 0 14px; border: 1px solid #d4d9d9; background: white; min-height: 38px; white-space: nowrap }
 .outline:hover:enabled { border-color: #74908e; background: #f4faf9 }
 .outline svg { width: 16px }
-.shelf { padding: 0; overflow: hidden; margin-top: 16px }
+.shelf { padding: 0; overflow: hidden }
 .shelf:empty { display: none }
 .model-row {
   display: grid; grid-template-columns: 22% 1fr auto; align-items: center; column-gap: 20px;
@@ -228,8 +253,8 @@ dialog.settings { width: min(510px,92vw); max-width: none; max-height: 92dvh }
 .action.switch:enabled:hover { color: #fff; background: #116e61; border-color: #116e61 }
 .selected .action { opacity: 1; border-color: transparent; background: none }
 .selected .action::before { content: ""; width: 10px; height: 5px; border: solid currentColor; border-width: 0 0 2px 2px; transform: translateY(-2px) rotate(-45deg) }
-.experimental { margin: 28px 0 12px; color: #595f64; font-size: 13px }
-.experimental h3 { color: var(--ink); white-space: nowrap }
+.edition { margin: 22px 0 12px; color: #595f64; font-size: 13px }
+.edition h2 { font-size: 17px; color: var(--ink); white-space: nowrap }
 .model-row .progress, .transfer { grid-column: 2 / -1; margin: 9px 0 0; font-size: 13px; overflow-wrap: anywhere }
 .transfer { color: #226d66 }
 .transfer span { white-space: nowrap }
@@ -260,7 +285,10 @@ progress::-webkit-progress-value { background: #228477; border-radius: 4px }
   .title { margin: 13px 0 10px }
   .composer { padding: 15px 24px }
   #script { margin: 11px 0 7px; height: 66px }
-  .panels { margin-top: 15px }
+  .agent-grid { gap: 14px }
+  .agent-grid > section { padding: 17px 21px }
+  #agentConfig { margin: 11px 0 }
+  #output { margin-top: 15px }
   .track-head { margin: 8px 0 }
   .details { margin-top: 8px; padding-top: 8px }
   .seek { height: 52px }
@@ -269,7 +297,9 @@ progress::-webkit-progress-value { background: #228477; border-radius: 4px }
 }
 @media(max-width:1090px) {
   .wrap { width: 94% }
-  .panels { gap: 14px }
+  .agent-grid { gap: 14px }
+  .agent-grid > section { padding: 18px }
+  nav { gap: 20px }
   #output { padding: 18px }
   .player { gap: 10px }
   .monitor { padding: 18px }
@@ -278,8 +308,14 @@ progress::-webkit-progress-value { background: #228477; border-radius: 4px }
   dl div + div { padding-left: 7% }
   .model-row { column-gap: 14px; padding: 15px 18px }
 }
+@media(min-width:891px) and (max-height:760px) {
+  #agentConfig { line-height: 1.4; margin: 9px 0 }
+  #replyModes label { padding: 9px 12px }
+  .replies .confirm-actions { margin-top: 10px }
+}
 @media(max-width:965px) {
-  .panels { grid-template-columns: minmax(0,1fr) 315px }
+  .agent-grid { grid-template-columns: minmax(0,1fr) 327px }
+  nav { gap: 12px }
   .compose-actions { gap: 12px }
   .compose-actions .primary { padding: 0 15px }
   #clearBtn { margin-left: 9px; padding-left: 9px }
@@ -294,20 +330,24 @@ progress::-webkit-progress-value { background: #228477; border-radius: 4px }
   .service { padding-top: 11px }
 }
 @media(min-width:761px) and (max-width:965px) {
-  #output { display: flex; flex-direction: column; justify-content: space-between }
   .description span { font-size: 12px }
   .model-actions { gap: 13px }
   .model-row { grid-template-columns: 165px 1fr auto; gap: 10px }
   .model-row h3 { font-size: 16px }
   .action { min-width: 85px; padding: 0 8px }
-  .seek { height: 90px }
-  .details { padding-top: 22px }
+}
+@media(max-width:890px) {
+  .agent-grid { grid-template-columns: minmax(0,1fr) }
+  .bar { height: auto; flex-wrap: wrap; padding-top: 9px; row-gap: 5px }
+  #online { margin-left: auto }
+  nav { width: 100%; order: 1; justify-content: space-evenly; height: 44px }
+  nav a { justify-content: center; flex: 1 }
+  #agentTransport { flex-wrap: wrap; padding: 10px 12px; gap: 8px; font-size: 14px }
+  #agentPlayer { flex-basis: 100%; gap: 8px }
 }
 @media(max-width:760px) {
   .wrap { width: min(92%,620px) }
-  .bar { height: 55px }
-  .bar:has(#quickReply:not([hidden])) .product { display: none }
-  #agentPlayer { flex-wrap: wrap; padding: 10px 12px; gap: 8px; font-size: 14px }
+  #agentPlayer { flex-wrap: wrap }
   #agentPlayer canvas { order: 1; flex-basis: 100%; height: 24px }
   #agentLabel { max-width: 100% }
   #agentTime { margin-left: auto }
@@ -334,8 +374,7 @@ progress::-webkit-progress-value { background: #228477; border-radius: 4px }
   #ribbon { opacity: .32 }
   #clearBtn { margin-left: 10px; padding-left: 10px }
   .primary { padding: 0 14px; font-size: 14px }
-  .panels { grid-template-columns: 1fr }
-  .panels { margin-top: 14px }
+  #output { margin-top: 14px }
   .compose-actions { display: grid; grid-template-columns: 1fr auto; gap: 10px }
   .model-picker { gap: 12px; width: auto }
   .compose-actions .tools { margin-left: 0 }
@@ -350,7 +389,7 @@ progress::-webkit-progress-value { background: #228477; border-radius: 4px }
   .model-row .progress, .transfer { margin-top: 0 }
   .row-title h3, .size { display: inline-block }
   .size { margin: 0 0 0 10px }
-  .experimental { flex-wrap: wrap; gap: 6px 11px }
+  .edition { flex-wrap: wrap; gap: 6px 11px }
   .meters > div { grid-template-columns: 36px 50px minmax(0,1fr) 120px }
   .meters span { grid-column: 4; text-align: right }
   .meters strong, meter { grid-column: auto; grid-row: auto }
@@ -370,13 +409,18 @@ progress::-webkit-progress-value { background: #228477; border-radius: 4px }
   .size { margin: 2px 0 0 }
 }
 @media(max-width:535px) {
-  .identity label svg, .library-tools svg, .product { display: none }
-  #agentBtn, #stopAgent { margin-left: 9px; font-size: 12px }
-  #agentBtn { padding: 0 6px }
-  #stopAgent svg { display: none }
-  #quickReply { font-size: 12px; padding: 0 2px }
-  .bar:has(#quickReply:not([hidden])) #online.ok { display: none }
-  #stopAgent, #stopAgent[hidden] + #agentBtn { margin-left: auto }
+  .identity label svg, .library-tools svg { display: none }
+  .product { font-size: 13px; margin-left: 7px; padding-left: 7px }
+  #online, #replyModes small { font-size: 12px }
+  nav { gap: 4px }
+  nav a { font-size: 14px; gap: 5px; padding-inline: 0 }
+  .agent-grid > section { padding: 16px }
+  .agent-grid .row { gap: 8px }
+  .agent-grid h2 { font-size: 17px }
+  .config .row { flex-wrap: wrap }
+  #agentConfig { font-size: 12px }
+  #copyAgent { padding: 0 8px }
+  #quickReply, .agent-grid select, #copyAgent { font-size: 13px }
   #replyModes { gap: 6px }
   #replyModes label { padding: 10px 8px }
   #liveOption { gap: 5px; font-size: 12px }
@@ -403,8 +447,7 @@ progress::-webkit-progress-value { background: #228477; border-radius: 4px }
   .model-actions { gap: 10px; flex-wrap: wrap; justify-content: end }
   .outline { min-height: 35px; font-size: 13px; padding: 0 10px }
   .action { min-width: 76px }
-  #libraryTitle { font-size: 18px; gap: 4px }
-  #libraryTitle svg { display: none }
+  #libraryTitle { gap: 4px }
   #installed { font-size: 12px }
   #manualDialog { padding: 18px }
   #manualTitle { font-size: 18px }
@@ -424,12 +467,23 @@ progress::-webkit-progress-value { background: #228477; border-radius: 4px }
   .transfer { flex-wrap: wrap; gap: 5px }
   .transfer progress { flex-basis: 100% }
 }
-@media(max-width:460px) {
-  .bar:has(#quickReply:not([hidden])) { height: auto; min-height: 55px; flex-wrap: wrap; padding: 8px 0; row-gap: 6px }
-  #quickReply:not([hidden]) { order: 1; width: 100%; margin: 0; font-size: 14px }
+@media(max-width:430px) {
+  .config h2 { flex-basis: 100%; margin-bottom: 4px }
+  #clientFormat { margin-left: 0; flex: 1 }
+  #fileState { flex: 1 1 100% }
+}
+@media(max-width:365px) {
+  .product { font-size: 12px }
+  #helpBtn { margin-left: 3px }
+  nav svg { display: none }
+  #replyModes { grid-template-columns: 1fr }
+  .replies .row { flex-wrap: wrap }
+  .replies h2 { width: 100% }
+  .replies .row label { margin-left: 0 }
+  #agentVoice { flex: 1 }
 }
 @media(max-width:415px) {
-  #clone svg, #reference:not(:empty)::before, #online.ok { display: none }
+  #clone svg, #reference:not(:empty)::before { display: none }
   .compose-actions { gap: 8px }
   .compose-actions .primary { padding: 0 8px }
   #counter { font-size: 11px }
