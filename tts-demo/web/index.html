@@ -6,6 +6,7 @@
   <title>语音试听室 · DSS 众生绘卷</title>
   <link rel="stylesheet" href="font.css">
   <link rel="stylesheet" href="studio.css">
+  <script src="stream.js" defer></script>
   <script src="studio.js" defer></script>
 </head>
 <body>
@@ -16,6 +17,7 @@
   <symbol id="help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 5 2.2c-1.5 1-2 1.1-2 2.6M12 17h.01"/></symbol>
   <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
   <symbol id="play" viewBox="0 0 24 24"><path d="M7 5q0-2 2-1l12 7q1 1 0 2L9 20q-2 1-2-1z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3" fill="currentColor" stroke="none"/></symbol>
   <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="4"/></symbol>
   <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></symbol>
   <symbol id="layers" viewBox="0 0 24 24"><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/></symbol>
@@ -31,6 +33,8 @@
     <div class="brand"><svg aria-hidden="true"><use href="#wave"/></svg>DSS</div>
     <span class="product">众生绘卷</span>
     <span id="online" role="status">正在连接</span>
+    <button id="stopAgent" hidden><svg aria-hidden="true"><use href="#stop"/></svg>停止朗读</button>
+    <button id="agentBtn" disabled>Agent 语音</button>
     <button id="helpBtn"><svg aria-hidden="true"><use href="#help"/></svg>使用说明</button>
   </div>
 </header>
@@ -69,6 +73,7 @@
         </div>
         <a href="#library" id="openLibrary">模型库</a>
       </div>
+      <label id="liveOption" title="Breeze 按音频块播放，Kitten 按自然短句播放"><input type="checkbox" id="stream" checked>边生成边播</label>
       <div class="tools"><span id="counter">0 / 120</span>
         <button id="clearBtn"><svg aria-hidden="true"><use href="#clear"/></svg>清空</button>
       </div>
@@ -153,6 +158,7 @@
     <div class="details">
       <dl>
         <div><dt>时长</dt><dd>—</dd></div>
+        <div><dt title="从点击生成到浏览器计划播放第一段音频">首播</dt><dd>—</dd></div>
         <div><dt>载入</dt><dd>—</dd></div>
         <div><dt>合成</dt><dd>—</dd></div>
         <div><dt>实时率</dt><dd>—</dd></div>
@@ -163,6 +169,31 @@
     <audio preload="metadata"></audio>
   </section>
 </template>
+<dialog id="agentDialog" class="settings" aria-labelledby="agentTitle">
+  <div class="row"><h2 id="agentTitle">Agent 语音</h2><button type="button" class="close" aria-label="关闭 Agent 语音"><svg aria-hidden="true"><use href="#close"/></svg></button></div>
+  <p>Agent 可让本机直接开口，或把生成的 WAV 作为语音消息返回聊天。只处理 Agent 主动发来的台词，聊天端可能保存收到的消息。</p>
+  <label for="agentVoice">允许 Agent 使用的音色</label>
+  <select id="agentVoice"></select>
+  <p id="agentHint">沿用当前模型。授权对本机所有连接生效，关网页后仍有效。关闭授权或重启服务即可撤销。</p>
+  <p id="agentStatus" role="status"></p>
+  <details>
+    <summary>连接本机 MCP</summary>
+    <label for="clientFormat">接入方式</label>
+    <select id="clientFormat">
+      <option value="codex">Codex CLI · 临时会话</option>
+      <option value="json">通用 MCP · JSON 配置</option>
+    </select>
+    <p id="connectHelp"></p>
+    <pre id="agentConfig"></pre>
+    <button id="copyAgent" class="outline">复制命令</button>
+    <p>可以说「我搭话时，请直接开口简短回答。说『发语音』时只发语音消息，附上点播链接。」</p>
+  </details>
+  <p class="progress" id="agentError" role="alert"></p>
+  <div class="confirm-actions">
+    <button type="button" id="disableAgent" class="outline">关闭授权</button>
+    <button type="button" id="enableAgent" class="primary">允许本次使用</button>
+  </div>
+</dialog>
 <dialog id="cloneDialog" class="settings" aria-labelledby="cloneTitle">
   <form id="cloneForm">
     <div class="row"><h2 id="cloneTitle">克隆音色</h2><button type="button" class="close" aria-label="关闭克隆音色"><svg aria-hidden="true"><use href="#close"/></svg></button></div>
@@ -227,6 +258,10 @@
   <p>选择示例或输入 1 至 120 字，点「生成语音」。每个模型和音色组合的最近一次结果都会在当前页面保留，切回即可重听。</p>
   <h3>下载慢怎么办</h3>
   <p>在模型库打开「下载代理」，留空测试当前线路，或填入其他 HTTP 代理地址对比。测速包含连接耗时，实际下载还会并行读取多个分段。</p>
+  <h3>边生成边播</h3>
+  <p>Breeze 收到一小段音频后开播，Kitten 按自然短句播放。合成跟不上时会等下一段。首播是从点击生成到浏览器安排第一段播放的时间，包含载入和缓冲。可暂停、继续或停止。取消勾选后仍可等整段生成再手动播放。</p>
+  <h3>让 Agent 开口</h3>
+  <p>打开顶部「Agent 语音」，选定允许使用的音色，按「连接本机 MCP」配置宿主。Agent 选择直接朗读时本机播放，选择语音消息时返回 WAV 和本机播放链接。链接只保留最近 8 条，换授权音色、关闭授权或重启后失效。聊天端是否显示播放器由宿主决定。关闭授权会停止当前 Agent 语音。</p>
   <h3>试听与保存</h3>
   <p>拖动波形可定位。试听会降低较响片段的音量，下载的 WAV 保持原始音量。刷新页面会清除新生成的结果。</p>
   <h3>怎么看耗时</h3>

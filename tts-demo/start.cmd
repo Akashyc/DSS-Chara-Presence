@@ -7,7 +7,7 @@ set "PY=.runtime\venv\Scripts\python.exe"
 set "PYTHONUTF8=1"
 set "PYTHONDONTWRITEBYTECODE=1"
 if exist "%PY%" (
-  "%PY%" -c "import importlib.util,sys; sys.exit(not all(importlib.util.find_spec(name) for name in ['kittenml','psutil','pynvml','soundfile','soxr']))" && goto serve
+  "%PY%" -c "import importlib.util,sys; sys.exit(not all(importlib.util.find_spec(name) for name in ['kittenml','psutil','pynvml','soundfile','soxr','mcp','sounddevice']))" && goto serve
 ) else (
   uv venv .runtime\venv --python 3.12 --managed-python --no-config || goto failed
 )

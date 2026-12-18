@@ -38,7 +38,7 @@ def library():
     return dll
 
 
-def generate(model, text, path, transcript):
+def generate(model, text, path, transcript, emit):
     start = time.perf_counter()
     dll = library()
     ctx = dll.breeze_init(str(CATALOG[model].files[0].path).encode(), 1)
@@ -54,15 +54,25 @@ def generate(model, text, path, transcript):
             recording = soxr.resample(recording, source_rate, rate)
         req = Request(text=text.encode(), ref_text=transcript.encode(), cfg_scale=1, seed=42,
                       ref_audio=recording.ctypes.data_as(Floats), ref_audio_len=len(recording))
-        chunks = []
+        failure = None
 
         @AudioCallback
-        def collect(samples, count, _):
-            chunks.append(np.ctypeslib.as_array(samples, shape=(count,)).copy())
-            return 0
+        def deliver(samples, count, _):
+            nonlocal failure
+            # ctypes cannot propagate Python exceptions through a C callback.
+            try:
+                if count > 0:
+                    emit(np.ctypeslib.as_array(samples, shape=(count,)), rate)
+                return 0
+            except Exception as error:
+                failure = error
+                return 1
 
-        if dll.breeze_generate(ctx, c.byref(req), collect, None) or not chunks:
+        code = dll.breeze_generate(ctx, c.byref(req), deliver, None)
+        if failure is not None:
+            raise failure
+        if code:
             raise RuntimeError("Breeze synthesis failed")
-        return np.concatenate(chunks), rate, ready - start, time.perf_counter() - ready
+        return ready - start, time.perf_counter() - ready
     finally:
         dll.breeze_free(ctx)

@@ -1,4 +1,5 @@
 import atexit
+import base64
 import json
 import sys
 import threading
@@ -10,6 +11,7 @@ from pathlib import Path
 import psutil
 import pynvml as nv
 
+import agent_audio
 import prepare
 import speech
 import voices
@@ -27,9 +29,12 @@ for model in MODELS:
     SAMPLES["/sample/" + model] = SAMPLES["/sample/estella/" + model]
 SAMPLES["/sample/estella"] = SAMPLES["/sample/kitten"]
 FILES = {"/": ("index.html", "text/html; charset=utf-8"),
+         "/stream.js": ("stream.js", "text/javascript"),
          "/studio.css": ("studio.css", "text/css"), "/studio.js": ("studio.js", "text/javascript"),
          "/font.css": ("font.css", "text/css"), "/OFL.txt": ("OFL.txt", "text/plain")}
 busy = threading.Lock()
+agent = agent_audio.AgentAudio()
+web_job = None
 selection = ROOT / "active-model.txt"
 active = None
 
@@ -47,7 +52,7 @@ def initialize():
 
 
 def snapshot():
-    return {"active": active, "models": prepare.states.copy(), "busy": busy.locked()}
+    return {"active": active, "models": prepare.states.copy(), "busy": busy.locked(), "agent": agent.info()}
 
 
 def select(key):
@@ -90,7 +95,8 @@ def library():
     for key, info in catalog.items():
         info["sample"] = has_sample(key, "estella")
     return {"catalog": catalog, "runtime": {"folder": str(FOLDER), "url": LIBRARY.url},
-            "state": snapshot()}
+            "state": snapshot(), "mcp": {"command": sys.executable, "args": [
+                "-B", "-X", "utf8", str(WEB.parent.resolve() / "agent_mcp.py")]}}
 
 
 try:
@@ -144,19 +150,23 @@ class Studio(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def reply(self, code, data, mime="text/plain; charset=utf-8", **headers):
-        if isinstance(data, str):
-            data = data.encode()
+    def start_reply(self, code, mime, length=None, **headers):
         self.send_response(code)
         self.send_header("Content-Type", mime)
-        self.send_header("Content-Length", str(len(data)))
+        if length is not None:
+            self.send_header("Content-Length", str(length))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy", "default-src 'self'; font-src 'self' data:; "
-                         "media-src blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+                         "media-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
         for key, value in headers.items():
             self.send_header(key, str(value))
         self.end_headers()
+
+    def reply(self, code, data, mime="text/plain; charset=utf-8", **headers):
+        if isinstance(data, str):
+            data = data.encode()
+        self.start_reply(code, mime, len(data), **headers)
         try:
             self.wfile.write(data)
         except ConnectionError:
@@ -167,6 +177,86 @@ class Studio(BaseHTTPRequestHandler):
 
     def audio(self, wav, load_time, elapsed):
         self.reply(200, wav, "audio/wav", **{"X-Load": load_time, "X-Synthesis": elapsed})
+
+    def stream_speech(self, data):
+        global web_job
+        request_id = data.get("id")
+        if not isinstance(request_id, str) or not 1 <= len(request_id) <= 64:
+            raise InvalidInput("缺少本次试听编号。")
+        stop = threading.Event()
+        web_job = request_id, stop
+        started = False
+
+        def send(item):
+            nonlocal started
+            if not started:
+                # HTTP/1.0 closes the stream after the final record. No guessed WAV length.
+                self.start_reply(200, "application/x-ndjson")
+                started = True
+            self.wfile.write(json.dumps(item).encode() + b"\n")
+            self.wfile.flush()
+
+        def emit(pcm):
+            send({"pcm": base64.b64encode(pcm).decode("ascii")})
+
+        try:
+            wav, load, elapsed = synthesize(data, emit, stop)
+            send({"header": base64.b64encode(wav[:44]).decode("ascii"), "load": load, "elapsed": elapsed})
+        except (ConnectionError, speech.Cancelled):
+            if not started:
+                self.reply(409, "试听已停止。")
+        except Exception:
+            if not started:
+                raise
+            try:
+                send({"error": "语音流中断，请重新生成。"})
+            except ConnectionError:
+                pass
+        finally:
+            web_job = None
+
+    def mcp_call(self, data, owner):
+        action = data.get("action")
+        if action in ("status", "stop"):
+            if action == "stop":
+                agent.cancel(owner)
+            return self.send_json({**agent.info(owner), "model": active, "busy": busy.locked()})
+        if action not in ("speak", "message"):
+            return self.reply(400, "不支持的语音操作。")
+        if not busy.acquire(blocking=False):
+            return self.reply(409, "本机正在合成、播放或切换模型，请稍后重试。")
+        handed_off = False
+        job = None
+        try:
+            if not active:
+                return self.reply(409, "请先在试听室选择一个已安装的模型。")
+            scan(active)
+            if not active:
+                return self.reply(409, "模型文件已更改，请重新选择。")
+            job, request = agent.begin(owner, action, active, data.get("text"))
+            if action == "speak":
+                player = threading.Thread(target=agent_audio.speak, args=(job, request, busy), daemon=True)
+                player.start()
+                handed_off = True
+                return self.send_json({"status": "accepted", "mode": "speak"})
+            job.status = "generating"
+            wav, _, _ = synthesize(request, stop=job.stop)
+            path = agent.publish(job, wav)
+            self.reply(200, wav, "audio/wav", **{"X-DSS-Message": path})
+        except InvalidInput as error:
+            if job:
+                job.status = "failed"
+            self.reply(400, str(error))
+        except speech.Cancelled:
+            job.status = "stopped"
+            self.reply(409, "本次语音已停止。")
+        except Exception:
+            if job:
+                job.status = "failed"
+            self.reply(500, "生成失败，请检查试听室。")
+        finally:
+            if not handed_off:
+                busy.release()
 
     def do_GET(self):
         if self.headers.get("Host") != HOST:
@@ -187,6 +277,15 @@ class Studio(BaseHTTPRequestHandler):
                 return self.reply(422, "下载配置读取失败，请重新保存。")
             detected = bool(urllib.request.getproxies().get("https") and not urllib.request.proxy_bypass("huggingface.co"))
             return self.send_json({"address": address, "detected": detected})
+        if self.path.startswith("/message/"):
+            with agent.lock:
+                wav = agent.messages.get(self.path.removesuffix("voice.wav"))
+            if not wav:
+                return self.reply(404, "本机语音已过期或授权已关闭。")
+            if self.path.endswith("/"):
+                return self.reply(200, (WEB / "message.html").read_bytes(), "text/html; charset=utf-8",
+                                  **{"Referrer-Policy": "no-referrer"})
+            return self.reply(200, wav, "audio/wav")
         if self.path in SAMPLES:
             try:
                 voice, key = SAMPLES[self.path]
@@ -202,11 +301,17 @@ class Studio(BaseHTTPRequestHandler):
         self.reply(404, "没有这个资源。")
 
     def do_POST(self):
-        if self.headers.get("Host") != HOST or self.headers.get("Origin") != URL:
+        origin = self.headers.get("Origin")
+        owner = self.headers.get("X-DSS-Bridge", "")
+        bridge = self.path == "/api/mcp"
+        if self.headers.get("Host") != HOST or origin != (None if bridge else URL):
+            return self.reply(403, "请从本机打开试听台。")
+        # A bridge ID scopes cancellation to one stdio client, not to a host conversation.
+        if bridge and (len(owner) != 32 or any(ch not in "0123456789abcdef" for ch in owner)):
             return self.reply(403, "请从本机打开试听台。")
         if self.path not in ("/api/speech", "/api/select", "/api/download", "/api/rescan",
                              "/api/pause", "/api/cancel", "/api/delete", "/api/voices",
-                             "/api/proxy", "/api/probe"):
+                             "/api/proxy", "/api/probe", "/api/stop", "/api/mcp", "/api/agent"):
             return self.reply(404, "没有这个接口。")
         if self.headers.get_content_type() != "application/json":
             return self.reply(415, "请求格式有误。")
@@ -220,6 +325,22 @@ class Studio(BaseHTTPRequestHandler):
                 raise ValueError
         except (ValueError, RecursionError):
             return self.reply(400, "请求格式有误。")
+        if bridge:
+            return self.mcp_call(data, owner)
+        if self.path == "/api/stop":
+            job = web_job
+            if job and data.get("id") == job[0]:
+                job[1].set()
+            return self.send_json({"stopped": bool(job and job[1].is_set())})
+        if self.path == "/api/agent":
+            try:
+                if data.get("stop") is True:
+                    agent.cancel()
+                else:
+                    agent.settings(data.get("voice"))
+            except InvalidInput as error:
+                return self.reply(400, str(error))
+            return self.send_json(snapshot())
         if self.path == "/api/voices":
             try:
                 return self.send_json(voices.create(data))
@@ -275,6 +396,8 @@ class Studio(BaseHTTPRequestHandler):
                     if key == active:
                         select(None)
                     prepare.remove(key)
+                elif data.get("stream") is True:
+                    return self.stream_speech(data)
                 else:
                     result = synthesize(data)
         except InvalidInput as error:
@@ -316,5 +439,6 @@ if __name__ == "__main__":
         except KeyboardInterrupt:
             pass
         finally:
+            agent.cancel()
             prepare.stop()
             release_kitten()

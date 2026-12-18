@@ -5,7 +5,7 @@ const examples = ["欢迎回来。窗边那本书，还翻在昨天那一页呢�
   "等一下……这句再说一遍，我刚才差点笑出声。",
   "周三下午三点半，场景 B 的第 12 个镜头换成 Live2D。"];
 const exampleButtons = [...document.querySelectorAll("#examples button")];
-let connected = false, running = false;
+let connected = false, running = false, live = null;
 
 function canvasSize(canvas) {
   const width = canvas.clientWidth, height = canvas.clientHeight;
@@ -43,7 +43,7 @@ new ResizeObserver(ribbon).observe($("#ribbon"));
 
 const tracks = new Map(), rows = new Map(), picker = $("#model");
 const voice = $("#voice"), voices = new Map();
-let catalog, runtime, state, currentTrack, managing = false, revision = 0;
+let catalog, runtime, mcpConfig, state, currentTrack, managing = false, revision = 0;
 
 function makeRow(key, model) {
   const el = $("#modelRow").content.firstElementChild.cloneNode(true);
@@ -198,6 +198,7 @@ function applyState(next) {
     if (item.status === "failed") $("#libraryStatus").textContent = catalog[key].name + " 下载未完成。";
   }
   state = next;
+  renderAgent();
   if (changed) showTrack();
   renderLibrary();
   update();
@@ -209,6 +210,7 @@ function addVoice(item) {
 }
 
 function showTrack() {
+  if (live) stopLive();
   if (currentTrack) {
     currentTrack.audio.pause();
     currentTrack.el.hidden = true;
@@ -414,10 +416,83 @@ async function configureProxy(test) {
 $("#probe").onclick = () => configureProxy(true);
 $("#proxyForm").onsubmit = event => { event.preventDefault(); configureProxy(false); };
 
-function draw({canvas, audio, pcm}) {
+const agentDialog = $("#agentDialog"), agentVoice = $("#agentVoice");
+const agentStates = {accepted: "已接收", generating: "合成中", playing: "朗读中", stopping: "正在停止",
+  stopped: "已停止", finished: "已完成", failed: "失败，请检查模型或本机音频输出"};
+
+function renderAgent() {
+  const info = state.agent;
+  if (!info) return;
+  const enabled = !!info.voice;
+  const busy = ["accepted", "generating", "playing", "stopping"].includes(info.status);
+  $("#agentBtn").disabled = false;
+  $("#agentBtn").classList.toggle("enabled", enabled);
+  $("#agentBtn").textContent = enabled ? "Agent 已开启" : "Agent 语音";
+  $("#stopAgent").hidden = !busy;
+  $("#stopAgent").disabled = info.status === "stopping";
+  $("#stopAgent").lastChild.textContent = info.mode === "message" ? "停止生成" : "停止朗读";
+  $("#disableAgent").disabled = !enabled;
+  $("#enableAgent").disabled = !agentVoice.value || (enabled && agentVoice.value === info.voice);
+  $("#enableAgent").textContent = enabled ? "更新授权" : "允许本次使用";
+  const title = info.mode === "message" ? "语音消息" : "本机朗读";
+  const detail = agentStates[info.status];
+  $("#agentStatus").textContent = enabled
+    ? "已允许使用「" + (voices.get(info.voice)?.name || info.voice) + "」" + (detail ? " · " + title + detail : "")
+    : "未开启。Agent 无法自行打开授权。";
+  if (busy && info.mode === "speak") {
+    currentTrack?.audio.pause();
+    if (live && !live.stopped) stopLive();
+  }
+}
+
+function showAgentConfig() {
+  const codex = $("#clientFormat").value === "codex";
+  const command = JSON.stringify(mcpConfig.command.replaceAll("\\", "/"));
+  const args = JSON.stringify(mcpConfig.args.map(arg => arg.replaceAll("\\", "/")));
+  const config = "mcp_servers.dss_tts={command=" + command + ",args=" + args +
+    ",startup_timeout_sec=35,tool_timeout_sec=300}";
+  $("#agentConfig").textContent = codex ? "codex -c '" + config.replaceAll("'", "''") + "'" :
+    JSON.stringify({mcpServers: {dss_tts: mcpConfig}}, null, 2);
+  $("#connectHelp").textContent = codex
+    ? "在项目目录的 PowerShell 7 中运行。仅本次启动的 Codex 使用语音工具，不写入全局配置。"
+    : "添加到支持 stdio 的 Agent，已有其他服务时只合并 dss_tts。保持试听服务运行。";
+  $("#copyAgent").textContent = codex ? "复制命令" : "复制 JSON 配置";
+}
+$("#clientFormat").onchange = showAgentConfig;
+$("#agentBtn").onclick = () => {
+  agentVoice.replaceChildren(...Array.from(voices.values(), item => new Option(item.name, item.id)));
+  agentVoice.value = state.agent.voice || voice.value;
+  $("#agentError").textContent = "";
+  showAgentConfig();
+  renderAgent();
+  agentDialog.showModal();
+};
+agentVoice.onchange = renderAgent;
+async function controlAgent(data) {
+  const revisionNow = ++revision;
+  try {
+    const next = await sendSettings("agent", data);
+    if (revisionNow === revision) applyState(next);
+    if (!data.stop) agentDialog.close();
+  } catch (error) {
+    const target = agentDialog.open ? $("#agentError") : notice;
+    target.textContent = error instanceof TypeError ? "本机连接中断，请检查启动窗口。" : error.message;
+  }
+}
+$("#enableAgent").onclick = () => controlAgent({voice: agentVoice.value});
+$("#disableAgent").onclick = () => controlAgent({voice: null});
+$("#stopAgent").onclick = () => controlAgent({stop: true});
+$("#copyAgent").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText($("#agentConfig").textContent);
+    $("#copyAgent").textContent = "已复制";
+  } catch { $("#copyAgent").textContent = "请手动复制"; }
+};
+
+function draw({canvas, audio, pcm}, fraction = audio.currentTime / audio.duration) {
   const {ctx, width, height} = canvasSize(canvas);
   const color = getComputedStyle(canvas);
-  const played = width * audio.currentTime / audio.duration || 0;
+  const played = width * fraction || 0;
   const active = color.getPropertyValue("--accent"), idle = color.getPropertyValue("--wave");
   const bars = Math.floor(width / 4);
   const stride = pcm ? pcm.length / bars : 0;
@@ -455,16 +530,25 @@ function makeTrack(key, item) {
   save.setAttribute("aria-label", "下载 " + name + " WAV");
   save.download = "DSS-" + item.name + "-" + key + ".wav";
   play.onclick = async () => {
+    if (live?.track === track) {
+      const ctx = live.context;
+      if (ctx.state === "running") await ctx.suspend();
+      else if (ctx.state === "suspended") await ctx.resume();
+      return;
+    }
     if (!audio.paused) return audio.pause();
     try { await audio.play(); }
     catch { error.textContent = "浏览器未能播放音频，请下载 WAV 试听。"; }
   };
-  audio.onplay = audio.onpause = () => {
-    play.querySelector("use").setAttribute("href", audio.paused ? "#play" : "#pause");
-    play.setAttribute("aria-label", (audio.paused ? "播放 " : "暂停 ") + name);
-    el.classList.toggle("playing", !audio.paused);
+  track.playing = active => {
+    if (el.classList.contains("playing") === active) return;
+    play.querySelector("use").setAttribute("href", active ? "#pause" : "#play");
+    play.setAttribute("aria-label", (active ? "暂停 " : "播放 ") + name);
+    el.classList.toggle("playing", active);
   };
+  audio.onplay = audio.onpause = () => { if (live?.track !== track) track.playing(!audio.paused); };
   audio.ontimeupdate = () => {
+    if (live?.track === track) return;
     seek.value = audio.currentTime;
     seek.setAttribute("aria-valuetext", clock(audio.currentTime));
     find(".position").textContent = clock(audio.currentTime);
@@ -487,11 +571,20 @@ function update() {
   script.disabled = running;
   voice.disabled = running || managing || !voices.size;
   $("#clone").disabled = !connected || running || managing;
-  generate.disabled = !connected || running || managing || !currentTrack || state.busy || !text;
-  generate.querySelector("span").textContent = running ? "合成中…" : "生成语音";
+  $("#stream").disabled = running;
+  generate.disabled = live ? live.stopped : !connected || running || managing || !currentTrack || state.busy || !text;
+  generate.classList.toggle("busy", !!live);
+  generate.querySelector("use").setAttribute("href", live ? "#stop" : "#wave");
+  generate.querySelector("span").textContent = live ? (live.complete ? "停止播放" : "停止生成") : running ? "合成中…" : "生成语音";
   for (const {el, lastText} of tracks.values()) {
-    el.querySelector(".caption").textContent = lastText && lastText !== text ? "上次结果 · " + lastText : "";
+    el.querySelector(".caption").textContent = live?.track.el !== el && lastText && lastText !== text ? "上次结果 · " + lastText : "";
   }
+}
+
+function previewVolume(pcm) {
+  let energy = 0;
+  for (const value of pcm) energy += value * value;
+  return Math.min(1, 2068 / Math.sqrt(energy / pcm.length));
 }
 
 async function display(track, response, text, sample = false) {
@@ -509,9 +602,7 @@ async function display(track, response, text, sample = false) {
   const pcm = track.pcm = new Int16Array(buffer, 44);
   audio.pause();
   // Attenuate louder previews to about -24 dBFS RMS without changing the WAV.
-  let energy = 0;
-  for (const value of pcm) energy += value * value;
-  audio.volume = Math.min(1, 2068 / Math.sqrt(energy / pcm.length));
+  audio.volume = previewVolume(pcm);
   if (audio.src) URL.revokeObjectURL(audio.src);
   save.href = audio.src = URL.createObjectURL(new Blob([buffer], {type: "audio/wav"}));
   save.removeAttribute("aria-disabled");
@@ -522,8 +613,8 @@ async function display(track, response, text, sample = false) {
   el.querySelector(".duration").textContent = clock(duration);
   const load = Number(response.headers.get("X-Load"));
   const metrics = el.querySelectorAll("dd");
-  [duration, load, elapsed, elapsed / duration].forEach((value, i) => {
-    metrics[i].textContent = value.toFixed(2) + (i < 3 ? " s" : "");
+  [duration, live?.track === track ? live.first : null, load, elapsed, elapsed / duration].forEach((value, i) => {
+    metrics[i].textContent = value === null ? "—" : value.toFixed(2) + (i < 4 ? " s" : "");
   });
   track.lastText = text;
   track.status = sample ? "本机问候样音" : "已生成 · 24 kHz";
@@ -532,31 +623,100 @@ async function display(track, response, text, sample = false) {
   update();
 }
 
+function stopLive() {
+  if (!live || live.stopped) return;
+  if (!live.complete) post("stop", {id: live.id}).catch(() => {});
+  live.close();
+}
+
+function showLive(progress, started) {
+  if (progress.stopped || progress.track !== currentTrack) return;
+  const {track, first, duration, played, paused, complete, pcm} = progress;
+  const waiting = first && played >= duration && !complete;
+  const elapsed = ((performance.now() - started) / 1000).toFixed(1);
+  const stage = !first ? "正在缓冲" : paused ? "已暂停" : waiting ? "等待下一段" : complete ? "播放中" : "边生成边播";
+  const label = stage + (first ? "" : " · " + elapsed + " 秒");
+  if (notice.textContent !== label) notice.textContent = label;
+  track.play.disabled = !first;
+  track.playing(!!first && !paused);
+  track.seek.disabled = true;
+  track.el.querySelector(".position").textContent = clock(played);
+  track.el.querySelector(".duration").textContent = clock(duration);
+  const metrics = track.el.querySelectorAll("dd");
+  if (!complete && duration) metrics[0].textContent = duration.toFixed(2) + " s";
+  if (first) metrics[1].textContent = first.toFixed(2) + " s";
+  draw({canvas: track.canvas, pcm}, played / duration || 0);
+}
+
 async function synthesize() {
+  if (live) return stopLive();
   if (generate.disabled) return;
   const text = script.value.trim();
   const track = currentTrack;
-  const {el, key, error} = track;
+  const {el, key, error, audio, play, seek, save} = track;
+  const started = performance.now();
+  const metrics = [...el.querySelectorAll("dd")];
+  const previous = metrics.map(entry => entry.textContent);
+  const data = {model: key, voice: track.voice, text};
+  let timer, received = false;
   running = track.generated = true;
-  track.audio.pause();
-  renderLibrary();
-  update();
-  const started = Date.now();
-  const tick = () => {
-    notice.textContent = "合成中 · " + Math.floor((Date.now() - started) / 1000) + " 秒";
-  };
+  audio.pause();
+  audio.currentTime = 0;
   error.textContent = "";
   el.setAttribute("aria-busy", "true");
-  tick();
-  const timer = setInterval(tick, 1000);
+  renderLibrary();
+  update();
   try {
-    await display(track, await post("speech", {model: key, voice: track.voice, text}), text);
+    if ($("#stream").checked) {
+      live = new LiveAudio(track);
+      await live.context.resume();
+      if (live.stopped) return;
+      update();
+      metrics.forEach(entry => { entry.textContent = "—"; });
+      el.querySelector(".caption").textContent = "";
+      save.removeAttribute("href");
+      save.setAttribute("aria-disabled", "true");
+      showLive(live, started);
+      timer = setInterval(() => showLive(live, started), 120);
+      const response = await post("speech", {...data, stream: true, id: live.id}, live.controller.signal);
+      const wav = await live.consume(response, started);
+      await display(track, wav, text);
+      received = true;
+      showLive(live, started);
+      await live.drained;
+    } else {
+      const tick = () => { notice.textContent = "合成中 · " + Math.floor((performance.now() - started) / 1000) + " 秒"; };
+      tick();
+      timer = setInterval(tick, 1000);
+      await display(track, await post("speech", data), text);
+      received = true;
+    }
   } catch (err) {
-    const reason = err instanceof TypeError ? "本地连接中断，请检查启动窗口。" : err.message;
-    error.textContent = reason + (track.lastText ? " 已保留上次结果。" : "");
-    track.status = "合成失败";
+    if (!live?.stopped) {
+      const reason = err instanceof TypeError ? "本地连接中断，请检查启动窗口。" : err.message;
+      error.textContent = reason + (track.lastText ? " 已保留上次结果。" : "");
+      track.status = "合成失败";
+    }
   } finally {
     clearInterval(timer);
+    if (live) {
+      if (live.stopped) track.status = received ? "播放已停止" : "生成已停止";
+      live.close();
+      live = null;
+      track.playing(false);
+      if (!received) {
+        previous.forEach((value, i) => { metrics[i].textContent = value; });
+        if (audio.src) {
+          save.href = audio.src;
+          save.removeAttribute("aria-disabled");
+        }
+      }
+      play.disabled = seek.disabled = !track.pcm;
+      seek.value = 0;
+      el.querySelector(".position").textContent = "0:00";
+      el.querySelector(".duration").textContent = clock(track.pcm ? track.pcm.length / 24000 : 0);
+      draw(track);
+    }
     el.removeAttribute("aria-busy");
     running = false;
     if (track === currentTrack) notice.textContent = track.status;
@@ -564,6 +724,8 @@ async function synthesize() {
     update();
   }
 }
+
+window.addEventListener("pagehide", stopLive);
 
 generate.onclick = synthesize;
 script.oninput = update;
@@ -626,6 +788,12 @@ async function init() {
     const data = await response.json();
     catalog = data.catalog;
     runtime = data.runtime;
+    mcpConfig = data.mcp;
+    if (!data.mcp || typeof LiveAudio === "undefined" || !window.AudioContext ||
+        !window.TextDecoderStream || !crypto.randomUUID) {
+      $("#stream").checked = false;
+      $("#liveOption").hidden = true;
+    }
     const bySize = Object.entries(catalog).sort(([, a], [, b]) => a.size - b.size);
     for (const [key, model] of bySize) makeRow(key, model);
     const responseExample = await fetch("/api/example");
