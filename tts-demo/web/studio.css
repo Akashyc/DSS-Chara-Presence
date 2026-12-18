@@ -149,7 +149,7 @@ dialog p { color: #50595e; line-height: 1.8; font-size: 14px }
   padding: 17px 25px; position: relative;
 }
 .model-row + .model-row { border-top: 1px solid var(--line) }
-.model-row.selected { background: #f1f9f7; box-shadow: inset 4px 0 #228477 }
+.model-row.selected { background: #f1f9f7 }
 .model-row.selected h3 { color: #116b61 }
 .description p { font-size: 14px }
 .description span, .size { display: block; margin-top: 3px }
