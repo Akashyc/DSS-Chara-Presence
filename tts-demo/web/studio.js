@@ -416,30 +416,157 @@ async function configureProxy(test) {
 $("#probe").onclick = () => configureProxy(true);
 $("#proxyForm").onsubmit = event => { event.preventDefault(); configureProxy(false); };
 
+const deck = $("#agentPlayer"), agentPause = $("#agentPause"), listenHere = $("#listenHere");
+let speaker, agentLive, lastClip, agentTimer;
+let speakerMessage = "";
+
+function renderSpeaker() {
+  const info = state.agent;
+  if (lastClip && lastClip.voice !== info.voice) lastClip = null;
+  deck.hidden = !info.voice || !info.replyMode || (info.replyMode === "message" && !agentLive);
+  if (deck.hidden) return;
+  $("#agentLabel").textContent = "Agent · " + (voices.get(info.voice)?.name || info.voice);
+  listenHere.hidden = !!speaker;
+  listenHere.disabled = info.connected && !!info.mode && ["playing", "generating", "paused"].includes(info.status);
+  const clip = agentLive || lastClip;
+  const waiting = agentLive && !clip.complete && clip.first && clip.played >= clip.duration;
+  const message = !speaker ? speakerMessage || (info.connected ? "正在其他页面接收" : "播放器未连接")
+    : !speaker.ready ? "正在连接" : !agentLive ? speakerMessage || (lastClip ? "播放完毕" : "等待回复")
+    : !clip.first ? "正在合成" : clip.paused ? "已暂停" : waiting ? "等待下一段"
+    : clip.complete ? "播放中" : "边生成边播";
+  const status = $("#agentProgress");
+  if (status.textContent !== message) status.textContent = message;
+  agentPause.hidden = !speaker || !clip?.first;
+  agentPause.textContent = !agentLive ? "重播" : clip.paused ? "继续" : "暂停";
+  $("#agentTime").textContent = clip?.duration ? clock(clip.played) + " / " + clock(clip.duration) : "";
+  draw({canvas: deck.querySelector("canvas"), pcm: clip?.pcm}, clip?.played / clip?.duration || 0);
+}
+
+function reportPlayer(clip, playback) {
+  if (!clip.replay) post("agent", {id: clip.id, playback}).catch(() => {});
+}
+
+function closeClip(finished = false) {
+  const clip = agentLive;
+  if (!clip) return;
+  clearInterval(agentTimer);
+  agentLive = null;
+  if (finished) {
+    lastClip = clip;
+    reportPlayer(clip, "ended");
+  }
+  clip.close();
+  renderSpeaker();
+}
+
+function startClip(id, key, voiceId, replay = false) {
+  closeClip();
+  if (!replay) lastClip = null;
+  speakerMessage = "";
+  currentTrack?.audio.pause();
+  if (live) stopLive();
+  const context = speaker.context;
+  const clip = agentLive = new LiveAudio({key}, context);
+  Object.assign(clip, {id, voice: voiceId, replay, started: performance.now()});
+  if (context.state === "suspended") context.resume();
+  clip.drained.then(() => { if (clip === agentLive) closeClip(true); });
+  agentTimer = setInterval(renderSpeaker, 150);
+  renderSpeaker();
+  return clip;
+}
+
+agentPause.onclick = async () => {
+  if (!speaker) return;
+  if (!agentLive && lastClip) {
+    const clip = startClip("", lastClip.track.key, lastClip.voice, true);
+    clip.queue(lastClip.pcm, clip.started, true);
+    clip.finish(clip.started);
+  } else if (agentLive) {
+    const clip = agentLive;
+    if (clip.paused) await clip.context.resume();
+    else await clip.context.suspend();
+    if (clip === agentLive) reportPlayer(clip, clip.paused ? "paused" : "playing");
+  }
+  renderSpeaker();
+};
+
+async function listenToAgent(context) {
+  const controller = new AbortController();
+  speaker = {context, controller, ready: false};
+  speakerMessage = "";
+  renderSpeaker();
+  try {
+    const response = await post("agent/listen", {}, controller.signal);
+    for await (const packet of speechPackets(response)) {
+      if (packet.ready) {
+        speaker.ready = true;
+        renderSpeaker();
+      } else if (packet.begin) {
+        startClip(packet.begin, packet.model, packet.voice);
+      } else if (agentLive && !agentLive.replay) {
+        const clip = agentLive, first = clip.first;
+        if (packet.pcm) clip.queue(new Int16Array(packetBytes(packet.pcm).buffer), clip.started);
+        if (packet.end === clip.id) clip.finish(clip.started);
+        if (packet.stop === clip.id) {
+          speakerMessage = packet.failed ? "合成失败" : "已停止";
+          closeClip();
+        }
+        if (!first && clip.first) reportPlayer(clip, "playing");
+      }
+    }
+  } catch (error) {
+    if (agentLive) reportPlayer(agentLive, "failed");
+    if (!controller.signal.aborted) speakerMessage = error instanceof TypeError ? "播放连接中断" : error.message;
+  } finally {
+    controller.abort();
+    closeClip();
+    speaker = null;
+    lastClip = null;
+    context.close();
+    renderSpeaker();
+  }
+}
+
+listenHere.onclick = () => controlAgent({});
+window.addEventListener("pagehide", () => speaker?.controller.abort());
+
 const agentDialog = $("#agentDialog"), agentVoice = $("#agentVoice");
-const agentStates = {accepted: "已接收", generating: "合成中", playing: "朗读中", stopping: "正在停止",
+const quickReply = $("#quickReply"), replyModes = $("#replyModes");
+const returnAudio = $("#returnAudio");
+function selectedMode() {
+  if (replyModes.querySelector(":checked").value === "message") return "message";
+  return returnAudio.checked ? "both" : "speak";
+}
+
+const agentStates = {paused: "已暂停", accepted: "已接收", generating: "合成中", playing: "朗读中", stopping: "正在停止",
   stopped: "已停止", finished: "已完成", failed: "失败，请检查模型或本机音频输出"};
 
 function renderAgent() {
   const info = state.agent;
   if (!info) return;
   const enabled = !!info.voice;
-  const busy = ["accepted", "generating", "playing", "stopping"].includes(info.status);
+  const busy = ["accepted", "generating", "playing", "paused", "stopping"].includes(info.status);
   $("#agentBtn").disabled = false;
   $("#agentBtn").classList.toggle("enabled", enabled);
-  $("#agentBtn").textContent = enabled ? "Agent 已开启" : "Agent 语音";
+  quickReply.hidden = !enabled || !info.replyMode;
+  quickReply.value = info.replyMode || "speak";
+  replyModes.hidden = !info.replyMode;
+  $("#returnOption").hidden = !info.replyMode || selectedMode() === "message";
+  $("#fileHint").hidden = !info.replyMode || selectedMode() === "speak";
   $("#stopAgent").hidden = !busy;
   $("#stopAgent").disabled = info.status === "stopping";
   $("#stopAgent").lastChild.textContent = info.mode === "message" ? "停止生成" : "停止朗读";
   $("#disableAgent").disabled = !enabled;
-  $("#enableAgent").disabled = !agentVoice.value || (enabled && agentVoice.value === info.voice);
-  $("#enableAgent").textContent = enabled ? "更新授权" : "允许本次使用";
-  const title = info.mode === "message" ? "语音消息" : "本机朗读";
+  const unchanged = agentVoice.value === info.voice && selectedMode() === info.replyMode;
+  $("#enableAgent").disabled = !agentVoice.value || unchanged;
+  $("#enableAgent").textContent = enabled ? "保存更改" : "允许本次使用";
+  const title = info.mode === "message" ? "语音文件" : "试听室语音";
   const detail = agentStates[info.status];
   $("#agentStatus").textContent = enabled
     ? "已允许使用「" + (voices.get(info.voice)?.name || info.voice) + "」" + (detail ? " · " + title + detail : "")
     : "未开启。Agent 无法自行打开授权。";
-  if (busy && info.mode === "speak") {
+  renderSpeaker();
+  if (busy && info.mode !== "message") {
     currentTrack?.audio.pause();
     if (live && !live.stopped) stopLive();
   }
@@ -462,24 +589,46 @@ $("#clientFormat").onchange = showAgentConfig;
 $("#agentBtn").onclick = () => {
   agentVoice.replaceChildren(...Array.from(voices.values(), item => new Option(item.name, item.id)));
   agentVoice.value = state.agent.voice || voice.value;
+  const mode = state.agent.replyMode;
+  for (const radio of replyModes.elements) radio.checked = radio.value === (mode === "message" ? mode : "speak");
+  returnAudio.checked = mode === "both";
   $("#agentError").textContent = "";
   showAgentConfig();
   renderAgent();
   agentDialog.showModal();
 };
-agentVoice.onchange = renderAgent;
+agentVoice.onchange = replyModes.onchange = returnAudio.onchange = renderAgent;
 async function controlAgent(data) {
   const revisionNow = ++revision;
+  let context;
   try {
+    if (!speaker && !data.stop && data.voice !== null && data.replyMode !== "message") {
+      context = new AudioContext({latencyHint: "interactive"});
+      await context.resume();
+    }
     const next = await sendSettings("agent", data);
-    if (revisionNow === revision) applyState(next);
+    if (revisionNow === revision) {
+      applyState(next);
+      if (context && next.agent.voice && !speaker) {
+        listenToAgent(context);
+        context = null;
+      }
+    }
+    if (context) context.close();
     if (!data.stop) agentDialog.close();
   } catch (error) {
+    if (context) context.close();
+    quickReply.value = state.agent.replyMode;
     const target = agentDialog.open ? $("#agentError") : notice;
     target.textContent = error instanceof TypeError ? "本机连接中断，请检查启动窗口。" : error.message;
   }
 }
-$("#enableAgent").onclick = () => controlAgent({voice: agentVoice.value});
+$("#enableAgent").onclick = () => controlAgent({voice: agentVoice.value, replyMode: selectedMode()});
+quickReply.onchange = async () => {
+  quickReply.disabled = true;
+  try { await controlAgent({replyMode: quickReply.value}); }
+  finally { quickReply.disabled = false; }
+};
 $("#disableAgent").onclick = () => controlAgent({voice: null});
 $("#stopAgent").onclick = () => controlAgent({stop: true});
 $("#copyAgent").onclick = async () => {
@@ -537,6 +686,8 @@ function makeTrack(key, item) {
       return;
     }
     if (!audio.paused) return audio.pause();
+    if (agentLive?.replay) closeClip();
+    if (agentLive) return;
     try { await audio.play(); }
     catch { error.textContent = "浏览器未能播放音频，请下载 WAV 试听。"; }
   };
@@ -659,6 +810,7 @@ async function synthesize() {
   const previous = metrics.map(entry => entry.textContent);
   const data = {model: key, voice: track.voice, text};
   let timer, received = false;
+  if (agentLive?.replay) closeClip();
   running = track.generated = true;
   audio.pause();
   audio.currentTime = 0;

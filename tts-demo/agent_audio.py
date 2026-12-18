@@ -1,4 +1,4 @@
-"""Private, local speech output. The browser grants a voice for this service run."""
+"""Route each Agent reply to the authorized studio player, WAV output, or both."""
 import queue
 import threading
 import uuid
@@ -12,111 +12,107 @@ import voices
 class Job:
     owner: str
     mode: str
+    player: queue.SimpleQueue | None
+    id: str = field(default_factory=lambda: uuid.uuid4().hex)
     stop: threading.Event = field(default_factory=threading.Event)
+    drained: threading.Event = field(default_factory=threading.Event)
     status: str = "accepted"
+
+    def cancel(self, failed=False):
+        if not self.stop.is_set() and self.status in ("accepted", "generating", "playing", "paused"):
+            self.status = "failed" if failed else "stopping"
+            self.stop.set()
+            if self.player:
+                self.player.put({"stop": self.id, "failed": failed})
+            self.drained.set()
 
 
 class AgentAudio:
     def __init__(self):
-        self.lock = threading.RLock()
+        self.lock = threading.Lock()
         self.voice = None
+        self.reply_mode = "speak"
         self.job = None
-        self.messages = {}
+        self.player = None
 
-    def settings(self, voice):
+    def settings(self, data):
+        voice = data.get("voice")
         if voice is not None:
             voices.reference(voice)
         with self.lock:
+            mode = data.get("replyMode", self.reply_mode)
+            if mode not in ("speak", "both", "message"):
+                raise voices.InvalidInput("请选择有效的回复方式。")
+            if "voice" not in data:
+                if not self.voice:
+                    raise voices.InvalidInput("请先开启 Agent 语音。")
+                voice = self.voice
             if self.voice != voice:
-                self.cancel()
-                self.messages.clear()
+                if self.job:
+                    self.job.cancel()
+                if voice is None and self.player:
+                    self.player.put(None)
+                    self.player = None
                 self.voice = voice
+            self.reply_mode = mode if self.voice else "speak"
 
-    def publish(self, job, wav):
+    def connect(self):
         with self.lock:
-            if job.stop.is_set():
-                raise speech.Cancelled
-            # A short in-memory fallback for hosts that only display the text block.
-            if len(self.messages) == 8:
-                self.messages.pop(next(iter(self.messages)))
-            path = f"/message/{uuid.uuid4().hex}/"
-            self.messages[path] = wav
-            job.status = "finished"
-            return path
+            if not self.voice:
+                raise voices.InvalidInput("请先开启 Agent 语音。")
+            if self.player:
+                if self.job and self.job.status in ("accepted", "generating", "playing", "paused"):
+                    raise voices.InvalidInput("请先停止当前播放，再切换播放页面。")
+                self.player.put(None)
+            self.player = queue.SimpleQueue()
+            return self.player
+
+    def disconnect(self, player):
+        with self.lock:
+            if self.player is player:
+                self.player = None
+                if self.job and self.job.player is player:
+                    self.job.cancel()
+
+    def playback(self, job_id, state):
+        with self.lock:
+            job = self.job
+            if not job or job.id != job_id or not job.player or job.stop.is_set() or job.drained.is_set():
+                return
+            if state in ("playing", "paused"):
+                job.status = state
+            elif state == "ended":
+                job.drained.set()
+            elif state == "failed":
+                job.cancel(failed=True)
 
     def info(self, owner=None):
         with self.lock:
             job = self.job
             if job and owner is not None and owner != job.owner:
                 job = None
-            return {"voice": self.voice, "status": job.status if job else "idle",
-                    "mode": job.mode if job else None}
+            return {"voice": self.voice, "replyMode": self.reply_mode, "connected": self.player is not None,
+                    "status": job.status if job else "idle", "mode": job.mode if job else None}
 
     def cancel(self, owner=None):
         with self.lock:
-            job = self.job
-            if job and (owner is None or job.owner == owner) and job.status in ("accepted", "playing", "generating"):
-                job.stop.set()
-                job.status = "stopping"
+            if self.job and (owner is None or self.job.owner == owner):
+                self.job.cancel()
 
-    def begin(self, owner, mode, model, text):
+    def begin(self, owner, action, model, text):
         with self.lock:
             if not self.voice:
                 raise voices.InvalidInput("请先在试听室的「Agent 语音」中允许本次使用。")
+            if action == "speak" and self.reply_mode != "speak":
+                raise voices.InvalidInput("请重新连接 DSS 语音 MCP 以使用新版回复方式。")
+            if action == "file" and self.reply_mode == "speak":
+                raise voices.InvalidInput("试听室未开启「返回 WAV 文件」。")
+            mode = "message" if action == "file" else self.reply_mode
+            if mode != "message" and not self.player:
+                raise voices.InvalidInput("请打开试听室，点「在此页播放」连接播放器。")
             data = {"model": model, "voice": self.voice, "text": text}
             speech.validate(data)
-            self.job = Job(owner, mode)
+            self.job = Job(owner, mode, self.player if mode != "message" else None)
+            if self.job.player:
+                self.job.player.put({"begin": self.job.id, "model": model, "voice": self.voice})
             return self.job, data
-
-
-def speak(job, data, busy):
-    """Keep the single-model lock until the last sample has played or been dropped."""
-    audio = queue.SimpleQueue()
-    failed = threading.Event()
-
-    def output():
-        try:
-            import numpy as np
-            import sounddevice as sd
-            # Wait for a short lead instead of playing the first 80 ms in isolation.
-            lead = bytearray()
-            while len(lead) < 38400:
-                chunk = audio.get()
-                if chunk is None:
-                    audio.put(None)
-                    break
-                lead.extend(chunk)
-            if not lead or job.stop.is_set():
-                return
-            rms = np.sqrt(np.mean(np.frombuffer(lead, "<i2").astype(float) ** 2))
-            gain = min(1, 2068 / max(1, rms))
-            with sd.RawOutputStream(samplerate=24000, channels=1, dtype="int16", latency="low") as stream:
-                job.status = "playing"
-                while lead is not None:
-                    pcm = (np.frombuffer(lead, "<i2") * gain).astype("<i2").tobytes()
-                    for pos in range(0, len(pcm), 1920):
-                        if job.stop.is_set():
-                            stream.abort()
-                            return
-                        stream.write(pcm[pos:pos + 1920])
-                    lead = audio.get()
-        except Exception:
-            failed.set()
-            job.stop.set()
-
-    player = threading.Thread(target=output, daemon=True)
-    try:
-        job.status = "generating"
-        player.start()
-        speech.synthesize(data, audio.put, job.stop)
-    except speech.Cancelled:
-        pass
-    except Exception:
-        failed.set()
-        job.stop.set()
-    finally:
-        audio.put(None)
-        if player.ident is not None:
-            player.join()
-        job.status = "failed" if failed.is_set() else "stopped" if job.stop.is_set() else "finished"
-        busy.release()

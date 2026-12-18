@@ -32,6 +32,7 @@ header { background: #fff; border-bottom: 1px solid var(--line) }
 #agentBtn, #stopAgent { margin-left: 18px; min-height: 36px; font-size: 13px; white-space: nowrap }
 #agentBtn { padding: 0 10px; border: 1px solid #d7dddd; background: white; color: #475258 }
 #agentBtn.enabled { color: #10685d; background: #eff9f6; border-color: #bfdcd7 }
+#quickReply { margin-left: 6px; padding: 0 6px; height: 36px; border: 1px solid #bfdcd7; border-radius: 7px; font-size: 13px; background: white; color: #10685d; cursor: pointer }
 #stopAgent { gap: 3px; color: #a63c22 }
 #agentStatus { color: #10685d; overflow-wrap: anywhere }
 #agentVoice, #clientFormat { width: 100%; padding: 8px; background: #fff; border-radius: 8px; border: 1px solid #ced4d5 }
@@ -39,12 +40,25 @@ header { background: #fff; border-bottom: 1px solid var(--line) }
 #agentDialog summary { cursor: pointer; font-weight: 600 }
 #agentDialog details p { margin-top: 8px; color: var(--muted); font-size: 13px }
 #agentDialog { width: min(530px,92vw) }
+#replyModes { margin: 16px 0; padding: 0; border: 0; min-width: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 10px }
+#replyModes[hidden], #returnOption[hidden], #agentPlayer[hidden] { display: none }
+#replyModes legend { font-size: 14px; font-weight: 600; padding: 0; margin-bottom: 7px }
+#replyModes label { padding: 12px; border: 1px solid #ced4d5; border-radius: 9px; margin: 0; cursor: pointer }
+#replyModes label:has(:checked) { background: #eff9f6; border-color: #218477; color: #10685d }
+#replyModes input { accent-color: #10685d; vertical-align: -1px; margin: 0 7px 0 0 }
+#replyModes small { display: block; font-size: 12px; font-weight: 400; color: #536269; margin-top: 4px }
 #agentConfig { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; font: 12px/1.55 Consolas, monospace; padding: 10px; background: #f3f5f6; border-radius: 7px }
-.voice-message { width: min(460px, 88%); margin: 22vh auto 0 }
-.voice-message h1 { font-size: 24px }
-.voice-message a { font-weight: 600; color: #10685d }
-.voice-message audio { width: 100%; margin: 16px 0 8px }
-.voice-message p { color: var(--muted); font-size: 14px }
+#fileHint { font-size: 13px; overflow-wrap: anywhere }
+#agentPlayer {
+  --accent: #16766d; --wave: #69b7ae;
+  display: flex; gap: 14px; align-items: center; min-height: 58px;
+  padding: 10px 18px; margin-bottom: 14px; border-radius: 12px; background: #e7f3f0; color: #125e56;
+}
+#agentLabel { overflow-wrap: anywhere; max-width: 32% }
+#agentProgress { font-size: 14px; overflow-wrap: anywhere }
+#agentPlayer canvas { flex: 1; width: 0; height: 34px; min-width: 0 }
+#agentTime { font-size: 13px; white-space: nowrap }
+#agentPlayer button { font-size: 13px; min-height: 34px; border-color: #afcec8; padding: 0 12px }
 #helpBtn { margin-left: 18px; height: 38px; color: #4c5358 }
 #helpBtn:hover, #clearBtn:hover { text-decoration: underline; text-underline-offset: 4px }
 .title { margin: 24px 0 18px }
@@ -292,6 +306,11 @@ progress::-webkit-progress-value { background: #228477; border-radius: 4px }
 @media(max-width:760px) {
   .wrap { width: min(92%,620px) }
   .bar { height: 55px }
+  .bar:has(#quickReply:not([hidden])) .product { display: none }
+  #agentPlayer { flex-wrap: wrap; padding: 10px 12px; gap: 8px; font-size: 14px }
+  #agentPlayer canvas { order: 1; flex-basis: 100%; height: 24px }
+  #agentLabel { max-width: 100% }
+  #agentTime { margin-left: auto }
   .product { margin-left: 10px; padding-left: 10px; font-size: 14px }
   #helpBtn { font-size: 0; gap: 0; margin-left: 10px; width: 32px }
   #helpBtn svg { width: 21px; height: 21px }
@@ -355,6 +374,11 @@ progress::-webkit-progress-value { background: #228477; border-radius: 4px }
   #agentBtn, #stopAgent { margin-left: 9px; font-size: 12px }
   #agentBtn { padding: 0 6px }
   #stopAgent svg { display: none }
+  #quickReply { font-size: 12px; padding: 0 2px }
+  .bar:has(#quickReply:not([hidden])) #online.ok { display: none }
+  #stopAgent, #stopAgent[hidden] + #agentBtn { margin-left: auto }
+  #replyModes { gap: 6px }
+  #replyModes label { padding: 10px 8px }
   #liveOption { gap: 5px; font-size: 12px }
   .compose-actions { display: flex; flex-wrap: wrap }
   .model-picker { justify-content: space-between; width: 100% }
@@ -400,10 +424,12 @@ progress::-webkit-progress-value { background: #228477; border-radius: 4px }
   .transfer { flex-wrap: wrap; gap: 5px }
   .transfer progress { flex-basis: 100% }
 }
+@media(max-width:460px) {
+  .bar:has(#quickReply:not([hidden])) { height: auto; min-height: 55px; flex-wrap: wrap; padding: 8px 0; row-gap: 6px }
+  #quickReply:not([hidden]) { order: 1; width: 100%; margin: 0; font-size: 14px }
+}
 @media(max-width:415px) {
   #clone svg, #reference:not(:empty)::before, #online.ok { display: none }
-  #stopAgent { margin-left: auto }
-  #stopAgent[hidden] + #agentBtn { margin-left: auto }
   .compose-actions { gap: 8px }
   .compose-actions .primary { padding: 0 8px }
   #counter { font-size: 11px }

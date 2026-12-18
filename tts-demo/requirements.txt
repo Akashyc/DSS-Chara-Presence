@@ -4,4 +4,3 @@ nvidia-ml-py==13.620.70
 soundfile==0.14.0
 soxr==1.2.0
 mcp==1.30.0
-sounddevice==0.5.6

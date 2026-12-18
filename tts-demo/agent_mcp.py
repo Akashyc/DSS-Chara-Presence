@@ -1,25 +1,48 @@
-"""stdio tools for the running DSS audition service. No model or private files here."""
+"""stdio tools for the running DSS studio. Only explicit WAV replies reach disk."""
 import asyncio
 import http.client
 import json
-import re
 import uuid
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import quote
 
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.utilities.types import Audio
 from mcp.types import CallToolResult, TextContent
 
 PORT = 8726
+OUTPUT = Path(__file__).resolve().parents[1] / "outputs" / "agent-voice"
 bridge = uuid.uuid4().hex
 mcp = FastMCP("DSS 本地语音", log_level="WARNING", instructions=(
-    "用户开启语音互动后，在用户搭话时主动用所选方式回答。想直接开口时用 avatar_perform，需要可点播的语音消息时用 "
-    "avatar_voice_message。同一句只选一种。禁止朗读内部推理、凭据、工具日志或未确认的草稿。"
-    "每句最多 120 字。使用前可用 avatar_capabilities 检查本机授权与状态。返回语音消息时保留音频或附带的点播链接。"
+    "用户开启语音互动后，搭话时调用一次 avatar_perform。试听室根据用户设置播放、返回 WAV 文件或同时执行。"
+    "只有用户明确要单独发文件且已允许时，才改用 avatar_voice_message。同一句只调用一次。"
+    "如果返回了本地 WAV 文件链接，原样保留在回复中。不要构造网页地址。"
+    "禁止朗读内部推理、凭据、工具日志或未确认的草稿。每句最多 120 字。"
 ))
 
 
+def audio_result(data):
+    if (len(data) <= 44 or data[:4] != b"RIFF" or data[8:12] != b"WAVE"
+            or int.from_bytes(data[40:44], "little") != len(data) - 44):
+        raise ValueError("本机没有返回有效的 WAV 音频。")
+    if OUTPUT.resolve() != OUTPUT:
+        raise ValueError("请使用项目内的语音输出目录。")
+    try:
+        OUTPUT.mkdir(parents=True, exist_ok=True)
+        path = OUTPUT / f"DSS-{datetime.now():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:10]}.wav"
+        with path.open("xb") as stream:
+            stream.write(data)
+    except OSError as error:
+        raise RuntimeError("WAV 保存失败，请检查项目输出目录和剩余空间。") from error
+    return CallToolResult(content=[
+        Audio(data=data, format="wav").to_audio_content(),
+        TextContent(type="text", text=f"[语音文件 WAV]({quote(path.as_posix(), safe='/:')})"),
+    ])
+
+
 def call(action, text=None):
-    connection = http.client.HTTPConnection("127.0.0.1", PORT, timeout=300 if action == "message" else 10)
+    connection = http.client.HTTPConnection("127.0.0.1", PORT, timeout=300 if text is not None else 10)
     try:
         body = json.dumps({"action": action, "text": text}, ensure_ascii=False).encode()
         connection.request("POST", "/api/mcp", body, {
@@ -29,18 +52,12 @@ def call(action, text=None):
         data = response.read()
         if response.status != 200:
             raise ValueError(data[:512].decode("utf-8", errors="replace"))
-        if action == "message":
-            if response.getheader("Content-Type") != "audio/wav" or not data.startswith(b"RIFF"):
-                raise ValueError("本机没有返回有效的语音消息。")
-            path = response.getheader("X-DSS-Message", "")
-            if not re.fullmatch(r"/message/[0-9a-f]{32}/", path):
-                raise ValueError("本机语音链接无效。")
-            link = f"[播放语音消息](http://127.0.0.1:{PORT}{path})"
-            return CallToolResult(content=[
-                Audio(data=data, format="wav").to_audio_content(),
-                TextContent(type="text", text=link),
-            ])
-        return json.loads(data)
+        if action in ("reply", "file") and response.getheader("Content-Type") == "audio/wav":
+            return audio_result(data)
+        result = json.loads(data)
+        if action == "reply":
+            return CallToolResult(content=[TextContent(type="text", text=data.decode())], structuredContent=result)
+        return result
     except (OSError, http.client.HTTPException, json.JSONDecodeError) as error:
         raise RuntimeError("请检查本机 DSS 试听室是否已启动。") from error
     finally:
@@ -49,20 +66,20 @@ def call(action, text=None):
 
 @mcp.tool()
 def avatar_capabilities() -> dict:
-    """查询模型、用户已允许的音色及本连接最近的状态。voice 为空时请用户在试听室开启 Agent 语音。"""
+    """查看模型、授权音色、下一条回复方式 replyMode 和最近的任务。voice 为空时请用户开启 Agent 语音。"""
     return call("status")
 
 
-@mcp.tool()
-def avatar_perform(text: str) -> dict:
-    """直接在本机扬声器朗读一条已获允许的短回复。accepted 表示已接收，可查状态或停止。不要再发同一句语音消息。"""
-    return call("speak", text)
+@mcp.tool(structured_output=False)
+async def avatar_perform(text: str) -> CallToolResult:
+    """常规对话用这个工具。按试听室设置边生成边播、返回 WAV 或两者兼有。accepted 表示已接收朗读。"""
+    return await asyncio.to_thread(call, "reply", text)
 
 
 @mcp.tool(structured_output=False)
 async def avatar_voice_message(text: str) -> CallToolResult:
-    """向当前会话回复 WAV 音频和本机点播链接。不会自动播放。仅在用户需要语音消息时使用。"""
-    return await asyncio.to_thread(call, "message", text)
+    """仅在用户明确要单独发语音文件时使用。需先允许返回 WAV，调用后不播放。"""
+    return await asyncio.to_thread(call, "file", text)
 
 
 @mcp.tool()

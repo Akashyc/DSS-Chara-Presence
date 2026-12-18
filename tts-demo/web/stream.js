@@ -23,12 +23,17 @@ async function* speechPackets(response) {
   if (pending) throw new Error("语音流不完整。");
 }
 
+function packetBytes(value) {
+  return Uint8Array.from(atob(value), char => char.charCodeAt(0));
+}
+
 class LiveAudio {
-  constructor(track) {
+  constructor(track, context) {
     this.track = track;
     this.id = crypto.randomUUID();
     this.controller = new AbortController();
-    this.context = new AudioContext({latencyHint: "interactive"});
+    this.shared = !!context;
+    this.context = context || new AudioContext({latencyHint: "interactive"});
     this.gain = this.context.createGain();
     this.gain.connect(this.context.destination);
     this.pcm = new Int16Array(0);
@@ -76,11 +81,18 @@ class LiveAudio {
     };
   }
 
+  finish(started) {
+    if (!this.pcm.length) throw new Error("没有收到音频。");
+    if (!this.next) this.queue(new Int16Array(0), started, true);
+    this.complete = true;
+    if (this.context.currentTime >= this.next) this.resolve();
+  }
+
   async consume(response, started) {
     let end;
     for await (const packet of speechPackets(response)) {
       if (this.stopped) throw new DOMException("已停止", "AbortError");
-      const bytes = Uint8Array.from(atob(packet.pcm ?? packet.header), char => char.charCodeAt(0));
+      const bytes = packetBytes(packet.pcm ?? packet.header);
       if (packet.pcm) this.queue(new Int16Array(bytes.buffer), started);
       else end = {...packet, bytes};
     }
@@ -88,9 +100,7 @@ class LiveAudio {
         new DataView(end.bytes.buffer).getUint32(40, true) !== this.pcm.byteLength) {
       throw new Error("语音流不完整。");
     }
-    if (!this.next) this.queue(new Int16Array(0), started, true);
-    this.complete = true;
-    if (this.context.currentTime >= this.next) this.resolve();
+    this.finish(started);
     return new Response(new Blob([end.bytes, this.pcm], {type: "audio/wav"}),
       {headers: {"X-Load": end.load, "X-Synthesis": end.elapsed}});
   }
@@ -98,6 +108,7 @@ class LiveAudio {
   close() {
     this.controller.abort();
     this.resolve();
-    if (this.context.state !== "closed") this.context.close();
+    this.gain.disconnect();
+    if (!this.shared && this.context.state !== "closed") this.context.close();
   }
 }

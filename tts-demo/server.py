@@ -1,6 +1,7 @@
 import atexit
 import base64
 import json
+import queue
 import sys
 import threading
 import urllib.request
@@ -158,7 +159,7 @@ class Studio(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy", "default-src 'self'; font-src 'self' data:; "
-                         "media-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+                         "media-src blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
         for key, value in headers.items():
             self.send_header(key, str(value))
         self.end_headers()
@@ -178,6 +179,10 @@ class Studio(BaseHTTPRequestHandler):
     def audio(self, wav, load_time, elapsed):
         self.reply(200, wav, "audio/wav", **{"X-Load": load_time, "X-Synthesis": elapsed})
 
+    def packet(self, item):
+        self.wfile.write(json.dumps(item).encode() + b"\n")
+        self.wfile.flush()
+
     def stream_speech(self, data):
         global web_job
         request_id = data.get("id")
@@ -193,8 +198,7 @@ class Studio(BaseHTTPRequestHandler):
                 # HTTP/1.0 closes the stream after the final record. No guessed WAV length.
                 self.start_reply(200, "application/x-ndjson")
                 started = True
-            self.wfile.write(json.dumps(item).encode() + b"\n")
-            self.wfile.flush()
+            self.packet(item)
 
         def emit(pcm):
             send({"pcm": base64.b64encode(pcm).decode("ascii")})
@@ -215,17 +219,40 @@ class Studio(BaseHTTPRequestHandler):
         finally:
             web_job = None
 
+    def listen_agent(self):
+        try:
+            player = agent.connect()
+        except InvalidInput as error:
+            return self.reply(409, str(error))
+        try:
+            self.start_reply(200, "application/x-ndjson")
+            self.packet({"ready": True})
+            while True:
+                try:
+                    item = player.get(timeout=2)
+                except queue.Empty:
+                    item = {}  # Detect a closed tab even while the Agent is idle.
+                if item is None:
+                    return
+                self.packet({"pcm": base64.b64encode(item).decode("ascii")} if isinstance(item, bytes) else item)
+        except ConnectionError:
+            pass
+        finally:
+            agent.disconnect(player)
+
     def mcp_call(self, data, owner):
         action = data.get("action")
         if action in ("status", "stop"):
             if action == "stop":
                 agent.cancel(owner)
             return self.send_json({**agent.info(owner), "model": active, "busy": busy.locked()})
-        if action not in ("speak", "message"):
+        if action == "message":
+            return self.reply(409, "已改用本地 WAV 文件。请重新连接 DSS 语音 MCP。")
+        if action not in ("reply", "speak", "file"):
             return self.reply(400, "不支持的语音操作。")
         if not busy.acquire(blocking=False):
             return self.reply(409, "本机正在合成、播放或切换模型，请稍后重试。")
-        handed_off = False
+        sent = False
         job = None
         try:
             if not active:
@@ -234,29 +261,37 @@ class Studio(BaseHTTPRequestHandler):
             if not active:
                 return self.reply(409, "模型文件已更改，请重新选择。")
             job, request = agent.begin(owner, action, active, data.get("text"))
-            if action == "speak":
-                player = threading.Thread(target=agent_audio.speak, args=(job, request, busy), daemon=True)
-                player.start()
-                handed_off = True
-                return self.send_json({"status": "accepted", "mode": "speak"})
+            # The request thread keeps the lock until the browser drains its last buffer.
+            if job.mode == "speak":
+                self.send_json({"status": "accepted", "mode": job.mode})
+                sent = True
             job.status = "generating"
-            wav, _, _ = synthesize(request, stop=job.stop)
-            path = agent.publish(job, wav)
-            self.reply(200, wav, "audio/wav", **{"X-DSS-Message": path})
-        except InvalidInput as error:
-            if job:
-                job.status = "failed"
-            self.reply(400, str(error))
+            wav, _, _ = synthesize(request, job.player.put if job.player else None, job.stop)
+            if job.stop.is_set():
+                raise speech.Cancelled
+            if job.player:
+                job.player.put({"end": job.id})
+            if not sent:
+                self.reply(200, wav, "audio/wav")
+                sent = True
+            if job.player and not job.drained.wait(300):
+                job.cancel(failed=True)
+            if job.status != "failed":
+                job.status = "stopped" if job.stop.is_set() else "finished"
         except speech.Cancelled:
-            job.status = "stopped"
-            self.reply(409, "本次语音已停止。")
-        except Exception:
+            if job.status != "failed":
+                job.status = "stopped"
+            if not sent:
+                self.reply(409, "本次语音已停止。")
+        except Exception as error:
             if job:
-                job.status = "failed"
-            self.reply(500, "生成失败，请检查试听室。")
+                job.cancel(failed=True)
+            if not sent:
+                if isinstance(error, InvalidInput):
+                    return self.reply(400, str(error))
+                return self.reply(500, "生成失败，请检查试听室。")
         finally:
-            if not handed_off:
-                busy.release()
+            busy.release()
 
     def do_GET(self):
         if self.headers.get("Host") != HOST:
@@ -277,15 +312,6 @@ class Studio(BaseHTTPRequestHandler):
                 return self.reply(422, "下载配置读取失败，请重新保存。")
             detected = bool(urllib.request.getproxies().get("https") and not urllib.request.proxy_bypass("huggingface.co"))
             return self.send_json({"address": address, "detected": detected})
-        if self.path.startswith("/message/"):
-            with agent.lock:
-                wav = agent.messages.get(self.path.removesuffix("voice.wav"))
-            if not wav:
-                return self.reply(404, "本机语音已过期或授权已关闭。")
-            if self.path.endswith("/"):
-                return self.reply(200, (WEB / "message.html").read_bytes(), "text/html; charset=utf-8",
-                                  **{"Referrer-Policy": "no-referrer"})
-            return self.reply(200, wav, "audio/wav")
         if self.path in SAMPLES:
             try:
                 voice, key = SAMPLES[self.path]
@@ -311,7 +337,8 @@ class Studio(BaseHTTPRequestHandler):
             return self.reply(403, "请从本机打开试听台。")
         if self.path not in ("/api/speech", "/api/select", "/api/download", "/api/rescan",
                              "/api/pause", "/api/cancel", "/api/delete", "/api/voices",
-                             "/api/proxy", "/api/probe", "/api/stop", "/api/mcp", "/api/agent"):
+                             "/api/proxy", "/api/probe", "/api/stop", "/api/mcp", "/api/agent",
+                             "/api/agent/listen"):
             return self.reply(404, "没有这个接口。")
         if self.headers.get_content_type() != "application/json":
             return self.reply(415, "请求格式有误。")
@@ -332,12 +359,17 @@ class Studio(BaseHTTPRequestHandler):
             if job and data.get("id") == job[0]:
                 job[1].set()
             return self.send_json({"stopped": bool(job and job[1].is_set())})
+        if self.path == "/api/agent/listen":
+            return self.listen_agent()
         if self.path == "/api/agent":
             try:
                 if data.get("stop") is True:
                     agent.cancel()
+                elif "playback" in data:
+                    agent.playback(data.get("id"), data["playback"])
+                    return self.send_json({"ok": True})
                 else:
-                    agent.settings(data.get("voice"))
+                    agent.settings(data)
             except InvalidInput as error:
                 return self.reply(400, str(error))
             return self.send_json(snapshot())
