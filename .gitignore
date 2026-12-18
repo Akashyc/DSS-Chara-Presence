@@ -1,4 +1,5 @@
 /.runtime/
+/dist/
 /voices/
 /.taste-skill/
 __pycache__/

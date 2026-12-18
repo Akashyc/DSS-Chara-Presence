@@ -1,0 +1,21 @@
+DSS 众生绘卷语音室 · Windows x64
+
+Bundled components
+
+uv 0.13.14 (Windows x86_64) · https://github.com/astral-sh/uv
+See licenses/uv-MIT.txt and licenses/uv-Apache-2.0.txt.
+
+Figtree · https://github.com/erikdkennedy/figtree
+See app/web/OFL.txt.
+
+Optional models, downloaded separately
+
+Breeze TTS 2 is licensed under the BreezeBlue Research and Non-Commercial License Agreement. Copyright (c) 2026 RESONIA, INC. All Rights Reserved.
+See licenses/Breeze-TTS-2.txt and https://huggingface.co/BreezeBlue/Breeze-TTS-2
+GGUF weights and the Windows Vulkan library are provided by https://github.com/HoppouAI/Breeze-TTS-2.cpp
+
+Powered by KittenML
+This Stellon Labs Model is licensed under the Stellon Labs Community License, Copyright ©  Stellon Labs Inc. All Rights Reserved
+See licenses/Kitten-TTS-2.txt and https://huggingface.co/KittenML/kitten-tts-2
+
+The Python runtime, Python packages, model weights and voice recordings are not bundled in this ZIP.
