@@ -2,10 +2,11 @@
 from pathlib import Path
 from typing import NamedTuple
 
-ROOT = Path(__file__).resolve().parents[1] / ".runtime"
-FOLDER = ROOT / "breeze"
-KITTEN = ROOT / "kitten-tts-2"
-HUB = ROOT / "hf" / "hub"
+from ..config import MODELS_DIR
+
+FOLDER = MODELS_DIR / "breeze"
+KITTEN = MODELS_DIR / "kitten-tts-2"
+HUB = MODELS_DIR / "hf" / "hub"
 DECODER = HUB / "models--ResembleAI--chatterbox-turbo"
 DECODER_REV = "749d1c1a46eb10492095d68fbcf55691ccf137cd"
 BREEZE_URL = "https://huggingface.co/HoppouAI/Breeze-TTS-2.cpp/resolve/e4fae6493ffb8bbeacc402d1b36f18dfa18fc8d5/"

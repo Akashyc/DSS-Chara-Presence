@@ -7,7 +7,7 @@ from functools import cache
 import numpy as np
 import soundfile as sf
 
-from catalog import CATALOG, LIBRARY
+from ..server.catalog import CATALOG, LIBRARY
 
 Floats = c.POINTER(c.c_float)
 AudioCallback = c.CFUNCTYPE(c.c_int, Floats, c.c_int, c.c_void_p)
@@ -41,7 +41,9 @@ def library():
 def generate(model, text, path, transcript, emit):
     start = time.perf_counter()
     dll = library()
-    ctx = dll.breeze_init(str(CATALOG[model].files[0].path).encode(), 1)
+    # This DLL cannot open a UTF-8 absolute path containing Chinese folder names.
+    model_path = os.path.relpath(CATALOG[model].files[0].path)
+    ctx = dll.breeze_init(model_path.encode(), 1)
     if not ctx:
         raise RuntimeError("Breeze initialization failed")
     try:

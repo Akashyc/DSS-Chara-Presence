@@ -6,8 +6,7 @@
   <title>Agent 连接 · 众生绘卷语音</title>
   <link rel="stylesheet" href="font.css">
   <link rel="stylesheet" href="studio.css">
-  <script src="stream.js" defer></script>
-  <script src="studio.js" defer></script>
+  <script type="module" src="app.js"></script>
 </head>
 <body>
 <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
@@ -44,7 +43,7 @@
   </div>
 </header>
 <main class="wrap">
-  <p id="offline" role="alert" hidden>请双击项目里的 <b>tts-demo / start.cmd</b> 启动本机模型，然后访问 <a href="http://127.0.0.1:8726/">本地试听台</a>。</p>
+  <p id="offline" role="alert">请双击项目根目录的启动脚本，在自动打开的页面使用语音室。</p>
   <div id="agentTransport" hidden>
     <section id="agentPlayer" class="track" aria-label="Agent 播放器" hidden>
       <strong id="agentLabel"></strong>
@@ -98,7 +97,7 @@
           <label><input type="radio" name="replyMode" value="message">仅返回文件<small>生成 WAV，手动播放</small></label>
         </fieldset>
         <label class="consent" id="returnOption"><input id="returnAudio" type="checkbox">同时返回 WAV 文件</label>
-        <p id="fileHint" hidden>WAV 会返回给 Agent，并保存在 outputs/agent-voice。关闭授权后文件仍保留。</p>
+        <p id="fileHint" hidden>WAV 会返回给 Agent，并保存在 data/outputs/agent-voice。关闭授权后文件仍保留。</p>
         <p><span id="playHint">播放时请保持本页打开。</span>授权适用于本机所有 Agent，关闭授权或重启服务即可撤销。</p>
         <p id="noVoices" hidden>请先到<a href="#studio">语音室</a>克隆音色。</p>
         <div class="confirm-actions">
@@ -297,7 +296,7 @@
   <h3>暂停、取消与删除</h3>
   <p>暂停会保留已写入的分段，继续时重新排队。取消会清理该模型的下载临时文件。删除会移除已安装的模型文件。清理前会要求确认，角色录音和共享运行库会保留。</p>
   <h3>选择和克隆音色</h3>
-  <p>在「语音室」选音色，切换模型会保留当前音色。点「克隆音色」，导入本人或获授权的录音，核对逐字稿后保存。模型会根据录音和逐字稿合成新台词，无需训练。每份音色单独保存在项目的 voices 文件夹下。</p>
+  <p>在「语音室」选音色，切换模型会保留当前音色。点「克隆音色」，导入本人或获授权的录音，核对逐字稿后保存。模型会根据录音和逐字稿合成新台词，无需训练。每份音色单独保存在项目的 data/voices 文件夹下。</p>
   <h3>生成语音</h3>
   <p>选择示例或输入 1 至 120 字，点「生成语音」。每个模型和音色组合的最近一次结果都会在当前页面保留，切回即可重听。</p>
   <h3>下载慢怎么办</h3>

@@ -24,13 +24,15 @@ Windows 10 / 11 x64 联网体验版
 
 文件与隐私
 
-voices      导入后生成的参考录音与逐字稿
-outputs     开启返回文件后生成的 Agent 语音
-data        模型、运行库、模型选择和下载代理设置
-.runtime    本机 Python 环境与安装缓存
+data\voices           参考录音、逐字稿和本地样音
+data\outputs          选择返回文件后保存的 Agent 语音
+data\models\voice     模型、解码器和模型运行库
+data\settings         模型选择、音色配置和下载代理
+.runtime              Python 环境与可重建缓存
 
 如需转发，请使用最初下载的 ZIP。使用过的目录会包含个人数据。
-如需更换目录，请在新位置重新解压原始 ZIP，按需迁移自己的音色和模型，并重新复制 MCP 配置。
+如需更换目录，请在新位置重新解压原始 ZIP，将自己的 data 文件夹放入新目录，并重新复制 MCP 配置。
+从旧版迁移时，请在程序关闭后将原 voices、outputs 放入 data，原 data 中的 breeze、kitten-tts-2、hf 放入 data\models\voice，active-model.txt 和 download-proxy.txt 放入 data\settings。请勿覆盖已有数据。
 联网只用于安装依赖、下载模型和测试下载线路。语音合成在本机执行。
 若启用文件返回，所连接的 Agent 宿主也会收到音频和文件路径。
 本体验版供非商业测试。模型和组件许可请查看 NOTICE.txt、licenses 和模型下载来源。

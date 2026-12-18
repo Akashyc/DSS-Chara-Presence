@@ -12,9 +12,10 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 
-from catalog import ARCHIVE, CATALOG, DECODER, DECODER_REV, LIBRARY, RELEASE, ROOT
+from ..config import MODELS_DIR, SETTINGS
+from .catalog import ARCHIVE, CATALOG, DECODER, DECODER_REV, LIBRARY, RELEASE
 
-PROXY_FILE = ROOT / "download-proxy.txt"
+PROXY_FILE = SETTINGS / "download-proxy.txt"
 states = {}
 pending = deque()
 downloads = threading.Condition()
@@ -35,9 +36,9 @@ def check_running():
         raise Stopped
 
 
-def check_location(path):
-    if path.is_symlink() or not path.resolve().is_relative_to(ROOT.resolve()):
-        raise InstallError("请将文件直接放入项目的模型目录。")
+def check_location(path, root=MODELS_DIR):
+    if not path.is_relative_to(root) or path.resolve() != path:
+        raise InstallError("请直接使用本项目的数据目录，不要使用链接。")
 
 
 @lru_cache(maxsize=64)
@@ -142,7 +143,7 @@ def proxy_address(value):
 
 
 def saved_proxy():
-    check_location(PROXY_FILE)
+    check_location(PROXY_FILE, SETTINGS)
     try:
         return proxy_address(PROXY_FILE.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -152,7 +153,7 @@ def saved_proxy():
 def save_proxy(address):
     with downloads:
         temp = PROXY_FILE.with_suffix(".new")
-        check_location(temp)
+        check_location(temp, SETTINGS)
         temp.write_text(proxy_address(address), encoding="ascii")
         temp.replace(PROXY_FILE)
 
@@ -375,7 +376,9 @@ def stop():
 
 
 def start():
-    ROOT.mkdir(exist_ok=True)
+    for folder in (MODELS_DIR, SETTINGS):
+        check_location(folder, folder)
+        folder.mkdir(parents=True, exist_ok=True)
     for key in CATALOG:
         scan(key)
     threading.Thread(target=worker, daemon=True).start()

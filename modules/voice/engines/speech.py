@@ -1,68 +1,14 @@
-"""Local synthesis with a selected DSS reference voice."""
+"""Shared text validation, streaming and WAV output for the selected engine."""
 import io
-import os
 import re
-import time
 import wave
-from concurrent.futures import ProcessPoolExecutor
-from concurrent.futures.process import BrokenProcessPool
-from functools import cache
-from multiprocessing import get_context
 
-from catalog import HUB, KITTEN, MODELS, ROOT
-import voices
-from voices import InvalidInput
+from ..server import voices
+from ..server.catalog import MODELS
+from ..server.voices import InvalidInput
+from . import kitten
 
-kitten_pool = None
-kitten_pid = None
 SAMPLE = "欢迎回来。窗边那本书，还翻在昨天那一页呢。"
-os.environ.update(HF_HOME=str(ROOT / "hf"), TORCH_HOME=str(ROOT / "torch"),
-                  HF_HUB_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1",
-                  NUMBA_CACHE_DIR=str(ROOT / "numba"), OMP_NUM_THREADS="8",
-                  TOKENIZERS_PARALLELISM="false")
-
-
-@cache
-def load_kitten():
-    from kittenml import KittenTTS
-    return KittenTTS(str(KITTEN), device="cpu", cache_dir=str(HUB))
-
-
-def release_kitten():
-    global kitten_pool, kitten_pid
-    if kitten_pool is not None:
-        kitten_pool.shutdown(wait=True)
-        kitten_pool = kitten_pid = None
-
-
-def kitten(text, path, transcript):
-    start = time.perf_counter()
-    engine = load_kitten()
-    ready = time.perf_counter()
-    try:
-        samples = engine.generate(text, reference=str(path), reference_text=transcript,
-                                  normalize=False)
-    finally:
-        # Kitten 0.9.9 keys both caches by path, which stays the same when the recording changes.
-        engine._reference_cache.clear()
-        engine.codec._ref_cache.clear()
-    return samples, engine.sample_rate, ready - start, time.perf_counter() - ready
-
-
-def run_kitten(text, path, transcript):
-    # PyTorch can retain several GiB after deleting an engine. Exit the worker on model switch.
-    global kitten_pool, kitten_pid
-    start = time.perf_counter()
-    try:
-        if kitten_pool is None:
-            kitten_pool = ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn"))
-            kitten_pid = kitten_pool.submit(os.getpid).result()
-        setup = time.perf_counter() - start
-        samples, rate, loading, elapsed = kitten_pool.submit(kitten, text, path, transcript).result()
-        return samples, rate, setup + loading, elapsed
-    except BrokenProcessPool:
-        release_kitten()
-        raise
 
 
 class Cancelled(Exception):
@@ -122,18 +68,14 @@ def synthesize(data, emit=None, stop=None):
             loading = elapsed = 0
             for phrase in phrases(text) if emit is not None else [text]:
                 check()
-                samples, rate, load, duration = run_kitten(phrase, path, transcript)
+                samples, rate, load, duration = kitten.generate(phrase, path, transcript)
                 deliver(samples, rate)
                 loading += load
                 elapsed += duration
         else:
-            import breeze
+            from . import breeze
             loading, elapsed = breeze.generate(key, text, path, transcript, deliver)
         check()
         if not audible:
             raise RuntimeError("Empty audio")
     return buf.getvalue(), round(loading, 4), round(elapsed, 4)
-
-
-def sample_path(key, voice="estella"):
-    return voices.STORE / voice / "samples" / key

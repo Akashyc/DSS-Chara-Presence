@@ -1,0 +1,126 @@
+import { $ } from "./shared.js";
+import { createAgent } from "./agent.js";
+import { createStudio } from "./studio.js";
+import { createLibrary } from "./library.js";
+
+const app = {connected: false, running: false, managing: false, revision: 0, applyState};
+app.studio = createStudio(app);
+app.agent = createAgent(app);
+app.library = createLibrary(app);
+
+function showView() {
+  const links = [...document.querySelectorAll("nav a")];
+  const active = links.find(link => link.hash === location.hash) || links[0];
+  for (const link of links) {
+    if (link === active) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  for (const view of document.querySelectorAll("[data-view]")) view.hidden = "#" + view.dataset.view !== active.hash;
+  document.title = active.textContent + " · 众生绘卷语音";
+  window.scrollTo(0, 0);
+}
+addEventListener("hashchange", showView);
+showView();
+
+$("#helpBtn").onclick = () => $("#helpDialog").showModal();
+document.querySelectorAll("dialog .close").forEach(btn => btn.onclick = () => btn.closest("dialog").close());
+
+function applyState(next) {
+  const changed = !app.state || app.state.active !== next.active;
+  app.library.onState(next, changed);
+  app.agent.onState(next);
+  app.state = next;
+  app.agent.render();
+  if (changed) app.studio.showTrack();
+  app.library.render();
+  app.studio.update();
+}
+
+function meter(id, percent, detail) {
+  const row = $(id), bar = row.querySelector("meter");
+  bar.hidden = !Number.isFinite(percent);
+  if (!bar.hidden) bar.value = percent;
+  row.querySelector("strong").textContent = bar.hidden ? "—" : percent.toFixed(1) + "%";
+  row.querySelector("span").textContent = detail;
+}
+
+const gib = bytes => (bytes / 2 ** 30).toFixed(2);
+function memory(id, data) {
+  if (!data) return meter(id, null, "不可用");
+  meter(id, 100 * data.used / data.total, gib(data.used) + " / " + gib(data.total) + " GiB");
+}
+
+function setOnline(online) {
+  if (app.connected === online) return;
+  app.connected = online;
+  $("#online").textContent = online ? "本机服务在线" : "本机服务中断";
+  $("#online").classList.toggle("ok", online);
+  if (app.state) {
+    app.agent.render();
+    app.studio.update();
+  }
+}
+
+async function monitor() {
+  if (!document.hidden) {
+    try {
+      const current = app.revision;
+      const response = await fetch("/api/resources", {signal: AbortSignal.timeout(5000)});
+      if (!response.ok) throw new Error();
+      const {cpu, threads, ram, gpu, service, state: next} = await response.json();
+      setOnline(true);
+      if (app.catalog && !app.managing && current === app.revision) {
+        if (app.running) next.busy = false;
+        if (JSON.stringify(next) !== JSON.stringify(app.state)) applyState(next);
+      }
+      meter("#cpu", cpu, threads + " 个逻辑处理器");
+      memory("#ram", ram);
+      meter("#gpu", gpu?.usage, gpu ? gpu.name.replace(/^NVIDIA GeForce | GPU$/g, "") : "不可用");
+      memory("#vram", gpu);
+      $("#serviceCpu").textContent = "CPU " + service.cpu.toFixed(1) + "%";
+      const size = service.ram < 2 ** 30 ? Math.round(service.ram / 2 ** 20) + " MiB" : gib(service.ram) + " GiB";
+      $("#serviceRam").textContent = "内存 " + size + " (" + (100 * service.ram / ram.total).toFixed(1) + "%)";
+      $("#live").textContent = "实时更新";
+      $("#live").className = "ok";
+    } catch {
+      setOnline(false);
+      for (const id of ["#cpu", "#ram", "#gpu", "#vram"]) meter(id, null, "—");
+      $("#serviceCpu").textContent = "CPU —";
+      $("#serviceRam").textContent = "内存 —";
+      $("#live").textContent = "读取失败，正在重试";
+      $("#live").className = "";
+    }
+  }
+  setTimeout(monitor, 500);
+}
+
+async function init() {
+  $("#offline").hidden = true;
+  app.studio.update();
+  try {
+    const response = await fetch("/api/models");
+    if (!response.ok) throw new Error();
+    const data = await response.json();
+    app.catalog = data.catalog;
+    app.runtime = data.runtime;
+    app.agent.configure(data.mcp, data.mcpName);
+    if (!window.AudioContext || !window.TextDecoderStream || !crypto.randomUUID) {
+      $("#stream").checked = false;
+      $("#liveOption").hidden = true;
+    }
+    const example = await fetch("/api/example");
+    if (!example.ok) throw new Error();
+    app.studio.load(await example.json());
+    app.library.load();
+    setOnline(true);
+    applyState(data.state);
+    monitor();
+  } catch {
+    $("#online").textContent = $("#mcpStatus").textContent = "未连接";
+    $("#agentConfig").textContent = "暂时无法获取配置，请启动本机语音服务后刷新。";
+    $("#offline").hidden = false;
+    $("#live").textContent = "未连接";
+  }
+  app.studio.update();
+}
+init();

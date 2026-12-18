@@ -1,7 +1,5 @@
-"use strict";
-
 // A browser read may split a line or contain several PCM packets.
-async function* speechPackets(response) {
+export async function* speechPackets(response) {
   if (!response.ok) throw new Error((await response.text()).slice(0, 150));
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let pending = "";
@@ -23,11 +21,11 @@ async function* speechPackets(response) {
   if (pending) throw new Error("语音流不完整。");
 }
 
-function packetBytes(value) {
+export function packetBytes(value) {
   return Uint8Array.from(atob(value), char => char.charCodeAt(0));
 }
 
-class LiveAudio {
+export class LiveAudio {
   constructor(track, context) {
     this.track = track;
     this.id = crypto.randomUUID();
@@ -111,4 +109,44 @@ class LiveAudio {
     this.gain.disconnect();
     if (!this.shared && this.context.state !== "closed") this.context.close();
   }
+}
+
+export function canvasSize(canvas) {
+  const width = canvas.clientWidth, height = canvas.clientHeight;
+  canvas.width = Math.round(width * devicePixelRatio);
+  canvas.height = Math.round(height * devicePixelRatio);
+  const ctx = canvas.getContext("2d");
+  ctx.scale(devicePixelRatio, devicePixelRatio);
+  return {ctx, width, height};
+}
+
+export function draw({canvas, audio, pcm}, fraction = audio.currentTime / audio.duration) {
+  const {ctx, width, height} = canvasSize(canvas);
+  const color = getComputedStyle(canvas);
+  const played = width * fraction || 0;
+  const active = color.getPropertyValue("--accent"), idle = color.getPropertyValue("--wave");
+  const bars = Math.floor(width / 4);
+  const stride = pcm ? pcm.length / bars : 0;
+  for (let i = 0; i < bars; i++) {
+    let peak = 0;
+    for (let j = Math.floor(stride * i); j < Math.floor(stride * (i + 1)); j++) {
+      peak = Math.max(peak, Math.abs(pcm[j]));
+    }
+    const x = i * width / bars;
+    const size = Math.max(2, Math.sqrt(peak / 32768) * (height - 2));
+    ctx.fillStyle = x < played ? active : idle;
+    ctx.beginPath();
+    ctx.roundRect(x, (height - size) / 2, 2.5, size, 2);
+    ctx.fill();
+  }
+}
+
+export function clock(time) {
+  return Math.floor(time / 60) + ":" + String(Math.floor(time % 60)).padStart(2, "0");
+}
+
+export function previewVolume(pcm) {
+  let energy = 0;
+  for (const value of pcm) energy += value * value;
+  return Math.min(1, 2068 / Math.sqrt(energy / pcm.length));
 }

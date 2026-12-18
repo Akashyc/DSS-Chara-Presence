@@ -5,8 +5,8 @@ import time
 import uuid
 from dataclasses import dataclass, field
 
-import speech
-import voices
+from ..engines import speech
+from . import voices
 
 
 @dataclass

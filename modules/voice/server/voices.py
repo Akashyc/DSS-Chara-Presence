@@ -1,16 +1,13 @@
 """Local reference voices. Each directory contains a recording and its matching text."""
 import base64
 import io
+import json
 import tempfile
 import wave
 from pathlib import Path
 
-from catalog import ROOT
+from ..config import SETTINGS, VOICES as STORE
 
-STORE = ROOT.parent / "voices"
-ESTELLA = ROOT.parents[1] / "DSS-Souls-Data" / "Customize" / "艾斯特拉·柴特基普塔" / "4. 音色"
-DEFAULT = "si_siyin"
-NAMES = {DEFAULT: "祀", "estella": "艾斯特拉"}
 MAX_AUDIO = 16 * 1024 * 1024
 MAX_ENCODED = 4 * ((MAX_AUDIO + 2) // 3)
 
@@ -23,6 +20,34 @@ def valid_name(name):
     return (isinstance(name, str) and 1 <= len(name) <= 32 and name.isprintable()
             and name == name.strip() and not name.startswith(".") and not name.endswith(".")
             and not set(name).intersection('<>:"/\\|?*') and not Path(name).is_reserved())
+
+
+def voice_settings():
+    path = SETTINGS / "voices.json"
+    if path.resolve() != path:
+        raise InvalidInput("音色配置不能使用链接。")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return {}, None, None
+    except ValueError as error:
+        raise InvalidInput("请检查 data/settings/voices.json 的格式。") from error
+    if not isinstance(data, dict):
+        raise InvalidInput("音色配置必须是 JSON 对象。")
+    names = data.get("names", {})
+    default, legacy = data.get("default"), data.get("legacySample")
+    if (not isinstance(names, dict)
+            or any(not valid_name(key) or not valid_name(name) for key, name in names.items())
+            or any(key is not None and not valid_name(key) for key in (default, legacy))):
+        raise InvalidInput("请检查 data/settings/voices.json 中的音色名称。")
+    return names, default, legacy
+
+
+NAMES, DEFAULT, LEGACY_SAMPLE = voice_settings()
+
+
+def sample_path(key, voice):
+    return STORE / voice / "samples" / key
 
 
 def check_text(text):
@@ -39,11 +64,9 @@ def reference(key):
     if not valid_name(key):
         raise InvalidInput("请选择音色库中的音色。")
     folder = STORE / key
-    if key == "estella" and not folder.exists():
-        folder = ESTELLA
     path, prompt = folder / "ref.wav", folder / "prompt.txt"
     try:
-        if any(p.is_symlink() or p.is_junction() for p in (STORE, folder, path, prompt)):
+        if path.resolve() != path or prompt.resolve() != prompt:
             raise InvalidInput("音色目录中不能使用链接。")
         if path.stat().st_size > MAX_AUDIO or prompt.stat().st_size > 4096:
             raise InvalidInput("请使用不超过 16 MB 的录音和 500 字以内的逐字稿。")
@@ -61,8 +84,11 @@ def reference(key):
 
 def available():
     keys = list(NAMES)
-    if STORE.is_dir() and not STORE.is_symlink() and not STORE.is_junction():
+    if STORE.is_dir() and STORE.resolve() == STORE:
         keys += sorted(p.name for p in STORE.iterdir() if p.is_dir() and p.name not in NAMES and valid_name(p.name))
+    if DEFAULT in keys:
+        keys.remove(DEFAULT)
+        keys.insert(0, DEFAULT)
     result = []
     for key in keys:
         try:
@@ -109,9 +135,9 @@ def create(data):
     if not valid_name(name):
         raise InvalidInput("音色名请用 1 至 32 个字，避免文件夹保留名和特殊符号。")
     text = check_text(data.get("text"))
-    if STORE.is_symlink() or STORE.is_junction():
-        raise InvalidInput("请使用项目内的 voices 文件夹。")
-    STORE.mkdir(exist_ok=True)
+    if STORE.resolve() != STORE:
+        raise InvalidInput("请使用项目内的 data/voices 文件夹。")
+    STORE.mkdir(parents=True, exist_ok=True)
     folder = STORE / name
     if name.casefold() in {s.casefold() for s in (*NAMES, *NAMES.values())} or folder.exists():
         raise InvalidInput("已有同名音色，请换个名字。")

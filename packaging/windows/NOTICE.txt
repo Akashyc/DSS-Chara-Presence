@@ -6,7 +6,7 @@ uv 0.13.14 (Windows x86_64) · https://github.com/astral-sh/uv
 See licenses/uv-MIT.txt and licenses/uv-Apache-2.0.txt.
 
 Figtree · https://github.com/erikdkennedy/figtree
-See app/web/OFL.txt.
+See modules/voice/web/OFL.txt.
 
 Optional models, downloaded separately
 

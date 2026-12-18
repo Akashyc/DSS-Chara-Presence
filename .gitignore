@@ -1,6 +1,8 @@
 /.runtime/
+/data/
 /dist/
 /voices/
+/outputs/
 /.taste-skill/
 __pycache__/
 *.wav
