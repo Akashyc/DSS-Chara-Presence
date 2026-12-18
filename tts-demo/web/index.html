@@ -16,6 +16,8 @@
   <symbol id="play" viewBox="0 0 24 24"><path d="M7 5q0-2 2-1l12 7q1 1 0 2L9 20q-2 1-2-1z" fill="currentColor" stroke="none"/></symbol>
   <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="4"/></symbol>
   <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></symbol>
+  <symbol id="layers" viewBox="0 0 24 24"><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/></symbol>
+  <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
   <symbol id="star" viewBox="0 0 24 24"><path d="M10 4c1.1 6.3 2.6 7.8 9 9-6.4 1.2-7.9 2.7-9 9-1.2-6.3-2.7-7.8-9-9 6.3-1.2 7.8-2.7 9-9Z"/><path d="M19 2v6m-3-3h6"/></symbol>
   <symbol id="reset" viewBox="0 0 24 24"><path d="M4 11a8 8 0 1 1 1.5 6M4 5v6h6"/></symbol>
   <symbol id="pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
@@ -48,22 +50,33 @@
       </div>
     </div>
     <textarea id="script" rows="3" maxlength="120" spellcheck="false" placeholder="输入想让艾斯特拉朗读的台词…" aria-describedby="counter"></textarea>
-    <div class="row">
+    <div class="row compose-actions">
+      <div class="model-picker">
+        <div class="select-wrap">
+          <svg aria-hidden="true"><use href="#layers"/></svg>
+          <select id="model" aria-label="当前模型" disabled><option value="">选择模型</option></select>
+          <svg aria-hidden="true"><use href="#down"/></svg>
+        </div>
+        <a href="#library" id="openLibrary">模型库</a>
+      </div>
       <div class="tools"><span id="counter">0 / 120</span>
         <button id="clearBtn"><svg aria-hidden="true"><use href="#clear"/></svg>清空</button>
       </div>
-      <button class="primary" id="generate" disabled><svg aria-hidden="true"><use href="#wave"/></svg><span>生成三段语音</span></button>
+      <button class="primary" id="generate" disabled><svg aria-hidden="true"><use href="#wave"/></svg><span>生成语音</span></button>
     </div>
   </section>
-  <div class="row section-head">
-    <h2>模型对比</h2>
-    <span id="notice" role="status"></span>
-  </div>
   <div class="panels">
-    <div class="card" id="tracks"></div>
+    <section class="card" id="output" aria-label="试听结果">
+      <div class="row">
+        <h2>试听结果</h2>
+        <span id="notice" role="status"></span>
+      </div>
+      <div id="tracks"></div>
+      <p id="empty" hidden>选择已安装的模型，或到<a href="#library">模型库</a>下载一个模型，即可试听。</p>
+    </section>
     <section class="card monitor" aria-labelledby="monitorTitle">
       <div class="row">
-        <h3 id="monitorTitle"><svg aria-hidden="true"><use href="#pulse"/></svg>资源监控</h3>
+        <h2 id="monitorTitle"><svg aria-hidden="true"><use href="#pulse"/></svg>资源监控</h2>
         <span id="live">正在读取</span>
       </div>
       <div class="meters">
@@ -76,12 +89,46 @@
     </section>
   </div>
   <p class="foot">实时率 = 合成耗时 ÷ 音频时长。小于 1 时，合成速度快于播放速度。</p>
+  <section id="library" aria-labelledby="libraryTitle" tabindex="-1">
+    <div class="row library-heading">
+      <h2 id="libraryTitle"><svg aria-hidden="true"><use href="#layers"/></svg>模型库<span id="installed"></span></h2>
+      <button id="scan" class="outline" disabled><svg aria-hidden="true"><use href="#reset"/></svg>重新扫描</button>
+    </div>
+    <p class="hint">可以下载多个模型，每次只用一个。以下为单路合成的建议配置，显存按可用余量估算。</p>
+    <p id="libraryStatus" role="status"></p>
+    <div class="card shelf" id="standard"></div>
+    <div class="experimental"><h3>实验版</h3><p>适合短对白。连续朗读超过约 45 秒，声音可能逐渐发闷。</p></div>
+    <div class="card shelf" id="experimental"></div>
+    <p class="foot">Breeze 使用 Vulkan 加速，首次安装会一并下载约 73 MB 的共享运行库。Kitten 的大小已含解码器。下载和手动安装均校验文件。<br>
+      <a href="https://github.com/HoppouAI/Breeze-TTS-2.cpp#weights" target="_blank" rel="noreferrer">Breeze-TTS-2.cpp</a> ·
+      <a href="https://github.com/KittenML/KittenTTS" target="_blank" rel="noreferrer">Powered by KittenML</a>
+    </p>
+  </section>
 </main>
+<template id="modelRow">
+  <article class="model-row">
+    <div class="row-title">
+      <h3></h3>
+      <span class="size"></span>
+    </div>
+    <div class="description"><p></p><span></span></div>
+    <div class="model-actions">
+      <button class="manual" hidden>手动安装</button>
+      <button class="destructive" hidden></button>
+      <button class="action outline"></button>
+    </div>
+    <div class="transfer" hidden><progress max="1"></progress><span></span></div>
+    <p class="progress" role="alert"></p>
+  </article>
+</template>
 <template id="track">
   <section class="track">
+    <div class="row track-head">
+      <div class="model"><h3></h3><span class="variant"></span></div>
+      <a class="save" aria-disabled="true"><svg aria-hidden="true"><use href="#download"/></svg>下载 WAV</a>
+    </div>
     <div class="player">
       <button class="play" disabled><svg aria-hidden="true"><use href="#play"/></svg></button>
-      <div class="model"><h3></h3><div class="variant"></div></div>
       <div class="timeline">
         <div class="seek">
           <canvas aria-hidden="true"></canvas>
@@ -89,10 +136,8 @@
         </div>
         <div class="row"><span class="position">0:00</span><span class="duration">0:00</span></div>
       </div>
-      <a class="save" aria-disabled="true" title="下载 WAV"><svg aria-hidden="true"><use href="#download"/></svg></a>
     </div>
-    <div class="row details">
-      <button class="single" disabled><svg aria-hidden="true"><use href="#reset"/></svg>单独生成</button>
+    <div class="details">
       <dl>
         <div><dt>时长</dt><dd>—</dd></div>
         <div><dt>载入</dt><dd>—</dd></div>
@@ -105,14 +150,36 @@
     <audio preload="metadata"></audio>
   </section>
 </template>
+<dialog id="confirmDialog" aria-labelledby="confirmTitle" aria-describedby="confirmMessage">
+  <h2 id="confirmTitle"></h2>
+  <p id="confirmMessage"></p>
+  <details id="filePreview">
+    <summary></summary>
+    <ul></ul>
+  </details>
+  <div class="confirm-actions">
+    <button class="outline close-confirm" autofocus>返回</button>
+    <button id="confirmAction"></button>
+  </div>
+</dialog>
+<dialog id="manualDialog" aria-labelledby="manualTitle">
+  <div class="row"><h2 id="manualTitle"></h2><button class="close" aria-label="关闭安装说明"><svg aria-hidden="true"><use href="#close"/></svg></button></div>
+  <p>点击文件名下载，按下方目录放置并保留原文件名。缺少的目录可以自行创建。完成后点「重新扫描」，校验通过即可切换使用。</p>
+  <div id="folders"></div>
+  <button class="outline" id="manualScan"><svg aria-hidden="true"><use href="#reset"/></svg>重新扫描</button>
+</dialog>
 <dialog id="helpDialog" aria-labelledby="helpTitle">
-  <div class="row"><h2 id="helpTitle">使用说明</h2><button id="closeBtn" aria-label="关闭"><svg aria-hidden="true"><use href="#close"/></svg></button></div>
+  <div class="row"><h2 id="helpTitle">使用说明</h2><button class="close" aria-label="关闭"><svg aria-hidden="true"><use href="#close"/></svg></button></div>
+  <h3>选择和下载模型</h3>
+  <p>在模型库点「一键下载」，多个任务会依次下载。也可用「手动安装」查看下载链接和存放目录。下载完成后点「切换使用」，或从编辑区下方选择已安装的模型。选择会在本机保存。切换会释放上一个模型。</p>
+  <h3>暂停、取消与删除</h3>
+  <p>暂停会保留已写入的分段，继续时重新排队。取消会清理该模型的下载临时文件。删除会移除已安装的模型文件。清理前会要求确认，角色录音和共享运行库会保留。</p>
   <h3>用艾斯特拉的声音朗读</h3>
-  <p>选择示例或输入 1 至 120 字，点「生成三段语音」。三个模型依次朗读同一句话，都使用艾斯特拉的参考录音和逐字稿。台词和录音都留在本机。</p>
-  <h3>对比与保存</h3>
-  <p>每段生成后就能试听。切换音轨时，上一段会自动暂停。可拖动波形定位，也可以点「单独生成」只重做一段。试听时会降低较响片段的音量，下载的 WAV 保持原始音量。刷新页面会恢复三段问候样音。</p>
+  <p>选择示例或输入 1 至 120 字，点「生成语音」。所有模型都使用同一份参考录音和逐字稿。台词和录音留在本机。每个模型的最近一次结果在当前页面保留，切回即可重听。</p>
+  <h3>试听与保存</h3>
+  <p>拖动波形可定位。试听会降低较响片段的音量，下载的 WAV 保持原始音量。刷新页面会清除新生成的结果。</p>
   <h3>怎么看耗时</h3>
-  <p>载入是准备模型的时间。合成耗时包含参考音处理，实时率越低，生成同样时长的语音就越快。两版 Breeze 用相同的采样参数，合成后释放显存。Kitten 首次生成后留在内存里供下次复用。</p>
+  <p>载入是准备模型的时间。合成耗时包含参考音处理，实时率越低，生成同样时长的语音就越快。Breeze 在每段合成后释放模型，Kitten 在切换前留在内存里复用。</p>
   <h3>怎么看资源占用</h3>
   <p>监控显示整机 CPU、物理内存、NVIDIA 显卡和显存的使用情况，底部单列试听服务的 CPU 和驻留内存。Breeze 用 CPU 处理文字，优先用显卡生成声音。Kitten 使用 CPU。</p>
 </dialog>

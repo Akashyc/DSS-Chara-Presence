@@ -1,16 +1,18 @@
 """Local synthesis with the DSS character's own reference recording."""
 import io
-import json
 import os
 import time
 import wave
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from functools import cache
-from pathlib import Path
+from multiprocessing import get_context
 
-ROOT = Path(__file__).resolve().parents[1] / ".runtime"
-KITTEN = ROOT / "kitten-tts-2"
+from catalog import HUB, KITTEN, MODELS, ROOT
+
+kitten_pool = None
+kitten_pid = None
 VOICE = "艾斯特拉"
-MODELS = {"breeze-q8": "Breeze Q8_0", "breeze-q6": "Breeze Q6_K", "kitten": "KittenTTS 2"}
 VOICE_DIR = ROOT.parents[1] / "DSS-Souls-Data" / "Customize" / "艾斯特拉·柴特基普塔" / "4. 音色"
 SAMPLE = "欢迎回来。窗边那本书，还翻在昨天那一页呢。"
 os.environ.update(HF_HOME=str(ROOT / "hf"), TORCH_HOME=str(ROOT / "torch"),
@@ -26,7 +28,14 @@ class InvalidInput(ValueError):
 @cache
 def load_kitten():
     from kittenml import KittenTTS
-    return KittenTTS(str(KITTEN), device="cpu")
+    return KittenTTS(str(KITTEN), device="cpu", cache_dir=str(HUB))
+
+
+def release_kitten():
+    global kitten_pool, kitten_pid
+    if kitten_pool is not None:
+        kitten_pool.shutdown(wait=True)
+        kitten_pool = kitten_pid = None
 
 
 def reference():
@@ -62,6 +71,22 @@ def kitten(text, path, transcript):
     return samples, engine.sample_rate, ready - start, time.perf_counter() - ready
 
 
+def run_kitten(text, path, transcript):
+    # PyTorch can retain several GiB after deleting an engine. Exit the worker on model switch.
+    global kitten_pool, kitten_pid
+    start = time.perf_counter()
+    try:
+        if kitten_pool is None:
+            kitten_pool = ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn"))
+            kitten_pid = kitten_pool.submit(os.getpid).result()
+        setup = time.perf_counter() - start
+        samples, rate, loading, elapsed = kitten_pool.submit(kitten, text, path, transcript).result()
+        return samples, rate, setup + loading, elapsed
+    except BrokenProcessPool:
+        release_kitten()
+        raise
+
+
 def synthesize(data):
     key = data.get("model")
     if not isinstance(key, str) or key not in MODELS or data.get("voice") != "estella":
@@ -71,14 +96,14 @@ def synthesize(data):
         raise InvalidInput("请填写 1 至 120 字的试听台词。")
     path, transcript, _ = reference()
     if key == "kitten":
-        samples, rate, loading, elapsed = kitten(text.strip(), path, transcript)
+        samples, rate, loading, elapsed = run_kitten(text.strip(), path, transcript)
     else:
         import breeze
         samples, rate, loading, elapsed = breeze.generate(key, text.strip(), path, transcript)
 
     import numpy as np
     samples = np.asarray(samples, dtype=np.float32)
-    if samples.ndim != 1 or not samples.size or not np.isfinite(samples).all() or abs(samples).max() < .0001:
+    if rate != 24000 or samples.ndim != 1 or not samples.size or not np.isfinite(samples).all() or abs(samples).max() < .0001:
         raise RuntimeError("Empty audio")
     buf = io.BytesIO()
     with wave.open(buf, "wb") as wav:
@@ -89,20 +114,3 @@ def synthesize(data):
 
 def sample_path(key):
     return ROOT / ("estella" if key == "kitten" else f"estella-{key}")
-
-
-def make_sample(key):
-    print(f"正在用 {MODELS[key]} 合成艾斯特拉的示例", flush=True)
-    audio, loading, elapsed = synthesize(dict(model=key, voice="estella", text=SAMPLE))
-    with wave.open(io.BytesIO(audio)) as wav:
-        assert wav.getframerate() == 24000 and wav.getnframes() > 0 and elapsed > 0
-        print(f"音频 {wav.getnframes() / wav.getframerate():.2f} 秒，载入 {loading:.2f} 秒，合成 {elapsed:.2f} 秒", flush=True)
-    base = sample_path(key)
-    base.with_suffix(".wav").write_bytes(audio)
-    base.with_suffix(".json").write_text(json.dumps([loading, elapsed]))
-
-
-if __name__ == "__main__":
-    for model in MODELS:
-        if not all(sample_path(model).with_suffix(ext).is_file() for ext in (".wav", ".json")):
-            make_sample(model)

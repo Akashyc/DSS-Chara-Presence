@@ -1,0 +1,87 @@
+"""Pinned files and hardware guidance for the local speech library."""
+from pathlib import Path
+from typing import NamedTuple
+
+ROOT = Path(__file__).resolve().parents[1] / ".runtime"
+FOLDER = ROOT / "breeze"
+KITTEN = ROOT / "kitten-tts-2"
+HUB = ROOT / "hf" / "hub"
+DECODER = HUB / "models--ResembleAI--chatterbox-turbo"
+DECODER_REV = "749d1c1a46eb10492095d68fbcf55691ccf137cd"
+BREEZE_URL = "https://huggingface.co/HoppouAI/Breeze-TTS-2.cpp/resolve/e4fae6493ffb8bbeacc402d1b36f18dfa18fc8d5/"
+KITTEN_URL = "https://huggingface.co/KittenML/kitten-tts-2/resolve/c93cb7c271baa51d9ae8204d5277988906f235a2/"
+
+
+class Asset(NamedTuple):
+    path: Path
+    size: int
+    sha256: str
+    url: str
+
+
+RELEASE = "breeze-tts-2-v0.1.7-windows-x64-vulkan"
+ARCHIVE = Asset(FOLDER / (RELEASE + ".zip"), 72930161,
+                "63fb117e5c6b04e33ac513d6ca80c621d01bdbdebcf7a8486f872d181ae3c88f",
+                f"https://github.com/HoppouAI/Breeze-TTS-2.cpp/releases/download/v0.1.7/{RELEASE}.zip")
+LIBRARY = Asset(FOLDER / "libbreeze.dll", 59491188,
+                "e1f8e7441d902ae9fa0a9477477e1a14cc3a76da1920bc4a3b620f5e83cda412", ARCHIVE.url)
+
+# Shared by the installer, manual download links and offline inference.
+KITTEN_FILES = [
+    Asset(KITTEN / name, size, sha, KITTEN_URL + name)
+    for name, size, sha in (
+        ("config.json", 2435, "1b9ec1e0fe936b6233c0f25a984af52b1860f1704a7ad725f1d6aaa114a52599"),
+        ("LICENSE.md", 12462, "3be75a42ccf71515b18094f116a2f271ac599334fed980ede7021b4636d01212"),
+        ("lm/added_tokens.json", 157239, "f757d3b2e5381b23765a7177bb76afd6f44f3ac8e9eb585fc39333e4769001f3"),
+        ("lm/config.json", 1359, "91378d01ae13755f130e3b714abfe57e8a48d15a88fc0d3a1414f30af76d3f2b"),
+        ("lm/generation_config.json", 214, "d3e057bbca66b92f33a8bdc6a1301014e0e4ab69b3b3fd2e442d9fe0c69f3431"),
+        ("lm/merges.txt", 1671853, "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5"),
+        ("lm/model-ternary.safetensors", 954467780, "ca8b3b79f405d809829691fce021d17ed8f80c48725ed58e3be619e2a5a2098e"),
+        ("lm/special_tokens_map.json", 450, "a67cddf2259d77b5021cfa9a5608e60779f19c4828567b2ae46604f23fc0c569"),
+        ("lm/tokenizer_config.json", 1166768, "ce07c343b7bb1d9b822475beb46e39b3883706bfb5bbc3d080142ccd321beea3"),
+        ("lm/tokenizer.json", 12649770, "99644fcf19a9aff57b247b4e56fffe878c65d9c230d21a46caf9acf8f54d31d7"),
+        ("lm/vocab.json", 2776833, "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"),
+        ("speaker/LICENSE", 1061, "14d7016ad68e7394d6e6b78d96cc2ae431c905287b89674cfdf021e79e62b8ba"),
+        ("speaker/model.safetensors", 17418240, "c435292860671aa96e94bd19fcea055241c8ef05548e1e441a659b2bfd79fad5"),
+    )
+]
+KITTEN_FILES.append(Asset(
+    DECODER / "snapshots" / DECODER_REV / "s3gen_meanflow.safetensors", 1064875036,
+    "d65cb687a2ed581ee6cc297e919ffefa63386944f42364ae13b78a594945514f",
+    f"https://huggingface.co/ResembleAI/chatterbox-turbo/resolve/{DECODER_REV}/s3gen_meanflow.safetensors"))
+
+
+class Model(NamedTuple):
+    name: str
+    advice: str
+    hardware: str
+    files: list[Asset]
+    experimental: bool = False
+
+
+def breeze(variant, size, sha, free_vram, advice):
+    name = f"breeze-tts-2-{variant.lower()}.gguf"
+    return Model("Breeze " + variant, advice, f"8 线程 CPU · 16 GB 内存 · 空闲显存 {free_vram} GB",
+                 [Asset(FOLDER / name, size, sha, BREEZE_URL + name)], "-dd" in variant)
+
+
+# Free VRAM includes headroom over the upstream weight estimates. These are not hard limits.
+CATALOG = {
+    "breeze-q8": breeze("Q8_0", 3568844480, "a02bcc4b69b0601032727f8040c4942149b1b73aa0f69022fe5aaa6a8f0ef879",
+                        5, "日常对白首选，兼顾音质和速度。"),
+    "breeze-q6": breeze("Q6_K", 3069969664, "0eb51de6cbccd54b1c408198797254ac46b3cbd55ca1174c630eaac6d01064d3",
+                        4, "适合同时运行桌面角色，给渲染留出显存。"),
+    "breeze-q4": breeze("Q4_K", 2538909376, "483418fbbb438f5f1c08dbe2b017e42db0f1d126765cd3f772d8622a30a4915c",
+                        3.5, "常规版中体积最小，适合显存紧张时使用。"),
+    "breeze-f16": breeze("F16", 6279630784, "db740cd464d75f2635a891586f083c5b466fd63542bebd957fe7890324b04c35",
+                         8, "高精度音质参照，适合细听音色和气息。"),
+    "kitten": Model("KittenTTS 2", "适合没有独显或希望把显卡留给其他程序的电脑。",
+                    "8 线程 CPU · 16 GB 内存 · 无需独显", KITTEN_FILES),
+    "breeze-q8-dd4": breeze("Q8_0-dd4", 3401072320, "5248f348388cb7fd904a8bde3e65383a0fbc562d2fe48d7c375cf17372d3751b",
+                            5, "使用 4 位深度解码器，适合对比 Q8_0 的短句速度。"),
+    "breeze-q8-dd2": breeze("Q8_0-dd2", 3322429120, "c43155fdd783e459f84c78b88f6cd91e833cf8b54649f289de7825139ee2d1c9",
+                            4.5, "使用 2 位深度解码器，适合测试短句的音色变化。"),
+    "breeze-q4-dd2": breeze("Q4_K-dd2", 2460266176, "6d675f8c1ce43bdd368489e9c9f52a725e9ede23e3bbf338ec5c9c31d8169cf0",
+                            3.5, "体积最小的实验版，适合低显存短对白测试。"),
+}
+MODELS = {key: model.name for key, model in CATALOG.items()}

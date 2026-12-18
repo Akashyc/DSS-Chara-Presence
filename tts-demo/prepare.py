@@ -1,54 +1,311 @@
-"""One-time model downloads for the local demo."""
+"""Install only explicitly requested models, using the same manifest for manual imports."""
 import hashlib
-import io
-import os
+import http.client
+import shutil
+import threading
 import urllib.request
 import zipfile
-from pathlib import Path
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 
-from breeze import FOLDER, WEIGHTS
+from catalog import ARCHIVE, CATALOG, DECODER, DECODER_REV, LIBRARY, RELEASE, ROOT
 
-root = Path(__file__).resolve().parents[1] / ".runtime"
-os.environ.update(HF_HOME=str(root / "hf"), HF_HUB_DISABLE_TELEMETRY="1",
-                  HF_HUB_DISABLE_XET="1", HF_HUB_DOWNLOAD_TIMEOUT="120",
-                  HF_HUB_OFFLINE="0", HF_HUB_DISABLE_SYMLINKS_WARNING="1")
-from huggingface_hub import hf_hub_download, snapshot_download
+states = {}
+pending = deque()
+downloads = threading.Condition()
+interrupted = threading.Event()
+installing = {"queued", "downloading", "checking", "pausing", "cancelling"}
 
-kitten = root / "kitten-tts-2"
-files = ["config.json", "LICENSE.md", "lm/config.json", "lm/tokenizer.json",
-         "lm/tokenizer_config.json", "lm/added_tokens.json", "lm/generation_config.json",
-         "lm/merges.txt", "lm/special_tokens_map.json", "lm/vocab.json", "lm/model-ternary.safetensors",
-         "speaker/model.safetensors", "speaker/LICENSE"]
-if not all((kitten / name).is_file() for name in files):
-    snapshot_download("KittenML/kitten-tts-2", local_dir=kitten, allow_patterns=files,
-                      revision="c93cb7c271baa51d9ae8204d5277988906f235a2")
-decoder = ("ResembleAI/chatterbox-turbo", "s3gen_meanflow.safetensors")
-try:
-    hf_hub_download(*decoder, local_files_only=True)
-except FileNotFoundError:
-    hf_hub_download(*decoder)
 
-FOLDER.mkdir(exist_ok=True)
-release = "breeze-tts-2-v0.1.7-windows-x64-vulkan"
-if not (FOLDER / "libbreeze.dll").is_file():
-    url = "https://github.com/HoppouAI/Breeze-TTS-2.cpp/releases/download/v0.1.7/"
-    with urllib.request.urlopen(url + release + ".zip", timeout=120) as response:
-        data = response.read()
-    if hashlib.sha256(data).hexdigest() != "63fb117e5c6b04e33ac513d6ca80c621d01bdbdebcf7a8486f872d181ae3c88f":
-        raise RuntimeError("Breeze 推理库校验失败。")
-    with zipfile.ZipFile(io.BytesIO(data)) as bundle:
+class InstallError(ValueError):
+    pass
+
+
+class Stopped(Exception):
+    pass
+
+
+def check_running():
+    if interrupted.is_set():
+        raise Stopped
+
+
+def check_location(path):
+    if path.is_symlink() or not path.resolve().is_relative_to(ROOT.resolve()):
+        raise InstallError("请将文件直接放入项目的模型目录。")
+
+
+@lru_cache(maxsize=64)
+def digest(path, signature):
+    # Reuse a verified digest only while the file identity, timestamps and length match.
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def present(asset):
+    path = asset.path
+    check_location(path)
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return False
+    signature = stat.st_ino, stat.st_ctime_ns, stat.st_mtime_ns, stat.st_size
+    if stat.st_size != asset.size or digest(path, signature) != asset.sha256:
+        raise InstallError(f"{path.name} 校验失败，请移走不匹配的文件后重新扫描。")
+    return True
+
+
+def ensure_decoder_index():
+    # KittenML 0.9.9 resolves S3Gen via the local Hub cache even with a local model path.
+    ref = DECODER / "refs" / "main"
+    check_location(ref)
+    if not ref.exists():
+        ref.parent.mkdir(parents=True, exist_ok=True)
+        with ref.open("x", encoding="ascii") as stream:
+            stream.write(DECODER_REV)
+    if ref.read_text(encoding="ascii") != DECODER_REV:
+        raise InstallError("S3Gen 本地版本索引不匹配，请检查解码器目录。")
+
+
+def partial_path(asset):
+    return asset.path.with_name(asset.path.name + ".dss-part")
+
+
+def file_state(key):
+    files = CATALOG[key].files
+    missing = [f for f in files if not present(f)]
+    total = sum(f.size for f in files)
+    if key != "kitten" and not present(LIBRARY):
+        missing.append(ARCHIVE)
+        total += ARCHIVE.size
+    if not missing:
+        if key == "kitten":
+            ensure_decoder_index()
+        return {"status": "ready"}
+    done = total - sum(f.size for f in missing)
+    paused = False
+    for asset in missing:
+        if asset == ARCHIVE:
+            continue  # Shared by all Breeze variants.
+        part = partial_path(asset)
+        check_location(part)
+        if part.is_file():
+            paused = True
+            done += min(part.stat().st_size, asset.size)
+    if done or paused:
+        return {"status": "paused" if paused else "partial", "done": done, "total": total}
+    return {"status": "missing"}
+
+
+def scan(key):
+    try:
+        states[key] = file_state(key)
+    except InstallError as error:
+        states[key] = {"status": "invalid", "detail": str(error)}
+    except (OSError, UnicodeError):
+        states[key] = {"status": "invalid", "detail": "无法读取模型，请检查目录和文件权限。"}
+
+
+def catalog_info():
+    return {
+        key: {"name": model.name, "hardware": model.hardware, "advice": model.advice,
+              "experimental": model.experimental, "size": sum(f.size for f in model.files),
+              "files": [{"folder": str(f.path.parent), "name": f.path.name, "url": f.url}
+                        for f in model.files]}
+        for key, model in CATALOG.items()
+    }
+
+
+def read_chunk(asset, start, end):
+    headers = {"Range": f"bytes={start}-{end - 1}"} if start or end != asset.size else {}
+    request = urllib.request.Request(asset.url, headers=headers)
+    for attempt in range(3):
+        check_running()
+        try:
+            with urllib.request.urlopen(request, timeout=45) as response:
+                if headers and (response.status != 206 or
+                                response.headers.get("Content-Range") != f"bytes {start}-{end - 1}/{asset.size}"):
+                    raise InstallError("下载分段不匹配，请重试或手动安装。")
+                block = bytearray()
+                while len(block) < end - start:
+                    check_running()
+                    data = response.read1(min(128 * 1024, end - start - len(block)))
+                    if not data:
+                        raise ConnectionError("incomplete download")
+                    block.extend(data)
+                return block
+        except (OSError, http.client.HTTPException) as error:
+            if attempt == 2:
+                raise InstallError("下载中断，请检查网络。重试会保留已下载的进度。") from error
+            interrupted.wait(2 ** attempt)
+
+
+def fetch(asset, progress):
+    """Append verified ranges in order, so the file length is always the resume offset."""
+    part = partial_path(asset)
+    check_location(part)
+    part.parent.mkdir(parents=True, exist_ok=True)
+    start = part.stat().st_size if part.exists() else 0
+    if start > asset.size:
+        raise InstallError(f"请检查 {part.name} 的大小。")
+    if shutil.disk_usage(part.parent).free < asset.size - start:
+        raise InstallError("模型目录所在磁盘空间不足，请释放空间后重试。")
+    progress(start)
+    # Limit outstanding blocks rather than buffering the entire model in memory.
+    chunk = 4 * 1024 * 1024
+    with part.open("ab") as stream, ThreadPoolExecutor(max_workers=12) as pool:
+        blocks = deque()
+        for offset in range(start, asset.size, chunk):
+            check_running()
+            blocks.append(pool.submit(read_chunk, asset, offset, min(asset.size, offset + chunk)))
+            if len(blocks) == 16:
+                stream.write(blocks.popleft().result())
+                progress(stream.tell())
+        for future in blocks:
+            check_running()
+            stream.write(future.result())
+            progress(stream.tell())
+    progress(asset.size, checking=True)
+    with part.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != asset.sha256:
+            part.unlink()
+            raise InstallError(f"{asset.path.name} 下载校验失败，请重试。")
+    check_running()
+
+
+def publish(asset):
+    if asset.path.exists():
+        raise InstallError("本地出现同名文件，已停止写入，请重新扫描。")
+    partial_path(asset).rename(asset.path)
+
+
+def install_runtime(progress):
+    downloaded = not present(ARCHIVE)
+    if downloaded:
+        fetch(ARCHIVE, progress)
+        publish(ARCHIVE)
+    with zipfile.ZipFile(ARCHIVE.path) as bundle:
         for name in ("LICENSE", "THIRD_PARTY_NOTICES.txt", "libbreeze.dll"):
-            (FOLDER / name).write_bytes(bundle.read(release + "/" + name))
+            target = LIBRARY.path.parent / name
+            check_location(target)
+            if not target.exists():
+                data = bundle.read(RELEASE + "/" + name)
+                with target.open("xb") as stream:
+                    stream.write(data)
+    if downloaded:
+        ARCHIVE.path.unlink()
+    if not present(LIBRARY):
+        raise InstallError("Breeze 运行库安装失败，请手动安装。")
 
-digests = {
-    "breeze-q8": "a02bcc4b69b0601032727f8040c4942149b1b73aa0f69022fe5aaa6a8f0ef879",
-    "breeze-q6": "0eb51de6cbccd54b1c408198797254ac46b3cbd55ca1174c630eaac6d01064d3",
-}
-for key, filename in WEIGHTS.items():
-    path = FOLDER / filename
-    if not path.is_file():
-        hf_hub_download("HoppouAI/Breeze-TTS-2.cpp", filename, local_dir=FOLDER,
-                        revision="e4fae6493ffb8bbeacc402d1b36f18dfa18fc8d5")
-    with path.open("rb") as model:
-        if hashlib.file_digest(model, "sha256").hexdigest() != digests[key]:
-            raise RuntimeError(f"{filename} 校验失败。")
+
+def install(key):
+    files = CATALOG[key].files
+    total = sum(asset.size for asset in files)
+    completed = 0
+    staged = []
+
+    def progress(count, checking=False):
+        with downloads:
+            check_running()
+            states[key] = {"status": "checking" if checking else "downloading",
+                           "done": completed + count, "total": total}
+
+    if key != "kitten" and not present(LIBRARY):
+        total += ARCHIVE.size
+        progress(0)
+        install_runtime(progress)
+        completed += ARCHIVE.size
+    for asset in files:
+        progress(0)
+        if not present(asset):
+            fetch(asset, progress)
+            staged.append(asset)
+        completed += asset.size
+    with downloads:
+        check_running()
+        for asset in staged:
+            publish(asset)
+        scan(key)
+
+
+def stop_transfer(key, cancel):
+    if cancel:
+        for asset in CATALOG[key].files:
+            part = partial_path(asset)
+            check_location(part)
+            part.unlink(missing_ok=True)
+        scan(key)
+    else:
+        states[key] = {**states[key], "status": "paused"}
+
+
+def transfer(key, action):
+    with downloads:
+        status = states[key]["status"]
+        if action == "download" and status in ("missing", "partial", "paused", "failed"):
+            states[key] = {"status": "queued", "done": states[key].get("done", 0),
+                           "total": sum(f.size for f in CATALOG[key].files)}
+            pending.append(key)
+            downloads.notify()
+            return
+        if action in ("pause", "cancel"):
+            cancel = action == "cancel"
+            if status in ("downloading", "checking"):
+                states[key] = {**states[key], "status": "cancelling" if cancel else "pausing"}
+                interrupted.set()
+                return
+            if status == "queued":
+                pending.remove(key)
+                stop_transfer(key, cancel)
+                return
+            if cancel and status in ("paused", "failed"):
+                stop_transfer(key, True)
+                return
+        raise InstallError("任务状态已变化，请检查模型当前的安装状态。")
+
+
+def remove(key):
+    # Only verified model files. Never remove a directory, shared runtime or voice data.
+    files = CATALOG[key].files
+    if not all(present(asset) for asset in files):
+        raise InstallError("模型文件已变化，请重新扫描。")
+    try:
+        for asset in files:
+            asset.path.unlink()
+    finally:
+        scan(key)
+
+
+def worker():
+    while True:
+        with downloads:
+            downloads.wait_for(lambda: pending)
+            key = pending.popleft()
+            interrupted.clear()
+            states[key] = {**states[key], "status": "downloading"}
+        try:
+            install(key)
+        except Exception as error:
+            with downloads:
+                if interrupted.is_set():
+                    try:
+                        stop_transfer(key, states[key]["status"] == "cancelling")
+                        continue
+                    except (OSError, InstallError) as cleanup:
+                        error = cleanup
+                message = str(error) if isinstance(error, InstallError) else "请检查网络、磁盘空间和目录权限。"
+                states[key] = {"status": "failed", "detail": message}
+
+
+def stop():
+    with downloads:
+        pending.clear()
+        interrupted.set()
+
+
+def start():
+    ROOT.mkdir(exist_ok=True)
+    for key in CATALOG:
+        scan(key)
+    threading.Thread(target=worker, daemon=True).start()

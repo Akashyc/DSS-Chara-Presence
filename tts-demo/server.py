@@ -10,7 +10,10 @@ from pathlib import Path
 import psutil
 import pynvml as nv
 
-from speech import MODELS, SAMPLE, VOICE, InvalidInput, reference, sample_path, synthesize
+import prepare
+import speech
+from catalog import FOLDER, LIBRARY, MODELS, ROOT
+from speech import SAMPLE, VOICE, InvalidInput, reference, release_kitten, sample_path, synthesize
 
 ADDRESS = ("127.0.0.1", 8726)
 HOST = "%s:%d" % ADDRESS
@@ -23,6 +26,53 @@ FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/studio.css": ("studio.css", "text/css"), "/studio.js": ("studio.js", "text/javascript"),
          "/font.css": ("font.css", "text/css"), "/OFL.txt": ("OFL.txt", "text/plain")}
 busy = threading.Lock()
+selection = ROOT / "active-model.txt"
+active = None
+
+
+def initialize():
+    global active
+    print("正在校验本机语音模型…", flush=True)
+    prepare.start()
+    try:
+        saved = selection.read_text(encoding="ascii").strip()
+    except (OSError, UnicodeError):
+        saved = "breeze-q8" if sample_path("breeze-q8").with_suffix(".wav").is_file() else None
+    if prepare.states.get(saved, {}).get("status") == "ready":
+        active = saved
+
+
+def snapshot():
+    return {"active": active, "models": prepare.states.copy(), "busy": busy.locked()}
+
+
+def select(key):
+    global active
+    if key != active:
+        temp = selection.with_suffix(".new")
+        prepare.check_location(temp)
+        temp.write_text(key or "", encoding="ascii")
+        temp.replace(selection)
+        release_kitten()
+        active = key
+
+
+def scan(key):
+    global active
+    prepare.scan(key)
+    if key == active and prepare.states[key]["status"] != "ready":
+        release_kitten()
+        active = None
+
+
+def library():
+    catalog = prepare.catalog_info()
+    for key, info in catalog.items():
+        base = sample_path(key)
+        info["sample"] = all(base.with_suffix(ext).is_file() for ext in (".json", ".wav"))
+    return {"catalog": catalog, "runtime": {"folder": str(FOLDER), "url": LIBRARY.url},
+            "state": snapshot()}
+
 
 try:
     nv.nvmlInit()
@@ -34,14 +84,31 @@ except (nv.NVMLError, OSError):
 
 def resources():
     # Each HTTP request has its own thread. Sample both CPU counters over the same interval.
-    process = psutil.Process()
+    processes = [psutil.Process()]
+    pid = speech.kitten_pid
+    if pid:
+        try:
+            processes.append(psutil.Process(pid))
+        except psutil.Error:
+            pass
     threads = psutil.cpu_count() or 1
-    process.cpu_percent()
+    for process in processes:
+        try:
+            process.cpu_percent()
+        except psutil.Error:
+            pass
     cpu = psutil.cpu_percent(interval=.5)
-    share = round(process.cpu_percent() / threads, 1)
+    load = resident = 0
+    for process in processes:
+        try:
+            load += process.cpu_percent()
+            resident += process.memory_info().rss
+        except psutil.Error:
+            pass  # The selected model can change during this sample.
+    share = round(load / threads, 1)
     ram = psutil.virtual_memory()
     result = {"cpu": cpu, "threads": threads, "ram": {"used": ram.total - ram.available, "total": ram.total},
-              "service": {"cpu": share, "ram": process.memory_info().rss}, "gpu": None}
+              "service": {"cpu": share, "ram": resident}, "gpu": None}
     if gpu is not None:
         try:
             # v2 reports driver reservations separately, matching nvidia-smi's memory.used.
@@ -71,7 +138,13 @@ class Studio(BaseHTTPRequestHandler):
         for key, value in headers.items():
             self.send_header(key, str(value))
         self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.wfile.write(data)
+        except ConnectionError:
+            pass  # The page was closed while monitoring or generating.
+
+    def send_json(self, data):
+        self.reply(200, json.dumps(data, ensure_ascii=False), "application/json")
 
     def audio(self, wav, load_time, elapsed):
         self.reply(200, wav, "audio/wav", **{"X-Load": load_time, "X-Synthesis": elapsed})
@@ -83,7 +156,9 @@ class Studio(BaseHTTPRequestHandler):
             name, mime = FILES[self.path]
             return self.reply(200, (WEB / name).read_bytes(), mime)
         if self.path == "/api/resources":
-            return self.reply(200, json.dumps(resources()), "application/json")
+            return self.send_json({**resources(), "state": snapshot()})
+        if self.path == "/api/models":
+            return self.send_json(library())
         if self.path == "/api/example":
             try:
                 _, _, seconds = reference()
@@ -104,7 +179,8 @@ class Studio(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.headers.get("Host") != HOST or self.headers.get("Origin") != URL:
             return self.reply(403, "请从本机打开试听台。")
-        if self.path != "/api/speech":
+        if self.path not in ("/api/speech", "/api/select", "/api/download", "/api/rescan",
+                             "/api/pause", "/api/cancel", "/api/delete"):
             return self.reply(404, "没有这个接口。")
         if self.headers.get_content_type() != "application/json":
             return self.reply(415, "请求格式有误。")
@@ -117,18 +193,59 @@ class Studio(BaseHTTPRequestHandler):
                 raise ValueError
         except (ValueError, RecursionError):
             return self.reply(400, "请求格式有误。")
+        key = data.get("model")
+        if self.path != "/api/rescan" and (not isinstance(key, str) or key not in MODELS):
+            return self.reply(400, "请选择模型库中的模型。")
+        if self.path in ("/api/delete", "/api/cancel") and data.get("confirm") is not True:
+            return self.reply(400, "请先确认要清理的文件。")
+        if self.path in ("/api/download", "/api/pause", "/api/cancel"):
+            try:
+                prepare.transfer(key, self.path.removeprefix("/api/"))
+            except prepare.InstallError as error:
+                return self.reply(409, str(error))
+            except OSError:
+                prepare.scan(key)
+                return self.reply(500, "未能清理下载文件，请检查目录权限。")
+            return self.send_json(snapshot())
         if not busy.acquire(blocking=False):
-            return self.reply(409, "上一段仍在合成，请稍后重试。")
+            return self.reply(409, "当前正在合成或切换模型，请稍后重试。")
         try:
-            result = synthesize(data)
+            if self.path == "/api/rescan":
+                with prepare.downloads:
+                    for model in MODELS:
+                        if prepare.states[model]["status"] not in prepare.installing:
+                            scan(model)
+            else:
+                if self.path == "/api/speech" and key != active:
+                    return self.reply(409, "当前模型已更改，请确认选择后再生成。")
+                if prepare.states[key]["status"] != "ready":
+                    return self.reply(409, "请先安装模型或重新扫描本地文件。")
+                scan(key)
+                if prepare.states[key]["status"] != "ready":
+                    return self.reply(409, "模型文件已更改，请重新扫描。")
+                if self.path == "/api/select":
+                    select(key)
+                elif self.path == "/api/delete":
+                    if data.get("active") != active:
+                        return self.reply(409, "当前模型已更改，请重新确认删除。")
+                    if key == active:
+                        select(None)
+                    prepare.remove(key)
+                else:
+                    result = synthesize(data)
         except InvalidInput as error:
             return self.reply(400, str(error))
+        except (OSError, prepare.InstallError) as error:
+            return self.reply(500, f"无法访问项目内的模型文件（{type(error).__name__}），请检查文件和权限。")
         except Exception as error:
             print("合成失败", type(error).__name__, flush=True)
             return self.reply(500, f"模型未能生成音频（{type(error).__name__}）。可缩短台词或检查本地模型。")
         finally:
             busy.release()
-        self.audio(*result)
+        if self.path == "/api/speech":
+            self.audio(*result)
+        else:
+            self.send_json(snapshot())
 
 
 if __name__ == "__main__":
@@ -138,7 +255,7 @@ if __name__ == "__main__":
         if "--open" in sys.argv:
             try:
                 with urllib.request.urlopen(URL + "/api/example", timeout=2) as response:
-                    if json.loads(response.read(2048)).get("models") == MODELS:
+                    if json.loads(response.read(4096)).get("models") == MODELS:
                         webbrowser.open(URL)
                         sys.exit(0)
             except (OSError, ValueError):
@@ -146,6 +263,7 @@ if __name__ == "__main__":
         print(f"端口 {ADDRESS[1]} 不可用。")
         sys.exit(1)
     with server:
+        initialize()
         print(f"DSS 语音试听室  {URL}    Ctrl+C 退出", flush=True)
         if "--open" in sys.argv:
             webbrowser.open(URL)
@@ -153,3 +271,6 @@ if __name__ == "__main__":
             server.serve_forever()
         except KeyboardInterrupt:
             pass
+        finally:
+            prepare.stop()
+            release_kitten()

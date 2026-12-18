@@ -3,13 +3,12 @@ import ctypes as c
 import os
 import time
 from functools import cache
-from pathlib import Path
 
 import numpy as np
 import soundfile as sf
 
-FOLDER = Path(__file__).resolve().parents[1] / ".runtime" / "breeze"
-WEIGHTS = {"breeze-q8": "breeze-tts-2-q8_0.gguf", "breeze-q6": "breeze-tts-2-q6_k.gguf"}
+from catalog import CATALOG, LIBRARY
+
 Floats = c.POINTER(c.c_float)
 AudioCallback = c.CFUNCTYPE(c.c_int, Floats, c.c_int, c.c_void_p)
 
@@ -29,7 +28,7 @@ class Request(c.Structure):
 def library():
     # Keep the text encoder off the 8 GB GPU to avoid paging while the desktop is running.
     os.environ.update(BREEZE_TE_CPU="1", BREEZE_TE_THREADS="8")
-    dll = c.CDLL(str(FOLDER / "libbreeze.dll"))
+    dll = c.CDLL(str(LIBRARY.path))
     dll.breeze_init.argtypes = [c.c_char_p, c.c_int]
     dll.breeze_init.restype = c.c_void_p
     dll.breeze_free.argtypes = [c.c_void_p]
@@ -42,7 +41,7 @@ def library():
 def generate(model, text, path, transcript):
     start = time.perf_counter()
     dll = library()
-    ctx = dll.breeze_init(str(FOLDER / WEIGHTS[model]).encode(), 1)
+    ctx = dll.breeze_init(str(CATALOG[model].files[0].path).encode(), 1)
     if not ctx:
         raise RuntimeError("Breeze initialization failed")
     try:
@@ -66,5 +65,4 @@ def generate(model, text, path, transcript):
             raise RuntimeError("Breeze synthesis failed")
         return np.concatenate(chunks), rate, ready - start, time.perf_counter() - ready
     finally:
-        # Both weights won't fit together on an 8 GB GPU.
         dll.breeze_free(ctx)
