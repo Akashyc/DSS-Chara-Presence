@@ -1,0 +1,6 @@
+/.runtime/
+/.taste-skill/
+__pycache__/
+*.wav
+*.flac
+*.mp3

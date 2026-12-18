@@ -1,0 +1,2 @@
+kittenml==0.9.9
+sherpa-onnx==2.0.4

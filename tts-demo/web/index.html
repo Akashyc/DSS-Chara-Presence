@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>语音试听室 · DSS 众生绘卷</title>
+  <link rel="stylesheet" href="font.css">
+  <link rel="stylesheet" href="studio.css">
+  <script src="studio.js" defer></script>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+  <symbol id="wave" viewBox="0 0 24 24"><path d="M3 10v4m4.5-9v14M12 2v20m4.5-15v10m4.5-7v4"/></symbol>
+  <symbol id="help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 5 2.2c-1.5 1-2 1.1-2 2.6M12 17h.01"/></symbol>
+  <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+  <symbol id="play" viewBox="0 0 24 24"><path d="M7 5q0-2 2-1l12 7q1 1 0 2L9 20q-2 1-2-1z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="4"/></symbol>
+  <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></symbol>
+  <symbol id="reset" viewBox="0 0 24 24"><path d="M4 11a8 8 0 1 1 1.5 6M4 5v6h6"/></symbol>
+  <symbol id="cat" viewBox="0 0 24 24"><path d="M3 12 3.7 4l6 3q2.3-.7 4.6 0l6-3 .7 8c2 11-20 11-18 0Z"/><path d="M8 12v1m8-1v1m-5 2h2"/></symbol>
+  <symbol id="feather" viewBox="0 0 24 24"><path d="M5 19C4 14 4 5 21 3c0 13-6 16-16 16Zm-2 2L16 8m-6 6h8"/></symbol>
+  <symbol id="pen" viewBox="0 0 24 24"><path d="m15 5 4 4M4 20l1-5L17 3q1-1 2 0l2 2q1 1 0 2L9 19z"/></symbol>
+  <symbol id="clear" viewBox="0 0 24 24"><path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></symbol>
+</svg>
+<header>
+  <div class="bar wrap">
+    <div class="brand"><svg aria-hidden="true"><use href="#wave"/></svg>DSS</div>
+    <span class="product">众生绘卷</span>
+    <span id="online" role="status">正在连接</span>
+    <button id="helpBtn"><svg aria-hidden="true"><use href="#help"/></svg>使用说明</button>
+  </div>
+</header>
+<main class="wrap">
+  <h1>语音试听室</h1>
+  <p id="offline" role="alert" hidden>请双击项目里的 <b>tts-demo / start.cmd</b> 启动本机模型，然后访问 <a href="http://127.0.0.1:8726/">本地试听台</a>。</p>
+  <section class="composer" aria-label="试听台词">
+    <canvas id="ribbon" aria-hidden="true"></canvas>
+    <div class="row">
+      <label for="script"><svg aria-hidden="true"><use href="#pen"/></svg>试听台词</label>
+      <div id="examples" aria-label="示例台词">
+        <button aria-pressed="true">日常问候</button>
+        <button aria-pressed="false">情绪停顿</button>
+        <button aria-pressed="false">中英混读</button>
+      </div>
+    </div>
+    <textarea id="script" rows="3" maxlength="120" spellcheck="false" placeholder="输入想让模型朗读的台词…" aria-describedby="counter"></textarea>
+    <div class="row">
+      <div class="tools"><span id="counter">0 / 120</span>
+        <button id="clearBtn"><svg aria-hidden="true"><use href="#clear"/></svg>清空</button>
+      </div>
+      <button class="primary" id="both" disabled><svg aria-hidden="true"><use href="#wave"/></svg><span>生成两段语音</span></button>
+    </div>
+  </section>
+  <div class="row section-head">
+    <h2>模型对比</h2>
+    <span id="notice" role="status"></span>
+  </div>
+  <div id="tracks"></div>
+  <p class="foot">实时率 = 合成耗时 ÷ 音频时长。小于 1 时，合成速度快于播放速度。</p>
+</main>
+
+<template id="track">
+  <section class="track">
+    <div class="row">
+      <div class="model"><span class="avatar"><svg aria-hidden="true"><use/></svg></span>
+        <div><h3></h3><div class="variant"></div></div>
+      </div>
+      <button class="single" disabled><svg aria-hidden="true"><use href="#reset"/></svg>单独生成</button>
+    </div>
+    <label class="voice">音色<select></select></label>
+    <div class="clone" hidden>
+      <label>单人录音 · PCM WAV，5–30 秒<input type="file" accept=".wav,audio/wav"></label>
+      <label>录音逐字稿<textarea rows="2" maxlength="500" placeholder="准确填写这段录音里说的话"></textarea></label>
+      <label class="consent"><input type="checkbox">我有权使用这段声音进行本机克隆</label>
+    </div>
+    <div class="progress" role="status"></div>
+    <div class="player">
+      <button class="play" disabled><svg aria-hidden="true"><use href="#play"/></svg></button>
+      <div class="timeline">
+        <div class="seek">
+          <canvas aria-hidden="true"></canvas>
+          <input type="range" min="0" max="1" value="0" step=".01" disabled>
+        </div>
+        <div class="row"><span class="position">0:00</span><span class="duration">0:00</span></div>
+      </div>
+      <a class="save" aria-disabled="true"><svg aria-hidden="true"><use href="#download"/></svg></a>
+    </div>
+    <div class="caption"></div>
+    <dl>
+      <div><dt>音频时长</dt><dd>—</dd></div>
+      <div><dt>合成耗时</dt><dd>—</dd></div>
+      <div><dt>实时率 <span>RTF</span></dt><dd>—</dd></div>
+    </dl>
+    <audio preload="metadata"></audio>
+  </section>
+</template>
+<dialog id="helpDialog" aria-labelledby="helpTitle">
+  <div class="row"><h2 id="helpTitle">使用说明</h2><button id="closeBtn" aria-label="关闭"><svg aria-hidden="true"><use href="#close"/></svg></button></div>
+  <h3>比较同一段台词</h3>
+  <p>选择示例或编辑台词，分别选好音色，再点「生成两段语音」。两款模型依次在本机 CPU 上运行。也可以只重做其中一段。</p>
+  <h3>试听与保存</h3>
+  <p>点击播放键试听，拖动波形定位。播放另一段时自动暂停上一段。试听时会降低较响片段的音量，下载的 WAV 保持原始音量。刷新页面将恢复本机预生成的示例。</p>
+  <h3>使用自己的声音</h3>
+  <p>在 KittenTTS 2 的音色中选择「参考录音克隆」。选择清晰的单人 WAV 文件，填写录音逐字稿。录音仅发送到本机，合成结束即清理临时副本。Kokoro 只支持预设音色。</p>
+  <h3>怎么看耗时</h3>
+  <p>合成耗时包括参考音色处理，不含模型载入和浏览器播放。首次使用可能需要等待模型加载。实时率用于比较生成速度，不代表听见第一句话的延迟。</p>
+</dialog>
+</body>
+</html>
