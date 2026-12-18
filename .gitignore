@@ -1,4 +1,5 @@
 /.runtime/
+/voices/
 /.taste-skill/
 __pycache__/
 *.wav

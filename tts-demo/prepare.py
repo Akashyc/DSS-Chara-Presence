@@ -1,8 +1,11 @@
 """Install only explicitly requested models, using the same manifest for manual imports."""
 import hashlib
 import http.client
+import ipaddress
+import re
 import shutil
 import threading
+import time
 import urllib.request
 import zipfile
 from collections import deque
@@ -11,6 +14,7 @@ from functools import lru_cache
 
 from catalog import ARCHIVE, CATALOG, DECODER, DECODER_REV, LIBRARY, RELEASE, ROOT
 
+PROXY_FILE = ROOT / "download-proxy.txt"
 states = {}
 pending = deque()
 downloads = threading.Condition()
@@ -117,13 +121,73 @@ def catalog_info():
     }
 
 
-def read_chunk(asset, start, end):
+def proxy_address(value):
+    if isinstance(value, str):
+        value = value.strip()
+        if not value:
+            return ""
+        match = re.fullmatch(r"(?:http://)?([a-z0-9.-]+|\[[0-9a-f:]+\]):([0-9]{1,5})/?", value, re.I | re.ASCII)
+        if match and len(match[1]) <= 253 and 0 < int(match[2]) <= 65535:
+            host = match[1]
+            if host.startswith("["):
+                try:
+                    ipaddress.IPv6Address(host[1:-1])
+                except ValueError as error:
+                    raise InstallError("请检查 IPv6 代理地址。") from error
+            elif any(not label or len(label) > 63 or label.startswith("-") or label.endswith("-")
+                     for label in host.split(".")):
+                raise InstallError("请检查代理服务器名称。")
+            return f"http://{host}:{int(match[2])}"
+    raise InstallError("请填写 HTTP 代理地址和端口，例如 http://127.0.0.1:7897。请勿填写账号或密码。")
+
+
+def saved_proxy():
+    check_location(PROXY_FILE)
+    try:
+        return proxy_address(PROXY_FILE.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return ""
+
+
+def save_proxy(address):
+    with downloads:
+        temp = PROXY_FILE.with_suffix(".new")
+        check_location(temp)
+        temp.write_text(proxy_address(address), encoding="ascii")
+        temp.replace(PROXY_FILE)
+
+
+def download_client(address):
+    if not address:
+        return urllib.request.build_opener()
+    return urllib.request.build_opener(urllib.request.ProxyHandler({"https": address, "http": address}))
+
+
+def probe_proxy(address):
+    client = download_client(proxy_address(address))
+    asset = CATALOG["breeze-q4"].files[0]
+    size = 1024 * 1024
+    request = urllib.request.Request(asset.url, headers={"Range": f"bytes=0-{size - 1}"})
+    started = time.monotonic()
+    try:
+        with client.open(request, timeout=15) as response:
+            if response.status != 206 or response.headers.get("Content-Range") != f"bytes 0-{size - 1}/{asset.size}":
+                raise InstallError("当前线路未返回所需的模型分段。")
+            data = response.read(size)
+            if len(data) != size or not data.startswith(b"GGUF"):
+                raise InstallError("当前线路返回的模型分段不完整。")
+    except (OSError, http.client.HTTPException) as error:
+        raise InstallError("连接模型下载站失败，请检查代理地址、端口或更换线路。") from error
+    return {"speed": round(size / (time.monotonic() - started))}
+
+
+def read_chunk(client, asset, start, end):
     headers = {"Range": f"bytes={start}-{end - 1}"} if start or end != asset.size else {}
-    request = urllib.request.Request(asset.url, headers=headers)
     for attempt in range(3):
         check_running()
         try:
-            with urllib.request.urlopen(request, timeout=45) as response:
+            request = urllib.request.Request(asset.url, headers=headers)
+            with client.open(request, timeout=45) as response:
                 if headers and (response.status != 206 or
                                 response.headers.get("Content-Range") != f"bytes {start}-{end - 1}/{asset.size}"):
                     raise InstallError("下载分段不匹配，请重试或手动安装。")
@@ -141,7 +205,7 @@ def read_chunk(asset, start, end):
             interrupted.wait(2 ** attempt)
 
 
-def fetch(asset, progress):
+def fetch(client, asset, progress):
     """Append verified ranges in order, so the file length is always the resume offset."""
     part = partial_path(asset)
     check_location(part)
@@ -158,14 +222,14 @@ def fetch(asset, progress):
         blocks = deque()
         for offset in range(start, asset.size, chunk):
             check_running()
-            blocks.append(pool.submit(read_chunk, asset, offset, min(asset.size, offset + chunk)))
+            blocks.append(pool.submit(read_chunk, client, asset, offset, min(asset.size, offset + chunk)))
             if len(blocks) == 16:
-                stream.write(blocks.popleft().result())
-                progress(stream.tell())
+                received = stream.write(blocks.popleft().result())
+                progress(stream.tell(), received)
         for future in blocks:
             check_running()
-            stream.write(future.result())
-            progress(stream.tell())
+            received = stream.write(future.result())
+            progress(stream.tell(), received)
     progress(asset.size, checking=True)
     with part.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != asset.sha256:
@@ -180,10 +244,10 @@ def publish(asset):
     partial_path(asset).rename(asset.path)
 
 
-def install_runtime(progress):
+def install_runtime(client, progress):
     downloaded = not present(ARCHIVE)
     if downloaded:
-        fetch(ARCHIVE, progress)
+        fetch(client, ARCHIVE, progress)
         publish(ARCHIVE)
     with zipfile.ZipFile(ARCHIVE.path) as bundle:
         for name in ("LICENSE", "THIRD_PARTY_NOTICES.txt", "libbreeze.dll"):
@@ -200,26 +264,32 @@ def install_runtime(progress):
 
 
 def install(key):
+    client = download_client(saved_proxy())
+    started = time.monotonic()
+    transferred = 0
     files = CATALOG[key].files
     total = sum(asset.size for asset in files)
     completed = 0
     staged = []
 
-    def progress(count, checking=False):
+    def progress(count, received=0, checking=False):
+        nonlocal transferred
+        transferred += received
         with downloads:
             check_running()
             states[key] = {"status": "checking" if checking else "downloading",
-                           "done": completed + count, "total": total}
+                           "done": completed + count, "total": total,
+                           "speed": round(transferred / max(.01, time.monotonic() - started))}
 
     if key != "kitten" and not present(LIBRARY):
         total += ARCHIVE.size
         progress(0)
-        install_runtime(progress)
+        install_runtime(client, progress)
         completed += ARCHIVE.size
     for asset in files:
         progress(0)
         if not present(asset):
-            fetch(asset, progress)
+            fetch(client, asset, progress)
             staged.append(asset)
         completed += asset.size
     with downloads:

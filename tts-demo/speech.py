@@ -1,4 +1,4 @@
-"""Local synthesis with the DSS character's own reference recording."""
+"""Local synthesis with a selected DSS reference voice."""
 import io
 import os
 import time
@@ -9,20 +9,16 @@ from functools import cache
 from multiprocessing import get_context
 
 from catalog import HUB, KITTEN, MODELS, ROOT
+import voices
+from voices import InvalidInput
 
 kitten_pool = None
 kitten_pid = None
-VOICE = "艾斯特拉"
-VOICE_DIR = ROOT.parents[1] / "DSS-Souls-Data" / "Customize" / "艾斯特拉·柴特基普塔" / "4. 音色"
 SAMPLE = "欢迎回来。窗边那本书，还翻在昨天那一页呢。"
 os.environ.update(HF_HOME=str(ROOT / "hf"), TORCH_HOME=str(ROOT / "torch"),
                   HF_HUB_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1",
                   NUMBA_CACHE_DIR=str(ROOT / "numba"), OMP_NUM_THREADS="8",
                   TOKENIZERS_PARALLELISM="false")
-
-
-class InvalidInput(ValueError):
-    pass
 
 
 @cache
@@ -36,25 +32,6 @@ def release_kitten():
     if kitten_pool is not None:
         kitten_pool.shutdown(wait=True)
         kitten_pool = kitten_pid = None
-
-
-def reference():
-    path = VOICE_DIR / "ref.wav"
-    try:
-        transcript = (VOICE_DIR / "prompt.txt").read_text(encoding="utf-8-sig").strip()
-        if not 1 <= len(transcript) <= 500 or "\x00" in transcript:
-            raise InvalidInput("艾斯特拉的录音逐字稿无效，请检查角色音色目录。")
-        if path.stat().st_size > 16 * 1024 * 1024:
-            raise InvalidInput("参考录音不能超过 16 MB。")
-        with wave.open(str(path)) as wav:
-            rate, frames = wav.getframerate(), wav.getnframes()
-            if wav.getnchannels() > 2 or not 8000 <= rate <= 96000 or not 5 <= frames / rate <= 30:
-                raise InvalidInput("请使用 5 至 30 秒、8 至 96 kHz 的单声道或双声道 PCM WAV。")
-            if len(wav.readframes(frames)) != frames * wav.getnchannels() * wav.getsampwidth():
-                raise InvalidInput("参考录音不完整，请检查角色音色目录。")
-    except (OSError, wave.Error, EOFError, UnicodeError) as error:
-        raise InvalidInput("无法读取艾斯特拉的声线，请检查角色「4. 音色」下的 ref.wav 和 prompt.txt。") from error
-    return path, transcript, frames / rate
 
 
 def kitten(text, path, transcript):
@@ -89,12 +66,12 @@ def run_kitten(text, path, transcript):
 
 def synthesize(data):
     key = data.get("model")
-    if not isinstance(key, str) or key not in MODELS or data.get("voice") != "estella":
-        raise InvalidInput("模型或声线不可用，请刷新试听室。")
+    if not isinstance(key, str) or key not in MODELS:
+        raise InvalidInput("模型不可用，请刷新试听室。")
     text = data.get("text")
     if not isinstance(text, str) or not 1 <= len(text.strip()) <= 120 or "\x00" in text:
         raise InvalidInput("请填写 1 至 120 字的试听台词。")
-    path, transcript, _ = reference()
+    path, transcript, _ = voices.reference(data.get("voice", voices.DEFAULT))
     if key == "kitten":
         samples, rate, loading, elapsed = run_kitten(text.strip(), path, transcript)
     else:
@@ -112,5 +89,5 @@ def synthesize(data):
     return buf.getvalue(), round(loading, 4), round(elapsed, 4)
 
 
-def sample_path(key):
-    return ROOT / ("estella" if key == "kitten" else f"estella-{key}")
+def sample_path(key, voice="estella"):
+    return voices.STORE / voice / "samples" / key

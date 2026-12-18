@@ -42,7 +42,8 @@ function ribbon() {
 new ResizeObserver(ribbon).observe($("#ribbon"));
 
 const tracks = new Map(), rows = new Map(), picker = $("#model");
-let catalog, runtime, state, managing = false, revision = 0;
+const voice = $("#voice"), voices = new Map();
+let catalog, runtime, state, currentTrack, managing = false, revision = 0;
 
 function makeRow(key, model) {
   const el = $("#modelRow").content.firstElementChild.cloneNode(true);
@@ -111,7 +112,7 @@ function confirmRemoval(key) {
   const selected = current === key;
   $("#confirmTitle").textContent = (remove ? "删除 " : "取消下载 ") + model.name + "？";
   $("#confirmMessage").textContent = remove
-    ? (selected ? "该模型正在使用，将先停用。" : "") + "将永久删除以下模型文件，不经过回收站。其他模型、共享运行库和艾斯特拉的录音都会保留。"
+    ? (selected ? "该模型正在使用，将先停用。" : "") + "将永久删除以下模型文件，不经过回收站。其他模型、共享运行库和所有音色都会保留。"
     : "任务会退出队列，并清理这个模型的下载临时文件。已安装的文件会保留。想保留进度可以选择暂停。";
   $("#filePreview").hidden = !remove;
   $("#filePreview").open = remove && model.files.length === 1;
@@ -138,7 +139,7 @@ function renderLibrary() {
   const ready = [];
   let pending = 0;
   for (const [key, row] of rows) {
-    const {status, detail, done, total} = state.models[key];
+    const {status, detail, done, total, speed} = state.models[key];
     const selected = key === state.active;
     if (status === "ready") ready.push(key);
     const pausable = ["queued", "downloading", "checking"].includes(status);
@@ -168,7 +169,8 @@ function renderLibrary() {
       bar.value = done / total;
       transfer.querySelector("span").textContent = (status === "partial" ? "待补齐" : labels[status]) +
         " · " + percent.toFixed(1) + "% · " +
-        (done / 1e9).toFixed(2) + " / " + (total / 1e9).toFixed(2) + " GB";
+        (done / 1e9).toFixed(2) + " / " + (total / 1e9).toFixed(2) + " GB" +
+        (status === "downloading" && speed ? " · 平均 " + formatSpeed(speed) : "");
     }
   }
   $("#installed").textContent = "已安装 " + ready.length + " / " + rows.size + (pending ? " · " + pending + " 个任务" : "");
@@ -196,28 +198,50 @@ function applyState(next) {
     if (item.status === "failed") $("#libraryStatus").textContent = catalog[key].name + " 下载未完成。";
   }
   state = next;
-  if (changed) {
-    for (const track of tracks.values()) {
-      track.audio.pause();
-      track.el.hidden = track.key !== next.active;
-    }
-    $("#empty").hidden = !!next.active;
-    const key = next.active;
-    if (key && !tracks.has(key)) {
-      const track = makeTrack(key, catalog[key].name);
-      if (catalog[key].sample && connected) {
-        fetch("/sample/" + key).then(response => {
-          if (!track.generated) return display(track, response, examples[0], true);
-        }).catch(() => {
-          if (!track.lastText) track.error.textContent = "示例无法读取，可以重新生成。";
-        });
-      }
-    }
-    notice.textContent = key ? tracks.get(key).status : "请先选择模型";
-  }
+  if (changed) showTrack();
   renderLibrary();
   update();
 }
+
+function addVoice(item) {
+  voices.set(item.id, item);
+  voice.add(new Option(item.name, item.id));
+}
+
+function showTrack() {
+  if (currentTrack) {
+    currentTrack.audio.pause();
+    currentTrack.el.hidden = true;
+  }
+  const item = voices.get(voice.value), key = state.active;
+  $("#reference").textContent = item ? item.seconds.toFixed(2) + " 秒" : "";
+  $("#problem").hidden = !!item;
+  $("#problem").textContent = item ? "" : "还没有可用的音色，请先点「克隆音色」导入录音。";
+  $("#empty").hidden = !!key;
+  currentTrack = null;
+  if (!key || !item) {
+    notice.textContent = !key ? "请先选择模型" : "请先选择音色";
+    return;
+  }
+  const id = item.id + ":" + key;
+  if (!tracks.has(id)) {
+    const track = makeTrack(key, item);
+    tracks.set(id, track);
+    if (item.samples?.includes(key)) {
+      fetch("/sample/" + encodeURIComponent(item.id) + "/" + key).then(response => {
+        if (!track.generated) return display(track, response, examples[0], true);
+      }).catch(() => {
+        if (!track.lastText && !track.generated) track.error.textContent = "示例无法读取，可以重新生成。";
+      });
+    }
+  }
+  currentTrack = tracks.get(id);
+  currentTrack.el.hidden = false;
+  notice.textContent = currentTrack.status;
+}
+
+voice.onchange = () => { showTrack(); update(); };
+
 
 async function manage(action, key, options = {}) {
   if (managing || !state) return;
@@ -259,14 +283,136 @@ async function manage(action, key, options = {}) {
   }
 }
 
-function post(action, data) {
-  return fetch("/api/" + action, {method: "POST", headers: {"Content-Type": "application/json"},
+function post(action, data, signal) {
+  return fetch("/api/" + action, {method: "POST", signal, headers: {"Content-Type": "application/json"},
     body: JSON.stringify(data)});
 }
 
 picker.onchange = () => { if (picker.value) manage("select", picker.value); };
 $("#scan").onclick = () => manage("rescan");
 $("#manualScan").onclick = () => { $("#manualDialog").close(); manage("rescan"); };
+
+async function sendSettings(action, data, signal) {
+  const response = await post(action, data, signal);
+  if (!response.ok) throw new Error((await response.text()).slice(0, 150));
+  return response.json();
+}
+
+const cloneDialog = $("#cloneDialog"), recording = $("#recording"), preview = $("#preview");
+const cloneStatus = $("#cloneStatus");
+$("#clone").onclick = () => {
+  currentTrack?.audio.pause();
+  cloneDialog.showModal();
+};
+$("#cloneDialog .dismiss").onclick = () => cloneDialog.close();
+
+function resetPreview() {
+  preview.pause();
+  if (preview.src) URL.revokeObjectURL(preview.src);
+  preview.removeAttribute("src");
+  preview.hidden = true;
+  cloneStatus.textContent = "";
+}
+
+cloneDialog.onclose = () => {
+  resetPreview();
+  $("#cloneForm").reset();
+};
+recording.onchange = () => {
+  resetPreview();
+  const file = recording.files[0];
+  if (!file) return;
+  if (file.size > 16 * 1024 * 1024 || !file.size) {
+    recording.value = "";
+    cloneStatus.textContent = "请选择不超过 16 MB 的有效录音。";
+    return;
+  }
+  preview.src = URL.createObjectURL(file);
+  preview.hidden = false;
+};
+
+function readAudio(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result.split(",")[1]);
+    reader.onerror = () => reject(new Error("无法读取录音，请重新选择。"));
+    reader.readAsDataURL(file);
+  });
+}
+
+cloneDialog.oncancel = event => { if ($("#createVoice").disabled) event.preventDefault(); };
+$("#cloneForm").onsubmit = async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const data = {name: $("#voiceName").value.trim(), text: $("#transcript").value.trim(),
+    authorized: $("#authorized").checked};
+  const file = recording.files[0];
+  preview.pause();
+  cloneStatus.textContent = "正在本机处理录音…";
+  for (const control of form.elements) control.disabled = true;
+  try {
+    data.audio = await readAudio(file);
+    const item = await sendSettings("voices", data);
+    addVoice(item);
+    voice.value = item.id;
+    showTrack();
+    update();
+    cloneDialog.close();
+    voice.focus();
+  } catch (error) {
+    cloneStatus.textContent = error instanceof TypeError ? "本机连接中断，请检查启动窗口。" : error.message;
+  } finally {
+    for (const control of form.elements) control.disabled = false;
+  }
+};
+
+const proxyDialog = $("#proxyDialog"), address = $("#address"), proxyStatus = $("#proxyStatus");
+let probeController;
+proxyDialog.onclose = () => probeController?.abort();
+const formatSpeed = speed => speed >= 1e6 ? (speed / 1e6).toFixed(2) + " MB/s" : Math.round(speed / 1000) + " KB/s";
+$("#proxy").onclick = async () => {
+  $("#proxy").disabled = true;
+  proxyStatus.className = "";
+  proxyStatus.textContent = address.value = $("#proxyHint").textContent = "";
+  try {
+    const response = await fetch("/api/proxy");
+    if (!response.ok) throw new Error(await response.text());
+    const settings = await response.json();
+    address.value = settings.address;
+    $("#proxyHint").textContent = settings.detected ? "已检测到系统或环境代理。请勿填写账号密码。" :
+      "未检测到代理，留空将直接连接。请勿填写账号密码。";
+  } catch (error) {
+    proxyStatus.className = "error";
+    proxyStatus.textContent = error instanceof TypeError ? "本机连接中断，请检查启动窗口。" : error.message;
+  }
+  $("#proxy").disabled = false;
+  proxyDialog.showModal();
+};
+address.oninput = () => { proxyStatus.textContent = ""; };
+async function configureProxy(test) {
+  if (test) probeController = new AbortController();
+  proxyStatus.className = "";
+  address.disabled = $("#probe").disabled = $("#saveProxy").disabled = true;
+  proxyStatus.textContent = test ? "正在测试模型下载线路…" : "正在保存…";
+  try {
+    const result = await sendSettings(test ? "probe" : "proxy", {address: address.value.trim()}, probeController?.signal);
+    if (test) {
+      proxyStatus.textContent = "连接成功，单连接约 " + formatSpeed(result.speed) + "（含连接耗时）。";
+    } else {
+      proxyDialog.close();
+      $("#libraryStatus").textContent = address.value.trim() ? "已保存下载代理，新任务生效。" : "下载已恢复跟随系统设置。";
+    }
+  } catch (error) {
+    if (error.name === "AbortError") return;
+    proxyStatus.className = "error";
+    proxyStatus.textContent = error instanceof TypeError ? "本机连接中断，请检查启动窗口。" : error.message;
+  } finally {
+    probeController = null;
+    address.disabled = $("#probe").disabled = $("#saveProxy").disabled = false;
+  }
+}
+$("#probe").onclick = () => configureProxy(true);
+$("#proxyForm").onsubmit = event => { event.preventDefault(); configureProxy(false); };
 
 function draw({canvas, audio, pcm}) {
   const {ctx, width, height} = canvasSize(canvas);
@@ -293,12 +439,13 @@ function clock(time) {
   return Math.floor(time / 60) + ":" + String(Math.floor(time % 60)).padStart(2, "0");
 }
 
-function makeTrack(key, name) {
+function makeTrack(key, item) {
+  const name = catalog[key].name + " · " + item.name;
   const el = $("#track").content.firstElementChild.cloneNode(true);
   const find = selector => el.querySelector(selector);
   const audio = find("audio"), play = find(".play"), seek = find(".seek input");
   const save = find(".save"), error = find(".progress");
-  const track = {el, key, name, audio, play, seek, save, error, canvas: find("canvas"), status: "等待生成"};
+  const track = {el, key, voice: item.id, audio, play, seek, save, error, canvas: find("canvas"), status: "等待生成"};
   el.dataset.model = key;
   el.setAttribute("aria-label", name);
   find("h3").textContent = name;
@@ -306,7 +453,7 @@ function makeTrack(key, name) {
   play.setAttribute("aria-label", "播放 " + name);
   seek.setAttribute("aria-label", name + " 播放进度");
   save.setAttribute("aria-label", "下载 " + name + " WAV");
-  save.download = "DSS-Estella-" + key + ".wav";
+  save.download = "DSS-" + item.name + "-" + key + ".wav";
   play.onclick = async () => {
     if (!audio.paused) return audio.pause();
     try { await audio.play(); }
@@ -326,7 +473,6 @@ function makeTrack(key, name) {
   seek.oninput = () => { audio.currentTime = Number(seek.value); };
   $("#tracks").append(el);
   new ResizeObserver(() => draw(track)).observe(track.canvas);
-  tracks.set(key, track);
   return track;
 }
 
@@ -339,7 +485,9 @@ function update() {
     button.setAttribute("aria-pressed", text === examples[i]);
   });
   script.disabled = running;
-  generate.disabled = !connected || running || managing || !state?.active || state.busy || !text;
+  voice.disabled = running || managing || !voices.size;
+  $("#clone").disabled = !connected || running || managing;
+  generate.disabled = !connected || running || managing || !currentTrack || state.busy || !text;
   generate.querySelector("span").textContent = running ? "合成中…" : "生成语音";
   for (const {el, lastText} of tracks.values()) {
     el.querySelector(".caption").textContent = lastText && lastText !== text ? "上次结果 · " + lastText : "";
@@ -379,7 +527,7 @@ async function display(track, response, text, sample = false) {
   });
   track.lastText = text;
   track.status = sample ? "本机问候样音" : "已生成 · 24 kHz";
-  if (state.active === track.key && !running) notice.textContent = track.status;
+  if (track === currentTrack && !running) notice.textContent = track.status;
   draw(track);
   update();
 }
@@ -387,7 +535,7 @@ async function display(track, response, text, sample = false) {
 async function synthesize() {
   if (generate.disabled) return;
   const text = script.value.trim();
-  const track = tracks.get(state.active);
+  const track = currentTrack;
   const {el, key, error} = track;
   running = track.generated = true;
   track.audio.pause();
@@ -402,7 +550,7 @@ async function synthesize() {
   tick();
   const timer = setInterval(tick, 1000);
   try {
-    await display(track, await post("speech", {model: key, voice: "estella", text}), text);
+    await display(track, await post("speech", {model: key, voice: track.voice, text}), text);
   } catch (err) {
     const reason = err instanceof TypeError ? "本地连接中断，请检查启动窗口。" : err.message;
     error.textContent = reason + (track.lastText ? " 已保留上次结果。" : "");
@@ -411,7 +559,7 @@ async function synthesize() {
     clearInterval(timer);
     el.removeAttribute("aria-busy");
     running = false;
-    if (state.active === key) notice.textContent = track.status;
+    if (track === currentTrack) notice.textContent = track.status;
     renderLibrary();
     update();
   }
@@ -480,20 +628,17 @@ async function init() {
     runtime = data.runtime;
     const bySize = Object.entries(catalog).sort(([, a], [, b]) => a.size - b.size);
     for (const [key, model] of bySize) makeRow(key, model);
-    const voice = await fetch("/api/example");
-    if (voice.ok) {
-      const example = await voice.json();
-      if (script.value === examples[0]) script.value = example.text;
-      examples[0] = example.text;
-      $("#reference").textContent = "参考录音 " + example.seconds.toFixed(2) + " 秒";
-      connected = true;
-      $("#online").textContent = "本机已连接";
-      $("#online").className = "ok";
-    } else {
-      $("#online").textContent = "声线不可用";
-      $("#problem").textContent = await voice.text();
-      $("#problem").hidden = false;
-    }
+    const responseExample = await fetch("/api/example");
+    if (!responseExample.ok) throw new Error();
+    const example = await responseExample.json();
+    if (script.value === examples[0]) script.value = example.text;
+    examples[0] = example.text;
+    voice.replaceChildren();
+    example.voices.forEach(addVoice);
+    connected = true;
+    $("#proxy").disabled = false;
+    $("#online").textContent = "本机已连接";
+    $("#online").className = "ok";
     applyState(data.state);
     if (location.hash === "#library") $("#library").scrollIntoView();
     monitor();

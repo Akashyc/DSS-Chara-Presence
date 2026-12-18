@@ -12,15 +12,19 @@ import pynvml as nv
 
 import prepare
 import speech
+import voices
 from catalog import FOLDER, LIBRARY, MODELS, ROOT
-from speech import SAMPLE, VOICE, InvalidInput, reference, release_kitten, sample_path, synthesize
+from speech import SAMPLE, release_kitten, sample_path, synthesize
+from voices import InvalidInput
 
 ADDRESS = ("127.0.0.1", 8726)
 HOST = "%s:%d" % ADDRESS
 URL = "http://" + HOST
 WEB = Path(__file__).with_name("web")
-EXAMPLE = {"text": SAMPLE, "voice": VOICE, "models": MODELS}
-SAMPLES = {"/sample/" + model: sample_path(model) for model in MODELS}
+SAMPLES = {f"/sample/{voice}/{model}": (voice, model)
+           for voice in voices.NAMES for model in MODELS}
+for model in MODELS:
+    SAMPLES["/sample/" + model] = SAMPLES["/sample/estella/" + model]
 SAMPLES["/sample/estella"] = SAMPLES["/sample/kitten"]
 FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/studio.css": ("studio.css", "text/css"), "/studio.js": ("studio.js", "text/javascript"),
@@ -65,11 +69,26 @@ def scan(key):
         active = None
 
 
+def has_sample(key, voice):
+    base = sample_path(key, voice)
+    return (not base.parent.is_symlink() and not base.parent.is_junction()
+            and all(p.is_file() and not p.is_symlink() for p in (base.with_suffix(".json"), base.with_suffix(".wav"))))
+
+
+def example():
+    items = voices.available()
+    for item in items:
+        key = item["id"]
+        item["samples"] = [model for model in MODELS if key in voices.NAMES and has_sample(model, key)]
+    default = items[0] if items else {}
+    return {"text": SAMPLE, "voice": default.get("name"), "seconds": default.get("seconds"),
+            "models": MODELS, "voices": items}
+
+
 def library():
     catalog = prepare.catalog_info()
     for key, info in catalog.items():
-        base = sample_path(key)
-        info["sample"] = all(base.with_suffix(ext).is_file() for ext in (".json", ".wav"))
+        info["sample"] = has_sample(key, "estella")
     return {"catalog": catalog, "runtime": {"folder": str(FOLDER), "url": LIBRARY.url},
             "state": snapshot()}
 
@@ -160,15 +179,21 @@ class Studio(BaseHTTPRequestHandler):
         if self.path == "/api/models":
             return self.send_json(library())
         if self.path == "/api/example":
+            return self.send_json(example())
+        if self.path == "/api/proxy":
             try:
-                _, _, seconds = reference()
-            except InvalidInput as error:
-                return self.reply(422, str(error))
-            return self.reply(200, json.dumps({**EXAMPLE, "seconds": seconds}), "application/json")
+                address = prepare.saved_proxy()
+            except (OSError, ValueError):
+                return self.reply(422, "下载配置读取失败，请重新保存。")
+            detected = bool(urllib.request.getproxies().get("https") and not urllib.request.proxy_bypass("huggingface.co"))
+            return self.send_json({"address": address, "detected": detected})
         if self.path in SAMPLES:
             try:
-                reference()
-                base = SAMPLES[self.path]
+                voice, key = SAMPLES[self.path]
+                voices.reference(voice)
+                if not has_sample(key, voice):
+                    raise FileNotFoundError
+                base = sample_path(key, voice)
                 times = json.loads(base.with_suffix(".json").read_text())
                 audio = base.with_suffix(".wav").read_bytes()
             except (OSError, ValueError):
@@ -180,19 +205,38 @@ class Studio(BaseHTTPRequestHandler):
         if self.headers.get("Host") != HOST or self.headers.get("Origin") != URL:
             return self.reply(403, "请从本机打开试听台。")
         if self.path not in ("/api/speech", "/api/select", "/api/download", "/api/rescan",
-                             "/api/pause", "/api/cancel", "/api/delete"):
+                             "/api/pause", "/api/cancel", "/api/delete", "/api/voices",
+                             "/api/proxy", "/api/probe"):
             return self.reply(404, "没有这个接口。")
         if self.headers.get_content_type() != "application/json":
             return self.reply(415, "请求格式有误。")
         size = self.headers.get("Content-Length", "")
-        if not size.isascii() or not size.isdecimal() or len(size) > 4 or int(size) > 4096:
-            return self.reply(413, "试听台词过长。")
+        limit = voices.MAX_ENCODED + 8192 if self.path == "/api/voices" else 4096
+        if not size.isascii() or not size.isdecimal() or len(size) > 8 or int(size) > limit:
+            return self.reply(413, "请求过大，请检查录音大小或文本长度。")
         try:
             data = json.loads(self.rfile.read(int(size)))
             if not isinstance(data, dict):
                 raise ValueError
         except (ValueError, RecursionError):
             return self.reply(400, "请求格式有误。")
+        if self.path == "/api/voices":
+            try:
+                return self.send_json(voices.create(data))
+            except InvalidInput as error:
+                return self.reply(400, str(error))
+            except OSError:
+                return self.reply(500, "音色保存失败，请检查文件夹名称和写入权限。")
+        if self.path in ("/api/proxy", "/api/probe"):
+            try:
+                if self.path == "/api/probe":
+                    return self.send_json(prepare.probe_proxy(data.get("address")))
+                prepare.save_proxy(data.get("address"))
+                return self.send_json({"saved": True})
+            except prepare.InstallError as error:
+                return self.reply(400, str(error))
+            except OSError:
+                return self.reply(500, "下载配置无法保存，请检查项目目录权限。")
         key = data.get("model")
         if self.path != "/api/rescan" and (not isinstance(key, str) or key not in MODELS):
             return self.reply(400, "请选择模型库中的模型。")
@@ -255,7 +299,7 @@ if __name__ == "__main__":
         if "--open" in sys.argv:
             try:
                 with urllib.request.urlopen(URL + "/api/example", timeout=2) as response:
-                    if json.loads(response.read(4096)).get("models") == MODELS:
+                    if json.loads(response.read(1024 * 1024)).get("models") == MODELS:
                         webbrowser.open(URL)
                         sys.exit(0)
             except (OSError, ValueError):

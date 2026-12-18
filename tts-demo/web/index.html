@@ -10,6 +10,8 @@
 </head>
 <body>
 <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+  <symbol id="settings" viewBox="0 0 24 24"><path d="M3 7h8m6 0h4M3 17h3m6 0h9"/><circle cx="14" cy="7" r="3"/><circle cx="9" cy="17" r="3"/></symbol>
   <symbol id="wave" viewBox="0 0 24 24"><path d="M3 10v4m4.5-9v14M12 2v20m4.5-15v10m4.5-7v4"/></symbol>
   <symbol id="help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 5 2.2c-1.5 1-2 1.1-2 2.6M12 17h.01"/></symbol>
   <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
@@ -35,7 +37,15 @@
 <main class="wrap">
   <div class="row title">
     <h1>语音试听室</h1>
-    <div class="identity"><svg aria-hidden="true"><use href="#star"/></svg>艾斯特拉<span id="reference"></span></div>
+    <div class="identity">
+      <label for="voice"><svg aria-hidden="true"><use href="#star"/></svg>音色</label>
+      <div class="select-wrap">
+        <select id="voice" aria-describedby="reference" disabled><option value="">选择音色</option></select>
+        <svg aria-hidden="true"><use href="#down"/></svg>
+      </div>
+      <span id="reference"></span>
+      <button id="clone" class="outline" disabled><svg aria-hidden="true"><use href="#plus"/></svg>克隆音色</button>
+    </div>
   </div>
   <p id="offline" role="alert" hidden>请双击项目里的 <b>tts-demo / start.cmd</b> 启动本机模型，然后访问 <a href="http://127.0.0.1:8726/">本地试听台</a>。</p>
   <p id="problem" role="alert" hidden></p>
@@ -49,7 +59,7 @@
         <button aria-pressed="false">中英混读</button>
       </div>
     </div>
-    <textarea id="script" rows="3" maxlength="120" spellcheck="false" placeholder="输入想让艾斯特拉朗读的台词…" aria-describedby="counter"></textarea>
+    <textarea id="script" rows="3" maxlength="120" spellcheck="false" placeholder="输入想要朗读的台词…" aria-describedby="counter"></textarea>
     <div class="row compose-actions">
       <div class="model-picker">
         <div class="select-wrap">
@@ -92,7 +102,10 @@
   <section id="library" aria-labelledby="libraryTitle" tabindex="-1">
     <div class="row library-heading">
       <h2 id="libraryTitle"><svg aria-hidden="true"><use href="#layers"/></svg>模型库<span id="installed"></span></h2>
-      <button id="scan" class="outline" disabled><svg aria-hidden="true"><use href="#reset"/></svg>重新扫描</button>
+      <div class="row library-tools">
+        <button id="proxy" class="outline" disabled><svg aria-hidden="true"><use href="#settings"/></svg>下载代理</button>
+        <button id="scan" class="outline" disabled><svg aria-hidden="true"><use href="#reset"/></svg>重新扫描</button>
+      </div>
     </div>
     <p class="hint">可以下载多个模型，每次只用一个。以下为单路合成的建议配置，显存按可用余量估算。</p>
     <p id="libraryStatus" role="status"></p>
@@ -150,6 +163,40 @@
     <audio preload="metadata"></audio>
   </section>
 </template>
+<dialog id="cloneDialog" class="settings" aria-labelledby="cloneTitle">
+  <form id="cloneForm">
+    <div class="row"><h2 id="cloneTitle">克隆音色</h2><button type="button" class="close" aria-label="关闭克隆音色"><svg aria-hidden="true"><use href="#close"/></svg></button></div>
+    <p>选一段清晰的单人独白，尽量避开音乐和混响。录音和逐字稿只保存在本机，每个音色一个文件夹。</p>
+    <label for="voiceName">音色名称</label>
+    <input id="voiceName" type="text" maxlength="32" autocomplete="off" placeholder="也会用作文件夹名" required autofocus>
+    <label for="recording">参考录音 <span>5 至 30 秒 · WAV、MP3、FLAC · 最多 16 MB</span></label>
+    <input id="recording" type="file" accept=".wav,.mp3,.flac" required>
+    <audio id="preview" controls hidden preload="metadata" aria-label="试听参考录音"></audio>
+    <label for="transcript">录音逐字稿</label>
+    <textarea id="transcript" required rows="3" maxlength="500" placeholder="按原话填写，保留语气词和停顿。新台词在试听室里输入。"></textarea>
+    <label class="consent"><input type="checkbox" id="authorized" required>这是我的录音，或我已获准用它克隆音色。</label>
+    <p class="progress" id="cloneStatus" role="alert"></p>
+    <div class="confirm-actions">
+      <button type="button" class="outline dismiss">取消</button>
+      <button class="primary" id="createVoice">保存并使用</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="proxyDialog" class="settings" aria-labelledby="proxyTitle">
+  <form id="proxyForm">
+    <div class="row"><h2 id="proxyTitle">下载代理</h2><button type="button" class="close" aria-label="关闭下载代理"><svg aria-hidden="true"><use href="#close"/></svg></button></div>
+    <p>仅用于模型和共享运行库下载。留空跟随系统和环境变量，录音与台词始终留在本机。</p>
+    <label for="address">HTTP 代理地址</label>
+    <input id="address" type="text" maxlength="270" placeholder="例如 http://127.0.0.1:7897" autocomplete="off" spellcheck="false" aria-describedby="proxyHint" autofocus>
+    <p id="proxyHint"></p>
+    <p>测试会读取约 1 MB 的公开模型文件。保存后对新任务生效，下载中的任务可暂停后继续。</p>
+    <p id="proxyStatus" role="status"></p>
+    <div class="confirm-actions">
+      <button type="button" class="outline" id="probe">测试连接</button>
+      <button class="primary" id="saveProxy">保存设置</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="confirmDialog" aria-labelledby="confirmTitle" aria-describedby="confirmMessage">
   <h2 id="confirmTitle"></h2>
   <p id="confirmMessage"></p>
@@ -174,8 +221,12 @@
   <p>在模型库点「一键下载」，多个任务会依次下载。也可用「手动安装」查看下载链接和存放目录。下载完成后点「切换使用」，或从编辑区下方选择已安装的模型。选择会在本机保存。切换会释放上一个模型。</p>
   <h3>暂停、取消与删除</h3>
   <p>暂停会保留已写入的分段，继续时重新排队。取消会清理该模型的下载临时文件。删除会移除已安装的模型文件。清理前会要求确认，角色录音和共享运行库会保留。</p>
-  <h3>用艾斯特拉的声音朗读</h3>
-  <p>选择示例或输入 1 至 120 字，点「生成语音」。所有模型都使用同一份参考录音和逐字稿。台词和录音留在本机。每个模型的最近一次结果在当前页面保留，切回即可重听。</p>
+  <h3>选择和克隆音色</h3>
+  <p>在上方选音色，切换模型会保留当前音色。点「克隆音色」，导入本人或获授权的录音，核对逐字稿后保存。模型会根据录音和逐字稿合成新台词，无需训练。每份音色单独保存在项目的 voices 文件夹下。</p>
+  <h3>生成语音</h3>
+  <p>选择示例或输入 1 至 120 字，点「生成语音」。每个模型和音色组合的最近一次结果都会在当前页面保留，切回即可重听。</p>
+  <h3>下载慢怎么办</h3>
+  <p>在模型库打开「下载代理」，留空测试当前线路，或填入其他 HTTP 代理地址对比。测速包含连接耗时，实际下载还会并行读取多个分段。</p>
   <h3>试听与保存</h3>
   <p>拖动波形可定位。试听会降低较响片段的音量，下载的 WAV 保持原始音量。刷新页面会清除新生成的结果。</p>
   <h3>怎么看耗时</h3>
