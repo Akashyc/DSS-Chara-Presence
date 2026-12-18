@@ -1,4 +1,4 @@
-"""Offline CPU synthesis with the DSS character's own reference recording."""
+"""Local synthesis with the DSS character's own reference recording."""
 import io
 import json
 import os
@@ -10,6 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1] / ".runtime"
 KITTEN = ROOT / "kitten-tts-2"
 VOICE = "艾斯特拉"
+MODELS = {"breeze-q8": "Breeze Q8_0", "breeze-q6": "Breeze Q6_K", "kitten": "KittenTTS 2"}
 VOICE_DIR = ROOT.parents[1] / "DSS-Souls-Data" / "Customize" / "艾斯特拉·柴特基普塔" / "4. 音色"
 SAMPLE = "欢迎回来。窗边那本书，还翻在昨天那一页呢。"
 os.environ.update(HF_HOME=str(ROOT / "hf"), TORCH_HOME=str(ROOT / "torch"),
@@ -23,7 +24,7 @@ class InvalidInput(ValueError):
 
 
 @cache
-def load():
+def load_kitten():
     from kittenml import KittenTTS
     return KittenTTS(str(KITTEN), device="cpu")
 
@@ -47,25 +48,34 @@ def reference():
     return path, transcript, frames / rate
 
 
-def synthesize(data):
-    if data.get("model") != "kitten" or data.get("voice") != "estella":
-        raise InvalidInput("当前仅支持艾斯特拉声线，请刷新试听室。")
-    text = data.get("text")
-    if not isinstance(text, str) or not 1 <= len(text.strip()) <= 120 or "\x00" in text:
-        raise InvalidInput("请填写 1 至 120 字的试听台词。")
-    path, transcript, _ = reference()
+def kitten(text, path, transcript):
     start = time.perf_counter()
-    engine = load()
+    engine = load_kitten()
     ready = time.perf_counter()
     try:
-        samples = engine.generate(text.strip(), reference=str(path), reference_text=transcript,
+        samples = engine.generate(text, reference=str(path), reference_text=transcript,
                                   normalize=False)
     finally:
         # Kitten 0.9.9 keys both caches by path, which stays the same when the recording changes.
         engine._reference_cache.clear()
         engine.codec._ref_cache.clear()
-    rate = engine.sample_rate
-    elapsed = time.perf_counter() - ready
+    return samples, engine.sample_rate, ready - start, time.perf_counter() - ready
+
+
+def synthesize(data):
+    key = data.get("model")
+    if not isinstance(key, str) or key not in MODELS or data.get("voice") != "estella":
+        raise InvalidInput("模型或声线不可用，请刷新试听室。")
+    text = data.get("text")
+    if not isinstance(text, str) or not 1 <= len(text.strip()) <= 120 or "\x00" in text:
+        raise InvalidInput("请填写 1 至 120 字的试听台词。")
+    path, transcript, _ = reference()
+    if key == "kitten":
+        samples, rate, loading, elapsed = kitten(text.strip(), path, transcript)
+    else:
+        import breeze
+        samples, rate, loading, elapsed = breeze.generate(key, text.strip(), path, transcript)
+
     import numpy as np
     samples = np.asarray(samples, dtype=np.float32)
     if samples.ndim != 1 or not samples.size or not np.isfinite(samples).all() or abs(samples).max() < .0001:
@@ -74,14 +84,25 @@ def synthesize(data):
     with wave.open(buf, "wb") as wav:
         wav.setparams((1, 2, rate, 0, "NONE", ""))
         wav.writeframes((np.clip(samples, -1, 1) * 32767).astype("<i2").tobytes())
-    return buf.getvalue(), round(ready - start, 4), round(elapsed, 4)
+    return buf.getvalue(), round(loading, 4), round(elapsed, 4)
+
+
+def sample_path(key):
+    return ROOT / ("estella" if key == "kitten" else f"estella-{key}")
+
+
+def make_sample(key):
+    print(f"正在用 {MODELS[key]} 合成艾斯特拉的示例", flush=True)
+    audio, loading, elapsed = synthesize(dict(model=key, voice="estella", text=SAMPLE))
+    with wave.open(io.BytesIO(audio)) as wav:
+        assert wav.getframerate() == 24000 and wav.getnframes() > 0 and elapsed > 0
+        print(f"音频 {wav.getnframes() / wav.getframerate():.2f} 秒，载入 {loading:.2f} 秒，合成 {elapsed:.2f} 秒", flush=True)
+    base = sample_path(key)
+    base.with_suffix(".wav").write_bytes(audio)
+    base.with_suffix(".json").write_text(json.dumps([loading, elapsed]))
 
 
 if __name__ == "__main__":
-    print("正在用艾斯特拉声线合成示例", flush=True)
-    audio, loading, elapsed = synthesize(dict(model="kitten", voice="estella", text=SAMPLE))
-    with wave.open(io.BytesIO(audio)) as wav:
-        assert wav.getframerate() == 24000 and wav.getnframes() > 0 and elapsed > 0
-        print(f"音频 {wav.getnframes() / wav.getframerate():.2f} 秒，合成 {elapsed:.2f} 秒", flush=True)
-    (ROOT / "estella.wav").write_bytes(audio)
-    (ROOT / "estella.json").write_text(json.dumps([loading, elapsed]))
+    for model in MODELS:
+        if not all(sample_path(model).with_suffix(ext).is_file() for ext in (".wav", ".json")):
+            make_sample(model)

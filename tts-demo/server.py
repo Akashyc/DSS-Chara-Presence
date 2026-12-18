@@ -10,13 +10,15 @@ from pathlib import Path
 import psutil
 import pynvml as nv
 
-from speech import ROOT, SAMPLE, VOICE, InvalidInput, reference, synthesize
+from speech import MODELS, SAMPLE, VOICE, InvalidInput, reference, sample_path, synthesize
 
 ADDRESS = ("127.0.0.1", 8726)
 HOST = "%s:%d" % ADDRESS
 URL = "http://" + HOST
 WEB = Path(__file__).with_name("web")
-EXAMPLE = {"text": SAMPLE, "voice": VOICE}
+EXAMPLE = {"text": SAMPLE, "voice": VOICE, "models": MODELS}
+SAMPLES = {"/sample/" + model: sample_path(model) for model in MODELS}
+SAMPLES["/sample/estella"] = SAMPLES["/sample/kitten"]
 FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/studio.css": ("studio.css", "text/css"), "/studio.js": ("studio.js", "text/javascript"),
          "/font.css": ("font.css", "text/css"), "/OFL.txt": ("OFL.txt", "text/plain")}
@@ -88,11 +90,12 @@ class Studio(BaseHTTPRequestHandler):
             except InvalidInput as error:
                 return self.reply(422, str(error))
             return self.reply(200, json.dumps({**EXAMPLE, "seconds": seconds}), "application/json")
-        if self.path == "/sample/estella":
+        if self.path in SAMPLES:
             try:
                 reference()
-                times = json.loads((ROOT / "estella.json").read_text())
-                audio = (ROOT / "estella.wav").read_bytes()
+                base = SAMPLES[self.path]
+                times = json.loads(base.with_suffix(".json").read_text())
+                audio = base.with_suffix(".wav").read_bytes()
             except (OSError, ValueError):
                 return self.reply(404, "没有可用的本机示例。")
             return self.audio(audio, *times)
@@ -135,7 +138,7 @@ if __name__ == "__main__":
         if "--open" in sys.argv:
             try:
                 with urllib.request.urlopen(URL + "/api/example", timeout=2) as response:
-                    if json.loads(response.read(2048)).get("voice") == VOICE:
+                    if json.loads(response.read(2048)).get("models") == MODELS:
                         webbrowser.open(URL)
                         sys.exit(0)
             except (OSError, ValueError):

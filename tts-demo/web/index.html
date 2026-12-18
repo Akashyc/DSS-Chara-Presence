@@ -17,6 +17,7 @@
   <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="4"/></symbol>
   <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></symbol>
   <symbol id="star" viewBox="0 0 24 24"><path d="M10 4c1.1 6.3 2.6 7.8 9 9-6.4 1.2-7.9 2.7-9 9-1.2-6.3-2.7-7.8-9-9 6.3-1.2 7.8-2.7 9-9Z"/><path d="M19 2v6m-3-3h6"/></symbol>
+  <symbol id="reset" viewBox="0 0 24 24"><path d="M4 11a8 8 0 1 1 1.5 6M4 5v6h6"/></symbol>
   <symbol id="pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
   <symbol id="pen" viewBox="0 0 24 24"><path d="m15 5 4 4M4 20l1-5L17 3q1-1 2 0l2 2q1 1 0 2L9 19z"/></symbol>
   <symbol id="clear" viewBox="0 0 24 24"><path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></symbol>
@@ -30,8 +31,12 @@
   </div>
 </header>
 <main class="wrap">
-  <h1>语音试听室</h1>
+  <div class="row title">
+    <h1>语音试听室</h1>
+    <div class="identity"><svg aria-hidden="true"><use href="#star"/></svg>艾斯特拉<span id="reference"></span></div>
+  </div>
   <p id="offline" role="alert" hidden>请双击项目里的 <b>tts-demo / start.cmd</b> 启动本机模型，然后访问 <a href="http://127.0.0.1:8726/">本地试听台</a>。</p>
+  <p id="problem" role="alert" hidden></p>
   <section class="composer" aria-label="试听台词">
     <canvas id="ribbon" aria-hidden="true"></canvas>
     <div class="row">
@@ -47,41 +52,15 @@
       <div class="tools"><span id="counter">0 / 120</span>
         <button id="clearBtn"><svg aria-hidden="true"><use href="#clear"/></svg>清空</button>
       </div>
-      <button class="primary" id="generate" disabled><svg aria-hidden="true"><use href="#wave"/></svg><span>生成语音</span></button>
+      <button class="primary" id="generate" disabled><svg aria-hidden="true"><use href="#wave"/></svg><span>生成三段语音</span></button>
     </div>
   </section>
   <div class="row section-head">
-    <h2>试听结果</h2>
+    <h2>模型对比</h2>
     <span id="notice" role="status"></span>
   </div>
   <div class="panels">
-    <section class="card track" aria-labelledby="character">
-      <div class="row">
-        <div class="model"><span class="avatar"><svg aria-hidden="true"><use href="#star"/></svg></span>
-          <div><h3 id="character">艾斯特拉</h3><div class="variant">KittenTTS 2 · 声音克隆</div></div>
-        </div>
-        <span id="reference"></span>
-      </div>
-      <div class="progress" role="status"></div>
-      <div class="player">
-        <button class="play" aria-label="播放艾斯特拉语音" disabled><svg aria-hidden="true"><use href="#play"/></svg></button>
-        <div class="timeline">
-          <div class="seek">
-            <canvas aria-hidden="true"></canvas>
-            <input type="range" aria-label="播放进度" min="0" max="1" value="0" step=".01" disabled>
-          </div>
-          <div class="row"><span class="position">0:00</span><span class="duration">0:00</span></div>
-        </div>
-        <a class="save" aria-disabled="true" aria-label="下载艾斯特拉 WAV" title="下载 WAV" download="DSS-Estella.wav"><svg aria-hidden="true"><use href="#download"/></svg></a>
-      </div>
-      <div class="caption"></div>
-      <dl>
-        <div><dt>音频时长</dt><dd>—</dd></div>
-        <div><dt>合成耗时</dt><dd>—</dd></div>
-        <div><dt>实时率 <span>RTF</span></dt><dd>—</dd></div>
-      </dl>
-      <audio preload="metadata"></audio>
-    </section>
+    <div class="card" id="tracks"></div>
     <section class="card monitor" aria-labelledby="monitorTitle">
       <div class="row">
         <h3 id="monitorTitle"><svg aria-hidden="true"><use href="#pulse"/></svg>资源监控</h3>
@@ -98,16 +77,44 @@
   </div>
   <p class="foot">实时率 = 合成耗时 ÷ 音频时长。小于 1 时，合成速度快于播放速度。</p>
 </main>
+<template id="track">
+  <section class="track">
+    <div class="player">
+      <button class="play" disabled><svg aria-hidden="true"><use href="#play"/></svg></button>
+      <div class="model"><h3></h3><div class="variant"></div></div>
+      <div class="timeline">
+        <div class="seek">
+          <canvas aria-hidden="true"></canvas>
+          <input type="range" min="0" max="1" value="0" step=".01" disabled>
+        </div>
+        <div class="row"><span class="position">0:00</span><span class="duration">0:00</span></div>
+      </div>
+      <a class="save" aria-disabled="true" title="下载 WAV"><svg aria-hidden="true"><use href="#download"/></svg></a>
+    </div>
+    <div class="row details">
+      <button class="single" disabled><svg aria-hidden="true"><use href="#reset"/></svg>单独生成</button>
+      <dl>
+        <div><dt>时长</dt><dd>—</dd></div>
+        <div><dt>载入</dt><dd>—</dd></div>
+        <div><dt>合成</dt><dd>—</dd></div>
+        <div><dt>实时率</dt><dd>—</dd></div>
+      </dl>
+    </div>
+    <p class="caption"></p>
+    <p class="progress" role="status"></p>
+    <audio preload="metadata"></audio>
+  </section>
+</template>
 <dialog id="helpDialog" aria-labelledby="helpTitle">
   <div class="row"><h2 id="helpTitle">使用说明</h2><button id="closeBtn" aria-label="关闭"><svg aria-hidden="true"><use href="#close"/></svg></button></div>
   <h3>用艾斯特拉的声音朗读</h3>
-  <p>选择示例或输入 1 至 120 字，点「生成语音」。KittenTTS 2 在本机 CPU 上读取角色的参考录音和逐字稿。首次生成需要载入模型，录音和台词都留在本机。</p>
-  <h3>试听与保存</h3>
-  <p>点播放键试听，拖动波形定位。试听时会降低较响片段的音量，下载的 WAV 保持原始音量。刷新页面会恢复本机的示例语音。</p>
+  <p>选择示例或输入 1 至 120 字，点「生成三段语音」。三个模型依次朗读同一句话，都使用艾斯特拉的参考录音和逐字稿。台词和录音都留在本机。</p>
+  <h3>对比与保存</h3>
+  <p>每段生成后就能试听。切换音轨时，上一段会自动暂停。可拖动波形定位，也可以点「单独生成」只重做一段。试听时会降低较响片段的音量，下载的 WAV 保持原始音量。刷新页面会恢复三段问候样音。</p>
   <h3>怎么看耗时</h3>
-  <p>合成耗时包含参考音色处理，模型载入时间单独显示。整段语音合成后才能播放。</p>
+  <p>载入是准备模型的时间。合成耗时包含参考音处理，实时率越低，生成同样时长的语音就越快。两版 Breeze 用相同的采样参数，合成后释放显存。Kitten 首次生成后留在内存里供下次复用。</p>
   <h3>怎么看资源占用</h3>
-  <p>四行读数分别显示整机 CPU 使用率、物理内存占用、NVIDIA 显卡使用率和显存占用。底部单列试听服务占整机 CPU 的比例和驻留内存。合成用的是 CPU，显卡读数包含其他程序的负载。</p>
+  <p>监控显示整机 CPU、物理内存、NVIDIA 显卡和显存的使用情况，底部单列试听服务的 CPU 和驻留内存。Breeze 用 CPU 处理文字，优先用显卡生成声音。Kitten 使用 CPU。</p>
 </dialog>
 </body>
 </html>

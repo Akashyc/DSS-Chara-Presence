@@ -1,6 +1,12 @@
 """One-time model downloads for the local demo."""
+import hashlib
+import io
 import os
+import urllib.request
+import zipfile
 from pathlib import Path
+
+from breeze import FOLDER, WEIGHTS
 
 root = Path(__file__).resolve().parents[1] / ".runtime"
 os.environ.update(HF_HOME=str(root / "hf"), HF_HUB_DISABLE_TELEMETRY="1",
@@ -21,3 +27,28 @@ try:
     hf_hub_download(*decoder, local_files_only=True)
 except FileNotFoundError:
     hf_hub_download(*decoder)
+
+FOLDER.mkdir(exist_ok=True)
+release = "breeze-tts-2-v0.1.7-windows-x64-vulkan"
+if not (FOLDER / "libbreeze.dll").is_file():
+    url = "https://github.com/HoppouAI/Breeze-TTS-2.cpp/releases/download/v0.1.7/"
+    with urllib.request.urlopen(url + release + ".zip", timeout=120) as response:
+        data = response.read()
+    if hashlib.sha256(data).hexdigest() != "63fb117e5c6b04e33ac513d6ca80c621d01bdbdebcf7a8486f872d181ae3c88f":
+        raise RuntimeError("Breeze 推理库校验失败。")
+    with zipfile.ZipFile(io.BytesIO(data)) as bundle:
+        for name in ("LICENSE", "THIRD_PARTY_NOTICES.txt", "libbreeze.dll"):
+            (FOLDER / name).write_bytes(bundle.read(release + "/" + name))
+
+digests = {
+    "breeze-q8": "a02bcc4b69b0601032727f8040c4942149b1b73aa0f69022fe5aaa6a8f0ef879",
+    "breeze-q6": "0eb51de6cbccd54b1c408198797254ac46b3cbd55ca1174c630eaac6d01064d3",
+}
+for key, filename in WEIGHTS.items():
+    path = FOLDER / filename
+    if not path.is_file():
+        hf_hub_download("HoppouAI/Breeze-TTS-2.cpp", filename, local_dir=FOLDER,
+                        revision="e4fae6493ffb8bbeacc402d1b36f18dfa18fc8d5")
+    with path.open("rb") as model:
+        if hashlib.file_digest(model, "sha256").hexdigest() != digests[key]:
+            raise RuntimeError(f"{filename} 校验失败。")
