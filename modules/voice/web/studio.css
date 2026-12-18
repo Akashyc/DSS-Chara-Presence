@@ -256,7 +256,7 @@ dialog.settings { width: min(510px,92vw); max-width: none; max-height: 92dvh }
 .edition { margin: 22px 0 12px; color: #595f64; font-size: 13px }
 .edition h2 { font-size: 17px; color: var(--ink); white-space: nowrap }
 .model-row .progress, .transfer { grid-column: 2 / -1; margin: 9px 0 0; font-size: 13px; overflow-wrap: anywhere }
-.transfer { color: #226d66 }
+.transfer, .progress[role="status"] { color: #226d66 }
 .transfer span { white-space: nowrap }
 progress { height: 6px; flex: 1; min-width: 0; appearance: none; accent-color: #228477; border: none }
 progress::-webkit-progress-bar { background: #e4eeed; border-radius: 4px }

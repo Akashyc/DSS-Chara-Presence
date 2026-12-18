@@ -1,12 +1,13 @@
 """CPU inference in a disposable worker so switching models returns its memory."""
 import os
+import sys
 import time
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from functools import cache
 from multiprocessing import get_context
 
-from ..config import CACHE, MODELS_DIR
+from ..config import CACHE, KITTEN_ENV, MODELS_DIR, PORTABLE
 from ..server.catalog import HUB, KITTEN
 
 pool = None
@@ -19,6 +20,8 @@ os.environ.update(HF_HOME=str(MODELS_DIR / "hf"), TORCH_HOME=str(CACHE / "torch"
 
 @cache
 def load():
+    if PORTABLE:
+        sys.path.insert(0, str(KITTEN_ENV))
     from kittenml import KittenTTS
     return KittenTTS(str(KITTEN), device="cpu", cache_dir=str(HUB))
 

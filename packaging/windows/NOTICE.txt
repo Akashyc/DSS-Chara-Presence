@@ -2,13 +2,20 @@ DSS 众生绘卷语音室 · Windows x64
 
 Bundled components
 
-uv 0.13.14 (Windows x86_64) · https://github.com/astral-sh/uv
-See licenses/uv-MIT.txt and licenses/uv-Apache-2.0.txt.
+CPython 3.12 (Windows x86_64) · https://github.com/astral-sh/python-build-standalone
+See tools/python/LICENSE.txt, licenses/python-packages.txt, licenses/antlr4.txt
+and the individual package notices under tools/python/Lib/site-packages.
+
+Breeze-TTS-2.cpp v0.1.7 (Windows x64 Vulkan) · https://github.com/HoppouAI/Breeze-TTS-2.cpp
+See data/models/voice/breeze/LICENSE and THIRD_PARTY_NOTICES.txt in the same directory.
 
 Figtree · https://github.com/erikdkennedy/figtree
 See modules/voice/web/OFL.txt.
 
-Optional models, downloaded separately
+Optional downloads
+
+The Kitten installer downloads uv 0.13.14 (https://github.com/astral-sh/uv)
+and the additional packages listed in tools/kitten-requirements.txt.
 
 Breeze TTS 2 is licensed under the BreezeBlue Research and Non-Commercial License Agreement. Copyright (c) 2026 RESONIA, INC. All Rights Reserved.
 See licenses/Breeze-TTS-2.txt and https://huggingface.co/BreezeBlue/Breeze-TTS-2
@@ -18,4 +25,5 @@ Powered by KittenML
 This Stellon Labs Model is licensed under the Stellon Labs Community License, Copyright ©  Stellon Labs Inc. All Rights Reserved
 See licenses/Kitten-TTS-2.txt and https://huggingface.co/KittenML/kitten-tts-2
 
-The Python runtime, Python packages, model weights and voice recordings are not bundled in this ZIP.
+Model weights are downloaded separately. The 大肥鱼 edition includes one reference
+recording and its transcript for local non-commercial testing.

@@ -16,6 +16,8 @@ set "PYTHONUTF8=1"
 set "PYTHONDONTWRITEBYTECODE=1"
 if not exist "modules\voice\server\app.py" goto incomplete
 if not exist "modules\voice\profile.json" goto incomplete
+if exist "tools\python\" goto portable
+if exist "licenses\python-packages.txt" goto portable
 if exist "%PY%" goto check
 
 echo [1/3] 正在准备独立的 Python 3.12 环境…
@@ -27,12 +29,20 @@ if not errorlevel 1 set "SOURCE=--no-managed-python --no-python-downloads"
 
 :check
 "%PY%" -B -c "import sys; sys.exit(sys.version_info[:2] != (3,12) or sys.maxsize < 2**32)" || goto failed
-"%PY%" -B -c "import importlib.util,sys; sys.exit(not all(importlib.util.find_spec(m) for m in ('kittenml','psutil','pynvml','soundfile','soxr','numpy','mcp')))" && goto serve
+"%PY%" -B -c "import importlib.util,sys; sys.exit(not all(importlib.util.find_spec(m) for m in ('kittenml','torch','psutil','pynvml','soundfile','soxr','numpy','mcp')))" && goto serve
 echo [2/3] 正在联网安装语音依赖。首次启动需要一些时间，请保持窗口开启。
 "%UV%" pip install --python "%PY%" --no-config --no-python-downloads -r modules\voice\requirements.txt || goto failed
+goto serve
+
+:portable
+set "PY=tools\python\python.exe"
+if not exist "%PY%" goto incomplete
+if not exist "tools\python\python312._pth" goto incomplete
+if not exist "tools\kitten-requirements.txt" goto incomplete
+"%PY%" -B -c "import importlib.util,sys; sys.exit(not all(importlib.util.find_spec(m) for m in ('psutil','pynvml','soundfile','soxr','numpy','mcp')))" || goto incomplete
 
 :serve
-echo [3/3] 正在启动众生绘卷语音室。关闭此窗口将停止服务。
+echo 正在启动众生绘卷语音室。关闭此窗口将停止服务。
 set "OPEN=--open"
 if /i "%~1"=="--no-open" set "OPEN="
 "%PY%" -B -X utf8 -m modules.voice.server.app %OPEN%

@@ -98,7 +98,8 @@ def library():
     catalog = prepare.catalog_info()
     for key, info in catalog.items():
         info["sample"] = bool(voices.LEGACY_SAMPLE and has_sample(key, voices.LEGACY_SAMPLE))
-    return {"catalog": catalog, "runtime": {"folder": str(FOLDER), "url": LIBRARY.url},
+    return {"catalog": catalog, "runtime": {"folder": str(FOLDER), "url": LIBRARY.url,
+                                            "bundled": LIBRARY.path.is_file()},
             "state": snapshot(), "mcpName": MCP_NAME, "mcp": {"command": sys.executable, "args": [
                 "-B", "-X", "utf8", str(MODULE / "mcp" / "agent_mcp.py")]}}
 
@@ -423,10 +424,11 @@ class Studio(BaseHTTPRequestHandler):
             else:
                 if self.path == "/api/speech" and key != active:
                     return self.reply(409, "当前模型已更改，请确认选择后再生成。")
-                if prepare.states[key]["status"] != "ready":
+                allowed = ("ready", "runtime") if self.path == "/api/delete" else ("ready",)
+                if prepare.states[key]["status"] not in allowed:
                     return self.reply(409, "请先安装模型或重新扫描本地文件。")
                 scan(key)
-                if prepare.states[key]["status"] != "ready":
+                if prepare.states[key]["status"] not in allowed:
                     return self.reply(409, "模型文件已更改，请重新扫描。")
                 if self.path == "/api/select":
                     select(key)

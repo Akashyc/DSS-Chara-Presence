@@ -1,4 +1,5 @@
-"""Build a Windows online installer from an explicit list of public files."""
+"""Build the standalone Windows studio from an explicit file list."""
+from argparse import ArgumentParser
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from io import BytesIO
@@ -6,6 +7,8 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from urllib.request import urlopen
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+from portable import runtime_files
 
 
 HERE = Path(__file__).resolve().parent
@@ -20,10 +23,19 @@ APP_FILES = (
     "web/index.html", "web/app.js", "web/agent.js", "web/library.js", "web/shared.js",
     "web/studio.js", "web/stream.js", "web/studio.css", "web/font.css", "web/OFL.txt",
 )
+BREEZE = {
+    "data/models/voice/breeze/libbreeze.dll": "e1f8e7441d902ae9fa0a9477477e1a14cc3a76da1920bc4a3b620f5e83cda412",
+    "data/models/voice/breeze/LICENSE": "df89273eb9affbff74ec83e30a0ce317a23d10bb598306f2e02b1b265139ef8b",
+    "data/models/voice/breeze/THIRD_PARTY_NOTICES.txt": "77828aa08b324806c13eab3f5ade54e5702ea829ebc097fcebaa239f93d1e0a4",
+}
+DAFEIYU = {
+    "data/voices/大肥鱼/ref.wav": "0612d100901e1240b5d30ac8bda3503e562f5680d51caa503eb5f6e54658440f",
+    "data/voices/大肥鱼/prompt.txt": "7238a3b60b0726b1555e5c2952ccb581f5eaa1558f039ae6e3f89a8a912270b4",
+}
 DOWNLOADS = {
-    "uv": (
-        "https://files.pythonhosted.org/packages/35/c4/717cd58b8dc78a4637d97f06f0f8327b41a0078b77875ac36e532765603b/uv-0.13.14-py3-none-win_amd64.whl",
-        "b52376a09340fb7dd62a62bff6a506477b7fdedc43f93ddc95c746954844b0fc",
+    "licenses/antlr4.txt": (
+        "https://raw.githubusercontent.com/antlr/antlr4/4.9.3/LICENSE.txt",
+        "b1b379fcaf3219593a4c433feb1b35c780bed23fafaae440b1ae2771a9521e3a",
     ),
     "licenses/Breeze-TTS-2.txt": (
         "https://huggingface.co/BreezeBlue/Breeze-TTS-2/raw/3e28c5151381a722f1d8661b4118c298caa77aa4/LICENSE",
@@ -54,7 +66,7 @@ def public_file(path):
     return data
 
 
-def build():
+def build(dafeiyu):
     files = {(MODULE / name).as_posix(): public_file(PROJECT / MODULE / name) for name in APP_FILES}
     files[(MODULE / "profile.json").as_posix()] = public_file(HERE / "profile.json")
     files["启动语音室.cmd"] = public_file(PROJECT / "start.cmd").decode().replace("\r\n", "\n").replace("\n", "\r\n").encode()
@@ -62,20 +74,28 @@ def build():
     files["NOTICE.txt"] = public_file(HERE / "NOTICE.txt")
     with ThreadPoolExecutor(max_workers=3) as pool:
         files.update(pool.map(fetch, DOWNLOADS))
-    with ZipFile(BytesIO(files.pop("uv"))) as wheel:
-        files["tools/uv.exe"] = wheel.read("uv-0.13.14.data/scripts/uv.exe")
-        for source, name in (("MIT", "MIT"), ("APACHE", "Apache-2.0")):
-            files[f"licenses/uv-{name}.txt"] = wheel.read(f"uv-0.13.14.dist-info/licenses/LICENSE-{source}")
+    if dafeiyu:
+        files["data/settings/voices.json"] = '{"default":"大肥鱼"}\n'.encode()
+    for name, digest in (BREEZE | DAFEIYU if dafeiyu else BREEZE).items():
+        files[name] = public_file(PROJECT / name)
+        if sha256(files[name]).hexdigest() != digest:
+            raise ValueError(f"分发文件校验失败：{name}")
 
     private = ("estella", "艾斯特拉", "si_siyin", "祀", "dss-souls-data", "8726", "dss_tts",
                "/workspace/", "/users/", "/application/众声", "data:audio/")
+    for name, data in files.items():
+        if name.endswith((".dll", ".wav")):
+            continue
+        content = data.decode("utf-8").casefold().replace("\\", "/")
+        if any(word in content for word in private):
+            raise ValueError(f"发布文件包含本机标识或嵌入音频：{name}")
+    for name, blob in runtime_files():
+        if name in files or not name.startswith(("licenses/", "tools/")):
+            raise ValueError(f"运行环境文件冲突：{name}")
+        files[name] = blob
     output = BytesIO()
     with ZipFile(output, "w") as archive:
         for name, data in sorted(files.items()):
-            if name != "tools/uv.exe":
-                content = data.decode("utf-8").casefold().replace("\\", "/")
-                if any(word in content for word in private):
-                    raise ValueError(f"发布文件包含本机标识或嵌入音频：{name}")
             archive.writestr(ZipInfo(f"{NAME}/{name}"), data, compress_type=ZIP_DEFLATED, compresslevel=9)
     with ZipFile(output) as archive:
         if archive.testzip() or len(archive.namelist()) != len(files):
@@ -94,4 +114,6 @@ def build():
 
 
 if __name__ == "__main__":
-    build()
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("--dafeiyu", action="store_true", help="仅带经校验的大肥鱼参考音和逐字稿，设为默认音色")
+    build(parser.parse_args().dafeiyu)

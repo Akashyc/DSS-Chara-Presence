@@ -2,7 +2,7 @@
 from pathlib import Path
 from typing import NamedTuple
 
-from ..config import MODELS_DIR
+from ..config import CACHE, MODELS_DIR
 
 FOLDER = MODELS_DIR / "breeze"
 KITTEN = MODELS_DIR / "kitten-tts-2"
@@ -26,6 +26,28 @@ ARCHIVE = Asset(FOLDER / (RELEASE + ".zip"), 72930161,
                 f"https://github.com/HoppouAI/Breeze-TTS-2.cpp/releases/download/v0.1.7/{RELEASE}.zip")
 LIBRARY = Asset(FOLDER / "libbreeze.dll", 59491188,
                 "e1f8e7441d902ae9fa0a9477477e1a14cc3a76da1920bc4a3b620f5e83cda412", ARCHIVE.url)
+
+# Use the resumable model downloader for the installer and large Windows wheels.
+KITTEN_WHEELS = [
+    Asset(CACHE / "wheels" / name, size, sha, "https://files.pythonhosted.org/packages/" + folder + "/" + name)
+    for name, size, sha, folder in (
+        ("uv-0.13.14-py3-none-win_amd64.whl", 16153375,
+         "b52376a09340fb7dd62a62bff6a506477b7fdedc43f93ddc95c746954844b0fc",
+         "35/c4/717cd58b8dc78a4637d97f06f0f8327b41a0078b77875ac36e532765603b"),
+        ("torch-2.16.0-cp312-cp312-win_amd64.whl", 132153894,
+         "72066914976cd55cb3a56e4f82674f01683fcfb1e53d3403565ee5720b93d893",
+         "42/8d/a341a018b7f9d8ec5b67ae629936ace318968cd58b7cd0687388ca8adec0"),
+        ("llvmlite-0.50.0-cp312-cp312-win_amd64.whl", 41865553,
+         "c20595cc3a76e3c85140fdafbf9246c732ddf8e0e646ba2f4e4881f87567300d",
+         "64/70/f395702c20b514363061055b5bdebe3513e544139e6d412a5c86e8ea0b30"),
+        ("scipy-1.18.1-cp312-cp312-win_amd64.whl", 36658278,
+         "5e4d44984abc0020154ea81b247adeddcc3ac5527b975ff798bd1ba0adc513c2",
+         "39/e7/979fd14e75008623df31ba70d6bb144700f68feadcea042021c06a05bf82"),
+        ("resemble_perth-1.0.1-py3-none-any.whl", 34404578,
+         "65e9c37531b1a128a4a56226b75dece4521683cf3611b0b2a5ffe234f00c9342",
+         "77/cc/73226dd776f8e9c2975f64f4efc22988fb37e5b185ba5cccd6f2e7196954"),
+    )
+]
 
 # Shared by the installer, manual download links and offline inference.
 KITTEN_FILES = [

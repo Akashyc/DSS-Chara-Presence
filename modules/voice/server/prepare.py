@@ -2,8 +2,12 @@
 import hashlib
 import http.client
 import ipaddress
+import os
 import re
 import shutil
+import subprocess
+import sys
+import tempfile
 import threading
 import time
 import urllib.request
@@ -11,11 +15,13 @@ import zipfile
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
+from pathlib import Path
 
-from ..config import MODELS_DIR, SETTINGS
-from .catalog import ARCHIVE, CATALOG, DECODER, DECODER_REV, LIBRARY, RELEASE
+from ..config import CACHE, KITTEN_ENV, MODELS_DIR, PORTABLE, PROJECT, SETTINGS
+from .catalog import ARCHIVE, CATALOG, DECODER, DECODER_REV, KITTEN_WHEELS, LIBRARY, RELEASE
 
 PROXY_FILE = SETTINGS / "download-proxy.txt"
+UV_EXE_HASH = "36d6a6f3f23f538a97159440df12708d52759a2725080fba6799436688edb17e"
 states = {}
 pending = deque()
 downloads = threading.Condition()
@@ -48,9 +54,9 @@ def digest(path, signature):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def present(asset):
+def present(asset, root=MODELS_DIR):
     path = asset.path
-    check_location(path)
+    check_location(path, root)
     try:
         stat = path.stat()
     except FileNotFoundError:
@@ -77,6 +83,13 @@ def partial_path(asset):
     return asset.path.with_name(asset.path.name + ".dss-part")
 
 
+def needs_kitten_runtime():
+    if not PORTABLE:
+        return False
+    check_location(KITTEN_ENV, PROJECT)
+    return not (KITTEN_ENV / "kittenml/__init__.py").is_file()
+
+
 def file_state(key):
     files = CATALOG[key].files
     missing = [f for f in files if not present(f)]
@@ -87,6 +100,8 @@ def file_state(key):
     if not missing:
         if key == "kitten":
             ensure_decoder_index()
+            if needs_kitten_runtime():
+                return {"status": "runtime", "runtimeOnly": True, "detail": "模型文件已齐，安装 Kitten 依赖后即可使用。"}
         return {"status": "ready"}
     done = total - sum(f.size for f in missing)
     paused = False
@@ -206,10 +221,10 @@ def read_chunk(client, asset, start, end):
             interrupted.wait(2 ** attempt)
 
 
-def fetch(client, asset, progress):
+def fetch(client, asset, progress, root=MODELS_DIR):
     """Append verified ranges in order, so the file length is always the resume offset."""
     part = partial_path(asset)
-    check_location(part)
+    check_location(part, root)
     part.parent.mkdir(parents=True, exist_ok=True)
     start = part.stat().st_size if part.exists() else 0
     if start > asset.size:
@@ -264,8 +279,73 @@ def install_runtime(client, progress):
         raise InstallError("Breeze 运行库安装失败，请手动安装。")
 
 
+def install_kitten(client, proxy):
+    def note(message):
+        with downloads:
+            check_running()
+            states["kitten"] = {**states["kitten"], "detail": message}
+
+    def progress(count, received=0, checking=False):
+        action = "校验" if checking else "下载"
+        note(f"正在{action} Kitten 大文件 · {(done + count) / 1e6:.1f} / {total / 1e6:.1f} MB")
+
+    check_location(CACHE / "uv", CACHE)
+    requirements = PROJECT / "tools/kitten-requirements.txt"
+    pins = set(requirements.read_text(encoding="ascii").splitlines())
+    installer, *packages = KITTEN_WHEELS
+    wheels = [installer]
+    for asset in packages:
+        name, version, _ = asset.path.name.split("-", 2)
+        if f"{name.replace('_', '-')}=={version}" in pins:
+            wheels.append(asset)
+    total = sum(asset.size for asset in wheels)
+    done = 0
+    for asset in wheels:
+        check_running()
+        if not present(asset, CACHE):
+            fetch(client, asset, progress, CACHE)
+            publish(asset)
+        done += asset.size
+
+    env = dict(os.environ, UV_CACHE_DIR=str(CACHE / "uv"), UV_HTTP_TIMEOUT="120", UV_NO_PROGRESS="1")
+    if not proxy and not urllib.request.proxy_bypass("pypi.org"):
+        proxy = urllib.request.getproxies().get("https")
+    if proxy:
+        env.update(HTTP_PROXY=proxy, HTTPS_PROXY=proxy)
+    note("正在安装 Kitten 其余依赖，完成后将校验模型文件。")
+    # Only publish a complete install. On pause, keep the verified downloads for resumption.
+    with tempfile.TemporaryDirectory(dir=KITTEN_ENV.parent, prefix=".kitten-") as temp:
+        exe = Path(temp) / "uv.exe"
+        stage = Path(temp) / "packages"
+        with zipfile.ZipFile(installer.path) as archive:
+            exe.write_bytes(archive.read("uv-0.13.14.data/scripts/uv.exe"))
+        if hashlib.sha256(exe.read_bytes()).hexdigest() != UV_EXE_HASH:
+            raise InstallError("Kitten 安装工具校验失败。")
+        command = [exe, "pip", "install", "--no-config", "--no-python-downloads", "--no-deps",
+                   "--only-binary", ":all:", "--python", sys.executable, "--target", stage,
+                   "-r", requirements, *(asset.path for asset in wheels[1:])]
+        with subprocess.Popen(command, env=env, creationflags=subprocess.CREATE_NO_WINDOW,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as task:
+            while task.poll() is None:
+                if interrupted.wait(.3):
+                    task.terminate()
+                    raise Stopped
+            if task.returncode:
+                raise InstallError("Kitten 依赖安装失败，请检查下载代理、磁盘空间和解压路径后重试。")
+        check_running()
+        stage.rename(KITTEN_ENV)
+
+
 def install(key):
-    client = download_client(saved_proxy())
+    proxy = saved_proxy()
+    client = download_client(proxy)
+    if key == "kitten" and needs_kitten_runtime():
+        install_kitten(client, proxy)
+        with downloads:
+            check_running()
+            if states[key].get("runtimeOnly"):
+                scan(key)
+                return
     started = time.monotonic()
     transferred = 0
     files = CATALOG[key].files
@@ -302,21 +382,27 @@ def install(key):
 
 def stop_transfer(key, cancel):
     if cancel:
-        for asset in CATALOG[key].files:
+        files = [] if states[key].get("runtimeOnly") else CATALOG[key].files
+        wheels = KITTEN_WHEELS if PORTABLE and key == "kitten" else []
+        for asset in files + wheels:
             part = partial_path(asset)
-            check_location(part)
+            check_location(part, CACHE if asset in wheels else MODELS_DIR)
             part.unlink(missing_ok=True)
         scan(key)
     else:
-        states[key] = {**states[key], "status": "paused"}
+        states[key] = {**states[key], "status": "paused", "detail": ""}
 
 
 def transfer(key, action):
     with downloads:
         status = states[key]["status"]
-        if action == "download" and status in ("missing", "partial", "paused", "failed"):
-            states[key] = {"status": "queued", "done": states[key].get("done", 0),
-                           "total": sum(f.size for f in CATALOG[key].files)}
+        if action == "download" and status in ("missing", "partial", "runtime", "paused", "failed"):
+            if key == "kitten" and needs_kitten_runtime():
+                states[key] = {"status": "queued", "detail": "正在排队安装 Kitten 依赖…",
+                               "runtimeOnly": states[key].get("runtimeOnly", False)}
+            else:
+                states[key] = {"status": "queued", "done": states[key].get("done", 0),
+                               "total": sum(f.size for f in CATALOG[key].files)}
             pending.append(key)
             downloads.notify()
             return
@@ -366,7 +452,8 @@ def worker():
                     except (OSError, InstallError) as cleanup:
                         error = cleanup
                 message = str(error) if isinstance(error, InstallError) else "请检查网络、磁盘空间和目录权限。"
-                states[key] = {"status": "failed", "detail": message}
+                states[key] = {"status": "failed", "detail": message,
+                               "runtimeOnly": states[key].get("runtimeOnly", False)}
 
 
 def stop():

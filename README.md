@@ -14,7 +14,7 @@
 
 | 路径 | 用途 |
 |---|---|
-| [start.cmd](start.cmd) | 从仓库根目录启动，旧版 [tts-demo/start.cmd](tts-demo/start.cmd) 仍可用 |
+| [start.cmd](start.cmd) | 开发版从仓库根目录启动 |
 | [modules/voice/](modules/voice/) | 语音子模块。推理引擎在 `engines/`，本机服务、音色和模型管理在 `server/`，Agent 桥接在 `mcp/`，三个网页板块在 `web/` |
 | [packaging/windows/](packaging/windows/) | Windows 分发清单、连接配置、用户说明与第三方声明 |
 | `.runtime/` | 可重建的 Python 运行环境和缓存。已安装模型、音色和设置独立保存 |
@@ -33,11 +33,19 @@
 
 对外体验用 `dist/DSS-Voice-Windows-x64.zip`。只转发新构建的 ZIP。开发目录和启动过的解压目录含本机数据，不用于分发。
 
-完整解压到可写目录，双击「启动语音室.cmd」。内附 Windows x64 版 uv。启动器优先复用兼容的 64 位 CPython 3.12，找不到时在线安装到解压目录。首次启动会在包内创建独立虚拟环境并安装依赖。打开[分发版](http://127.0.0.1:8727/)后，从「模型库」安装并选择一个模型，再到「语音室」导入自己的录音。需要接入 Agent 时使用分发版页面生成的 `dss_voice_demo` 配置。
+完整解压到新的可写短路径，双击「启动语音室.cmd」。包内 `tools/python/` 自带 Python 3.12、音频处理、资源监控和 MCP 依赖，也已包括 Breeze 的 Vulkan 运行库。首次启动可离线打开[分发版](http://127.0.0.1:8727/)。从「模型库」下载或手动放入一个模型，再点「切换使用」。Breeze Q4_K 只需另外准备一个约 2.54 GB 的 GGUF 文件。
 
-分发版与现用的 8726 开发服务分开运行。音色库初始为空，只从解压目录下的 `data/voices/` 读取，不访问相邻角色目录。模型和下载设置写入 `data/`，本机环境写入 `.runtime/`，可选语音文件写入 `data/outputs/`。
+选用 KittenTTS 2 时，模型库会先在包内安装专用依赖，已手动放齐模型文件时点「安装依赖」。安装工具与下载缓存位于 `.runtime/cache/`，专用依赖位于 `.runtime/kitten/`，只由 Kitten 推理进程加载。首次安装需要网络，建议给 Kitten 预留至少 5 GB 磁盘空间。下载代理同时用于模型和这些依赖。安装工具与四个大依赖合计约 261 MB，支持分段下载、暂停、继续和 SHA-256 校验。其余依赖由包内下载的 uv 按锁定版本安装。已安装的模型可离线使用。
 
-在本仓库根目录运行 `.runtime\venv\Scripts\python.exe -B packaging\windows\build.py` 重新构建。脚本按清单直接收录程序文件，使用 [Windows 配置](packaging/windows/profile.json)，不会读取本机数据目录。联网获取指定版本的 uv 与许可文本，逐项校验 SHA-256。打包前检查私人标识和源码语法，打包后检查 ZIP 完整性。构建产物不进入 Git。
+分发版使用独立的 `8727` 和 `dss_voice_demo`。在「Agent 连接」复制当前解压路径的配置。大肥鱼版默认用大肥鱼，空音色版请先导入录音。两版仅从自己的 `data/voices/` 读取音色，语音授权默认关闭。
+
+构建时用项目 `.runtime/python/` 下的 Windows x64 Python 3.12 创建开发环境，装好 [requirements.txt](modules/voice/requirements.txt) 和打包用的 `packaging`，并通过模型库准备好 Breeze 运行库。仓库根目录执行以下命令，去掉 `--dafeiyu` 即构建空音色版。
+
+```powershell
+.\.runtime\venv\Scripts\python.exe -B packaging\windows\build.py --dafeiyu
+```
+
+脚本使用[分发配置](packaging/windows/profile.json)，校验本地运行库、依赖文件与联网获取的许可文本。带音色时只读取核对过 SHA-256 的 `data/voices/大肥鱼/ref.wav` 和 `prompt.txt`，单独生成默认音色设置。不会打包其他录音、素材、样音、本机配置、模型权重或输出。脚本检查源码、私人标识和 ZIP 完整性后才替换同名产物，ZIP 不进入 Git。
 
 ## Windows 启动与试听
 
@@ -49,7 +57,7 @@
 
 ## 让 Agent 开口或发语音消息
 
-1. 在[模型库](http://127.0.0.1:8726/#library)选好模型。打开[Agent 连接](http://127.0.0.1:8726/#agent)，从「MCP 连接配置」复制配置。DeepSeek Harness 等支持 [MCP stdio](https://modelcontextprotocol.io/specification/latest/basic/transports) 的宿主用「通用 JSON」。已有其他服务时只合并 `dss_tts`。旧配置指向 `tts-demo/agent_mcp.py` 时可继续使用。下次重新连接后会加载新桥接程序，已打开的旧进程在此之前仍将文件写入原有的 `outputs/agent-voice/`。Codex 可选「Codex CLI」，复制命令到项目目录的 PowerShell 7，使用[单次配置](https://learn.chatgpt.com/docs/config-file/config-basic)启动新会话。原型不会改全局 Agent 设置。
+1. 在[模型库](http://127.0.0.1:8726/#library)选好模型。打开[Agent 连接](http://127.0.0.1:8726/#agent)，从「MCP 连接配置」复制配置。DeepSeek Harness 等支持 [MCP stdio](https://modelcontextprotocol.io/specification/latest/basic/transports) 的宿主用「通用 JSON」。已有其他服务时只合并 `dss_tts`。原有配置如还指向旧目录，请重新复制连接配置并重连。当前入口为 `modules/voice/mcp/agent_mcp.py`。Codex 可选「Codex CLI」，复制命令到项目目录的 PowerShell 7，使用[单次配置](https://learn.chatgpt.com/docs/config-file/config-basic)启动新会话。原型不会改全局 Agent 设置。
 2. 「本机服务在线」表示网页连上了语音服务。「MCP 客户端」表示已经接入的本机桥接进程数。连接每 4 秒更新一次，正常退出时移除，异常退出后约 12 秒过期。此数字不代表聊天数。授权与播放页面的接收状态分别显示。
 3. 在「语音回复」选择音色和回复方式，点「允许本次使用」。在已接入工具的聊天里说一次「我搭话时，请用 avatar_perform 简短回复。」由 Agent 决定是否调用[工具](https://modelcontextprotocol.io/specification/latest/server/tools)，宿主可能要求确认。
 
@@ -98,13 +106,13 @@
 ## 下载与手动安装
 
 - **一键下载**只访问清单固定的版本和地址。分段写入模型目录的 `.dss-part` 临时文件，整套文件校验通过后才使用正式文件名。网络中断后可点「重试下载」。多文件模型会复用校验通过的本地文件。若已有同名文件校验失败，请核对文件名和版本，移走不匹配的文件后重新扫描。服务不会覆盖原件。
-- **下载代理**默认留空，跟随环境变量和系统设置。可以填 `http://主机:端口` 或 `主机:端口`，仅用于下载模型与运行库。自定义地址不支持账号、密码或 SOCKS，保存到本项目的 `data/settings/download-proxy.txt`。保存后新开始的任务生效，正在下载的任务可暂停后继续。
+- **下载代理**默认留空，跟随环境变量和系统设置。可以填 `http://主机:端口` 或 `主机:端口`，用于下载模型、运行库及 Kitten 专用依赖。自定义地址不支持账号、密码或 SOCKS，保存到本项目的 `data/settings/download-proxy.txt`。保存后新开始的任务生效，正在下载的任务可暂停后继续。
 - **测试连接**按输入框中的设置请求约 1 MiB 的公开模型分段，结果包含连接耗时，测试不会保存配置。实际下载最多 12 路并行，进度旁显示本次任务写入新分段的平均速度，续传时重新计时。单次测试速度受线路和站点负载影响。
 - **暂停下载**适用于排队中和正在下载的模型。暂停后保留已写入的进度，让队列中的下一项继续。点「继续下载」重新排队。退出服务后仍可续传已保存的分段。
 - **取消下载**经确认会退出队列并清理该模型的下载临时文件。保留已安装的文件、共享运行库和其他任务。只想稍后再下载时请选择「暂停下载」。
 - **删除**会先显示模型文件清单、路径和大小。确认后永久删除这些文件，不经过回收站。当前模型会先停用，其他模型需要手动选择。删除不涉及共享运行库、原始录音、样音或其他模型。合成期间无法删除。
 - **手动安装**只在尚未安装完成的模型上显示，列出每个文件的官方直链和本机绝对目录，可以复制路径。按目录放好原文件后点「重新扫描」。扫描会跳过正在下载的模型，其他模型无需重启即可识别。
-- **Breeze** 的 GGUF 放在 `data/models/voice/breeze/`。首次安装还需要 [v0.1.7 Windows x64 Vulkan 压缩包](https://github.com/HoppouAI/Breeze-TTS-2.cpp/releases/download/v0.1.7/breeze-tts-2-v0.1.7-windows-x64-vulkan.zip)，约 73 MB，所有版本共用。手动安装时把包内的 `libbreeze.dll`、`LICENSE`、`THIRD_PARTY_NOTICES.txt` 放在同一目录。
+- **Breeze** 的 GGUF 放在 `data/models/voice/breeze/`。便携包已含运行库，开发版首次安装还需要 [v0.1.7 Windows x64 Vulkan 压缩包](https://github.com/HoppouAI/Breeze-TTS-2.cpp/releases/download/v0.1.7/breeze-tts-2-v0.1.7-windows-x64-vulkan.zip)，约 73 MB，所有版本共用。手动安装时把包内的 `libbreeze.dll`、`LICENSE`、`THIRD_PARTY_NOTICES.txt` 放在同一目录。
 - **KittenTTS 2** 的主模型、分词器、声纹和许可文件按相对目录放入 `data/models/voice/kitten-tts-2/`。解码器 `s3gen_meanflow.safetensors` 放入 `data/models/voice/hf/hub/models--ResembleAI--chatterbox-turbo/snapshots/749d1c1a46eb10492095d68fbcf55691ccf137cd/`。校验后自动补齐缺失的本地缓存索引。
 - [catalog.py](modules/voice/server/catalog.py) 统一维护文件名、大小、SHA-256 和下载版本。手动下载和自动下载共用清单。浏览器不能指定任意下载地址或目标路径。
 
@@ -130,4 +138,4 @@ Breeze 用 8 个 CPU 线程编码文字，优先用 Vulkan 显卡生成声音，
 
 [KittenML](https://github.com/KittenML/KittenTTS) 的 [1.7B 模型](https://huggingface.co/KittenML/kitten-tts-2) 使用默认 packed 权重和 [Chatterbox Turbo](https://huggingface.co/ResembleAI/chatterbox-turbo) 的 S3Gen 解码器。Powered by KittenML。模型遵循 [Stellon Labs Community License](https://huggingface.co/KittenML/kitten-tts-2/blob/main/LICENSE.md)。字体采用 [Figtree](modules/voice/web/OFL.txt) 和系统中文字体。
 
-仓库只保留原型源码与页面资源，不分发模型、录音或本地环境。参考录音和逐字稿没有网页下载入口。正式角色会话绑定和口型联动仍待开发。
+模型权重、参考音色、分发 ZIP 和本机运行环境均不提交到仓库。参考录音和逐字稿没有网页下载入口。正式角色会话绑定和口型联动仍待开发。

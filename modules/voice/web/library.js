@@ -50,7 +50,7 @@ export function createLibrary(app) {
         link.textContent = file.name;
         links.append(link);
       }
-      if (folder === app.runtime.folder) {
+      if (folder === app.runtime.folder && !app.runtime.bundled) {
         const note = document.createElement("p"), link = document.createElement("a");
         link.href = app.runtime.url;
         link.target = "_blank";
@@ -65,7 +65,7 @@ export function createLibrary(app) {
 
   function confirmRemoval(key) {
     const dialog = $("#confirmDialog"), model = app.catalog[key];
-    const remove = app.state.models[key].status === "ready";
+    const remove = ["ready", "runtime"].includes(app.state.models[key].status);
     const current = app.state.active;
     const selected = current === key;
     $("#confirmTitle").textContent = (remove ? "删除 " : "取消下载 ") + model.name + "？";
@@ -92,19 +92,20 @@ export function createLibrary(app) {
   function renderLibrary() {
     const labels = {missing: "一键下载", partial: "补齐文件", queued: "等待下载", downloading: "下载中",
       checking: "校验中", pausing: "正在暂停", paused: "已暂停", cancelling: "正在取消",
-      failed: "重试下载", invalid: "校验失败", ready: "切换使用"};
+      failed: "重试下载", invalid: "校验失败", ready: "切换使用", runtime: "安装依赖"};
     const blocked = app.running || app.managing || app.state.busy;
     const ready = [];
     let pending = 0;
     for (const [key, row] of rows) {
-      const {status, detail, done, total, speed} = app.state.models[key];
+      const {status, detail, done, total, speed, runtimeOnly} = app.state.models[key];
       const selected = key === app.state.active;
       if (status === "ready") ready.push(key);
       const pausable = ["queued", "downloading", "checking"].includes(status);
       const stopping = ["pausing", "cancelling"].includes(status);
       if (pausable || stopping) pending++;
       row.classList.toggle("selected", selected);
-      row.querySelector(".manual").hidden = status === "ready";
+      const installed = status === "ready" || status === "runtime";
+      row.querySelector(".manual").hidden = installed || !!runtimeOnly;
       const btn = row.querySelector(".action");
       const label = selected ? "使用中" : pausable ? "暂停下载" : status === "paused" ? "继续下载" : labels[status];
       btn.dataset.action = pausable ? "pause" : status === "ready" ? "select" : "download";
@@ -112,12 +113,14 @@ export function createLibrary(app) {
       btn.setAttribute("aria-label", label + " " + app.catalog[key].name);
       btn.disabled = app.managing || stopping || status === "invalid" || (status === "ready" && (selected || blocked));
       const destructive = row.querySelector(".destructive");
-      destructive.hidden = !(pausable || ["ready", "paused", "failed"].includes(status));
-      destructive.disabled = app.managing || (status === "ready" && blocked);
-      destructive.textContent = status === "ready" ? "删除" : "取消下载";
+      destructive.hidden = !(pausable || installed || ["paused", "failed"].includes(status));
+      destructive.disabled = app.managing || (installed && blocked);
+      destructive.textContent = installed ? "删除" : "取消下载";
       destructive.setAttribute("aria-label", destructive.textContent + " " + app.catalog[key].name);
       btn.classList.toggle("switch", status === "ready");
-      row.querySelector(".progress").textContent = detail || "";
+      const message = row.querySelector(".progress");
+      message.setAttribute("role", status === "failed" || status === "invalid" ? "alert" : "status");
+      if (message.textContent !== (detail || "")) message.textContent = detail || "";
       const transfer = row.querySelector(".transfer");
       transfer.hidden = !total;
       if (total) {
@@ -240,7 +243,7 @@ export function createLibrary(app) {
     if (changed && app.state) $("#libraryStatus").textContent = "";
     for (const [key, item] of Object.entries(next.models)) {
       const previous = app.state?.models[key].status;
-      if (previous === "cancelling" && ["missing", "partial"].includes(item.status)) $("#libraryStatus").textContent = app.catalog[key].name + " 已取消下载。";
+      if (previous === "cancelling" && ["missing", "partial", "runtime"].includes(item.status)) $("#libraryStatus").textContent = app.catalog[key].name + " 已取消下载。";
       if (previous === "pausing" && item.status === "paused") $("#libraryStatus").textContent = app.catalog[key].name + " 下载已暂停。";
       if (!["queued", "downloading", "checking", "cancelling"].includes(previous)) continue;
       if (item.status === "ready") $("#libraryStatus").textContent = app.catalog[key].name + " 已安装。";

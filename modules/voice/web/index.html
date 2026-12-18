@@ -185,7 +185,7 @@
     <div class="card shelf" id="standard"></div>
     <div class="edition"><h2>实验版</h2><p>适合短对白。连续朗读超过约 45 秒，声音可能逐渐发闷。</p></div>
     <div class="card shelf" id="experimental"></div>
-    <p class="foot">Breeze 使用 Vulkan 加速，首次安装会一并下载约 73 MB 的共享运行库。Kitten 的大小已含解码器。下载和手动安装均校验文件。<br>
+    <p class="foot">Breeze 使用 Vulkan 加速，便携包已含共享运行库。Kitten 的大小已含解码器，便携包首次安装 Kitten 还需联网下载专用依赖。<br>
       <a href="https://github.com/HoppouAI/Breeze-TTS-2.cpp#weights" target="_blank" rel="noreferrer">Breeze-TTS-2.cpp</a> ·
       <a href="https://github.com/KittenML/KittenTTS" target="_blank" rel="noreferrer">Powered by KittenML</a>
     </p>
@@ -259,7 +259,7 @@
 <dialog id="proxyDialog" class="settings" aria-labelledby="proxyTitle">
   <form id="proxyForm">
     <div class="row"><h2 id="proxyTitle">下载代理</h2><button type="button" class="close" aria-label="关闭下载代理"><svg aria-hidden="true"><use href="#close"/></svg></button></div>
-    <p>仅用于模型和共享运行库下载。留空跟随系统和环境变量，录音与台词始终留在本机。</p>
+    <p>用于下载模型、共享运行库和 Kitten 依赖。留空跟随系统和环境变量，录音与台词始终留在本机。</p>
     <label for="address">HTTP 代理地址</label>
     <input id="address" type="text" maxlength="270" placeholder="例如 http://127.0.0.1:7897" autocomplete="off" spellcheck="false" aria-describedby="proxyHint" autofocus>
     <p id="proxyHint"></p>

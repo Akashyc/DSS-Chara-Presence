@@ -1,6 +1,7 @@
 """Shared locations for the studio, inference workers and the stdio bridge."""
 import json
 import re
+import sys
 from pathlib import Path
 
 MODULE = Path(__file__).resolve().parent
@@ -11,6 +12,8 @@ SETTINGS = DATA / "settings"
 VOICES = DATA / "voices"
 OUTPUT = DATA / "outputs" / "agent-voice"
 CACHE = PROJECT / ".runtime" / "cache"
+PORTABLE = Path(sys.executable) == PROJECT / "tools/python/python.exe"
+KITTEN_ENV = PROJECT / ".runtime/kitten"
 
 profile = json.loads((MODULE / "profile.json").read_text(encoding="utf-8-sig"))
 PORT = profile["port"]
