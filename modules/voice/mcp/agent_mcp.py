@@ -20,8 +20,9 @@ from modules.voice.config import OUTPUT, PORT
 
 bridge = uuid.uuid4().hex
 mcp = FastMCP("DSS 本地语音", log_level="WARNING", instructions=(
-    "用户开启语音互动后，搭话时调用一次 avatar_perform。众生绘卷根据用户设置播放、返回 WAV 文件或同时执行。"
-    "只有用户明确要单独发文件且已允许时，才改用 avatar_voice_message。同一句只调用一次。"
+    "开启语音互动后，朗读、语音回复或发语音都调用一次 avatar_perform，由众生绘卷按用户设置交付。"
+    "仅在本页播放也是完整的语音回复。accepted 表示已成功接收，不需要 WAV 附件，不要重发或报告发送失败。"
+    "只有用户明确要单独发文件且已允许时，才改用 avatar_voice_message。"
     "如果返回了本地 WAV 文件链接，原样保留在回复中。不要构造网页地址。"
     "禁止朗读内部推理、凭据、工具日志或未确认的草稿。每句最多 120 字。"
 ))
@@ -61,8 +62,9 @@ def call(action, text=None):
         if action in ("reply", "file") and response.getheader("Content-Type") == "audio/wav":
             return audio_result(data)
         result = json.loads(data)
-        if action == "reply":
-            return CallToolResult(content=[TextContent(type="text", text=data.decode())], structuredContent=result)
+        if action in ("reply", "file"):
+            message = result.get("message") or data.decode()
+            return CallToolResult(content=[TextContent(type="text", text=message)], structuredContent=result)
         return result
     except (OSError, http.client.HTTPException, json.JSONDecodeError) as error:
         raise RuntimeError("请检查本机 DSS 语音服务是否已启动。") from error
@@ -88,19 +90,19 @@ mcp._mcp_server.notification_handlers[InitializedNotification] = connection_stat
 
 @mcp.tool()
 def avatar_capabilities() -> dict:
-    """查看 MCP 连接数、模型、授权音色、回复方式和最近任务。voice 为空时请用户在「Agent 连接」中授权。"""
+    """查看连接、模型、音色和最近任务。replyMode=speak 表示在页面朗读，无需 WAV。voice 为空时需先授权。"""
     return call("status")
 
 
 @mcp.tool(structured_output=False)
 async def avatar_perform(text: str) -> CallToolResult:
-    """常规对话用这个工具。按「Agent 连接」的设置边生成边播、返回 WAV 或两者兼有。accepted 表示已接收朗读。"""
+    """语音回复首选。按设置在页面流式播放、返回 WAV 或两者兼有。accepted 表示已接收，只有播放回执也算成功，请勿重发。"""
     return await asyncio.to_thread(call, "reply", text)
 
 
 @mcp.tool(structured_output=False)
 async def avatar_voice_message(text: str) -> CallToolResult:
-    """仅在用户明确要单独发语音文件时使用。需先允许返回 WAV，调用后不播放。"""
+    """仅用于单独发送 WAV。允许文件时只返回文件。仅播放模式下会按用户设置在本页朗读，收到回执后不要重发。"""
     return await asyncio.to_thread(call, "file", text)
 
 

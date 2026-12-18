@@ -65,26 +65,6 @@
   <section id="agentView" data-view="agent" aria-labelledby="agentTitle">
     <h1 class="title" id="agentTitle">Agent 连接</h1>
     <div class="agent-grid">
-      <section class="card config" aria-labelledby="configTitle">
-        <div class="row">
-          <h2 id="configTitle">MCP 连接配置</h2>
-          <select id="clientFormat" aria-label="接入方式" disabled>
-            <option value="json">通用 JSON</option>
-            <option value="codex">Codex CLI</option>
-          </select>
-          <button id="copyAgent" disabled><svg aria-hidden="true"><use href="#copy"/></svg><span>复制配置</span></button>
-        </div>
-        <pre id="agentConfig">等待本机服务…</pre>
-        <p id="connectHelp"></p>
-      </section>
-      <section class="card connection" aria-labelledby="statusTitle">
-        <h2 id="statusTitle">连接状态</h2>
-        <div class="row">MCP 客户端<strong id="mcpStatus" role="status">正在检查</strong></div>
-        <div class="row">语音授权<strong id="agentGrant"></strong></div>
-        <div class="row">播放页面<strong id="receiver"></strong></div>
-        <div class="row">当前模型<a href="#library" id="agentModel">选择模型</a></div>
-        <div class="row">最近任务<strong id="agentStatus" role="status"></strong></div>
-      </section>
       <section class="card settings replies" aria-labelledby="repliesTitle">
         <div class="row">
           <h2 id="repliesTitle">语音回复</h2>
@@ -104,6 +84,26 @@
           <button type="button" id="disableAgent" hidden class="outline">关闭授权</button>
           <button type="button" id="enableAgent" disabled class="primary">允许本次使用</button>
         </div>
+      </section>
+      <section class="card connection" aria-labelledby="statusTitle">
+        <h2 id="statusTitle">连接状态</h2>
+        <div class="row">MCP 客户端<strong id="mcpStatus" role="status">正在检查</strong></div>
+        <div class="row">语音授权<strong id="agentGrant"></strong></div>
+        <div class="row">播放页面<strong id="receiver"></strong></div>
+        <div class="row">当前模型<a href="#library" id="agentModel">选择模型</a></div>
+        <div class="row">最近任务<strong id="agentStatus" role="status"></strong></div>
+      </section>
+      <section class="card config" aria-labelledby="configTitle">
+        <div class="row">
+          <h2 id="configTitle">MCP 连接配置</h2>
+          <select id="clientFormat" aria-label="接入方式" disabled>
+            <option value="json">通用 JSON</option>
+            <option value="codex">Codex CLI</option>
+          </select>
+          <button id="copyAgent" disabled><svg aria-hidden="true"><use href="#copy"/></svg><span>复制配置</span></button>
+        </div>
+        <pre id="agentConfig">等待本机服务…</pre>
+        <p id="connectHelp"></p>
       </section>
       <section class="card monitor" aria-labelledby="monitorTitle">
         <div class="row">

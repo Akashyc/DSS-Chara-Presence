@@ -117,9 +117,8 @@ class AgentAudio:
                 raise voices.InvalidInput("请先在「Agent 连接」中允许本次使用。")
             if action == "speak" and self.reply_mode != "speak":
                 raise voices.InvalidInput("请重新连接 DSS 语音 MCP 以使用新版回复方式。")
-            if action == "file" and self.reply_mode == "speak":
-                raise voices.InvalidInput("请先在「Agent 连接」中允许返回 WAV 文件。")
-            mode = "message" if action == "file" else self.reply_mode
+            # Some hosts use the voice-message tool for ordinary speech. Honor playback-only consent.
+            mode = "message" if action == "file" and self.reply_mode != "speak" else self.reply_mode
             if mode != "message" and not self.player:
                 raise voices.InvalidInput("请打开众生绘卷语音页面，点「在此页播放」连接播放器。")
             data = {"model": model, "voice": self.voice, "text": text}

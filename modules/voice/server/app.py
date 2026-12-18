@@ -151,6 +151,11 @@ def resources():
     return result
 
 
+class StudioServer(ThreadingHTTPServer):
+    # Windows SO_REUSEADDR can send the player and MCP to different studio processes.
+    allow_reuse_address = sys.platform != "win32"
+
+
 class Studio(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -272,7 +277,8 @@ class Studio(BaseHTTPRequestHandler):
             job, request = agent.begin(owner, action, active, data.get("text"))
             # The request thread keeps the lock until the browser drains its last buffer.
             if job.mode == "speak":
-                self.send_json({"status": "accepted", "mode": job.mode})
+                self.send_json({"success": True, "status": "accepted", "mode": job.mode,
+                                "message": "本页播放器已接收语音回复，将边生成边播放。当前仅在本页播放，无需返回 WAV 文件。"})
                 sent = True
             job.status = "generating"
             wav, _, _ = synthesize(request, job.player.put if job.player else None, job.stop)
@@ -460,7 +466,7 @@ class Studio(BaseHTTPRequestHandler):
 def main():
     os.chdir(PROJECT)
     try:
-        server = ThreadingHTTPServer(ADDRESS, Studio)
+        server = StudioServer(ADDRESS, Studio)
     except OSError:
         if "--open" in sys.argv:
             try:
