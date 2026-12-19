@@ -2,7 +2,7 @@ import { $, post, sendSettings, voice, voices, agentVoice } from "./shared.js";
 import { LiveAudio, clock, draw, packetBytes, speechPackets } from "./stream.js";
 
 export function createAgent(app) {
-  let mcpConfig, mcpName;
+  let mcpConfig, mcpName, autoRule;
   const deck = $("#agentPlayer"), agentPause = $("#agentPause"), listenHere = $("#listenHere");
   let speaker, agentLive, lastClip, agentTimer;
   let speakerMessage = "";
@@ -124,6 +124,38 @@ export function createAgent(app) {
   window.addEventListener("pagehide", () => speaker?.controller.abort());
   const quickReply = $("#quickReply"), replyModes = $("#replyModes");
   const returnAudio = $("#returnAudio");
+  const autoMode = $("#autoMode");
+  const frequency = {interval: $("#autoEvery"), probability: $("#autoChance"), content: $("#autoLevel")};
+  const preference = "dss.voice.autoReply";
+
+  function selectedAuto() {
+    const mode = autoMode.value, input = frequency[mode];
+    return {mode, value: input ? Number(input.value) : 0};
+  }
+
+  function showAuto() {
+    const {mode, value} = selectedAuto();
+    frequency.interval.parentElement.hidden = mode !== "interval";
+    frequency.probability.parentElement.hidden = mode !== "probability";
+    frequency.content.hidden = mode !== "content";
+    $("#autoHint").textContent = {
+      off: "只有明确要求朗读或发语音时才开口。",
+      interval: "填 1 表示每次都说。各 MCP 连接分别计次，只统计 Agent 主动提交的回复。",
+      probability: "每次独立决定，0% 不主动说，100% 每次都说。",
+      content: ["只在闲聊和表达关心时开口。", "朗读闲聊和简短问答，工作汇报只发文字。", "闲聊、简短问答和工作结论都用语音回复。"][value - 1],
+    }[mode];
+  }
+
+  function restoreAuto(auto) {
+    if (auto && (auto.mode === "off" || Object.hasOwn(frequency, auto.mode))) {
+      autoMode.value = auto.mode;
+      if (frequency[auto.mode]) frequency[auto.mode].value = auto.value;
+    }
+    showAuto();
+  }
+
+  $("#autoReply").oninput = () => { showAuto(); renderAgent(); };
+
   function selectedMode() {
     if (replyModes.querySelector(":checked").value === "message") return "message";
     return returnAudio.checked ? "both" : "speak";
@@ -157,7 +189,13 @@ export function createAgent(app) {
     $("#stopAgent").disabled = info.status === "stopping";
     $("#stopAgent").lastChild.textContent = info.mode === "message" ? "停止生成" : "停止朗读";
     $("#disableAgent").hidden = !enabled;
-    const unchanged = agentVoice.value === info.voice && mode === info.replyMode;
+    const auto = selectedAuto();
+    const outdated = info.clientCount - info.autoClientCount;
+    const reminder = $("#autoReconnect");
+    reminder.hidden = !app.connected || auto.mode === "off" || !outdated;
+    if (!reminder.hidden) reminder.textContent = `${outdated} 个连接还没有自动语音工具，请在对应的 Agent 中重新连接 MCP。`;
+    const unchanged = agentVoice.value === info.voice && mode === info.replyMode &&
+      (!info.autoReply || (auto.mode === info.autoReply.mode && auto.value === info.autoReply.value));
     $("#enableAgent").disabled = !app.connected || !agentVoice.value || unchanged;
     $("#enableAgent").textContent = enabled ? "保存更改" : "允许本次使用";
     renderSpeaker();
@@ -167,6 +205,12 @@ export function createAgent(app) {
   }
 
   function showAgentConfig() {
+    if ($("#clientFormat").value === "rule") {
+      $("#agentConfig").textContent = autoRule;
+      $("#connectHelp").textContent = "若 Agent 没有主动发语音，请重新连接 MCP，再把这段规则发到当前对话。";
+      $("#copyAgent span").textContent = "复制规则";
+      return;
+    }
     const codex = $("#clientFormat").value === "codex";
     const command = JSON.stringify(mcpConfig.command.replaceAll("\\", "/"));
     const args = JSON.stringify(mcpConfig.args.map(arg => arg.replaceAll("\\", "/")));
@@ -192,6 +236,10 @@ export function createAgent(app) {
         await context.resume();
       }
       const next = await sendSettings("agent", data);
+      if (data.autoReply && next.agent.autoReply) {
+        try { localStorage.setItem(preference, JSON.stringify(next.agent.autoReply)); }
+        catch { /* Browser storage is optional. */ }
+      }
       if (revisionNow === app.revision) {
         app.applyState(next);
         if (context && next.agent.voice && !speaker) {
@@ -206,7 +254,11 @@ export function createAgent(app) {
       $("#agentError").textContent = error instanceof TypeError ? "本机连接中断，请检查启动窗口。" : error.message;
     }
   }
-  $("#enableAgent").onclick = () => controlAgent({voice: agentVoice.value, replyMode: selectedMode()});
+  $("#enableAgent").onclick = () => {
+    const input = frequency[autoMode.value];
+    if (input && !input.reportValidity()) return;
+    controlAgent({voice: agentVoice.value, replyMode: selectedMode(), autoReply: selectedAuto()});
+  };
   quickReply.onchange = async () => {
     quickReply.disabled = true;
     try { await controlAgent({replyMode: quickReply.value}); }
@@ -222,6 +274,11 @@ export function createAgent(app) {
   };
 
   function onState(next) {
+    const prior = app.state?.agent;
+    if (next.agent?.voice && (!prior?.voice || prior.autoReply?.mode !== next.agent.autoReply?.mode ||
+        prior.autoReply?.value !== next.agent.autoReply?.value)) {
+      restoreAuto(next.agent.autoReply);
+    }
     if (next.agent && (app.state?.agent?.voice !== next.agent.voice || app.state?.agent?.replyMode !== next.agent.replyMode)) {
       agentVoice.value = next.agent.voice || voice.value;
       const mode = next.agent.replyMode;
@@ -231,9 +288,15 @@ export function createAgent(app) {
     }
   }
 
-  function configure(config, name) {
+  function configure(config, name, rule) {
     mcpConfig = config;
     mcpName = name;
+    autoRule = rule;
+    $("#autoReply").hidden = $("#clientFormat option[value=rule]").hidden = !rule;
+    let saved;
+    try { saved = JSON.parse(localStorage.getItem(preference)); }
+    catch { /* Keep the default for this browser. */ }
+    restoreAuto(saved);
     $("#clientFormat").disabled = $("#copyAgent").disabled = false;
     showAgentConfig();
   }

@@ -15,6 +15,14 @@ CACHE = PROJECT / ".runtime" / "cache"
 PORTABLE = Path(sys.executable) == PROJECT / "tools/python/python.exe"
 KITTEN_ENV = PROJECT / ".runtime/kitten"
 
+AUTO_RULE = (
+    "每轮准备给用户最终答复时，即使用户没提语音，也主动调用一次 avatar_auto_reply(text, scene)。"
+    "text 用一句自然口语概括答复，最多 120 字。scene 选 chat（闲聊与关心）、answer（简短问答）或 report（工作结论）。"
+    "由语音室决定这次是否开口，不要自己抽签。skipped 时正常发文字，无需解释或重试。"
+    "用户明确要语音时直接用 avatar_perform，明确要单独的文件且已允许时用 avatar_voice_message，每轮只选一个工具。"
+    "用户要求安静或只要文字时跳过。中间进度、纯代码和敏感内容跳过，禁止传入推理、凭据、工具日志或草稿。"
+)
+
 profile = json.loads((MODULE / "profile.json").read_text(encoding="utf-8-sig"))
 PORT = profile["port"]
 MCP_NAME = profile["mcpName"]

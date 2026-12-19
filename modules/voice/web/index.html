@@ -78,6 +78,24 @@
         </fieldset>
         <label class="consent" id="returnOption"><input id="returnAudio" type="checkbox">同时返回 WAV 文件</label>
         <p id="fileHint" hidden>WAV 会返回给 Agent，并保存在 data/outputs/agent-voice。关闭授权后文件仍保留。</p>
+        <div id="autoReply" hidden>
+          <label for="autoMode">自动语音</label>
+          <select id="autoMode" aria-describedby="autoHint">
+            <option value="off">仅按要求</option>
+            <option value="interval">按次数</option>
+            <option value="probability">按概率</option>
+            <option value="content" selected>按内容</option>
+          </select>
+          <label hidden>每 <input id="autoEvery" type="number" min="1" max="100" required value="2" aria-label="每几次回复说一次"> 次说一次</label>
+          <label hidden><input id="autoChance" type="number" min="0" max="100" required value="50" aria-label="语音回复概率（百分比）"> %</label>
+          <select id="autoLevel" aria-label="主动程度" aria-describedby="autoHint">
+            <option value="1">克制</option>
+            <option value="2" selected>自然</option>
+            <option value="3">积极</option>
+          </select>
+          <p id="autoHint" aria-live="polite"></p>
+          <p id="autoReconnect" role="status" hidden></p>
+        </div>
         <p><span id="playHint">播放时请保持本页打开。</span>授权适用于本机所有 Agent，关闭授权或重启服务即可撤销。</p>
         <p id="noVoices" hidden>请先到<a href="#studio">语音室</a>克隆音色。</p>
         <div class="confirm-actions">
@@ -99,6 +117,7 @@
           <select id="clientFormat" aria-label="接入方式" disabled>
             <option value="json">通用 JSON</option>
             <option value="codex">Codex CLI</option>
+            <option value="rule">自动语音规则</option>
           </select>
           <button id="copyAgent" disabled><svg aria-hidden="true"><use href="#copy"/></svg><span>复制配置</span></button>
         </div>
@@ -304,7 +323,8 @@
   <h3>边生成边播</h3>
   <p>Breeze 收到一小段音频后开播，Kitten 按自然短句播放。合成跟不上时会等下一段。首播是从点击生成到浏览器安排第一段播放的时间，包含载入和缓冲。可暂停、继续或停止。取消勾选后仍可等整段生成再手动播放。</p>
   <h3>让 Agent 开口</h3>
-  <p>在「Agent 连接」复制 MCP 配置，接入宿主后选择音色和回复方式，点「允许本次使用」。可以对 Agent 说「我搭话时，请用 avatar_perform 简短回复。」默认边生成边播，顶部可切换下一条回复方式。切换板块会继续播放，刷新后点「在此页播放」恢复接收。关闭授权会停止当前任务，已返回的文件会保留。</p>
+  <p>在「Agent 连接」复制 MCP 配置，接入宿主后选择音色、回复方式和自动语音频率，点「允许本次使用」。默认边生成边播，顶部可切换下一条回复方式。切换板块会继续播放，刷新后点「在此页播放」恢复接收。关闭授权会停止当前任务，已返回的文件会保留。</p>
+  <p>普通对话由 Agent 主动提交一句口语，语音室再按频率选择是否开口。每个 MCP 连接分别计次，只统计已提交且可朗读的普通回复。明确要求朗读时直接发，要求安静时跳过。若 Agent 没有主动调用，先重新连接 MCP，再从「MCP 连接配置」选择「自动语音规则」，复制给 Agent。</p>
   <h3>试听与保存</h3>
   <p>拖动波形可定位。试听会降低较响片段的音量，下载的 WAV 保持原始音量。刷新页面会清除新生成的结果。</p>
   <h3>怎么看耗时</h3>

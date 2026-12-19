@@ -73,6 +73,15 @@ nav a[aria-current] { border-color: currentColor }
 #replyModes input { accent-color: #10685d; vertical-align: -1px; margin: 0 7px 0 0 }
 #replyModes small { display: block; font-size: 13px; font-weight: 400; color: #536269; margin-top: 4px }
 #returnOption { margin: 0 0 8px; cursor: pointer; font-size: 14px }
+#autoReply {
+  display: flex; align-items: center; gap: 7px 12px; flex-wrap: wrap;
+  margin: 14px 0 10px; padding-top: 14px; border-top: 1px solid var(--line);
+}
+#autoReply label { margin: 0 }
+#autoReply label:not(:first-child) { font-weight: 400; white-space: nowrap }
+#autoReply input { width: 70px; height: 36px; padding: 0 8px; border: 1px solid #ced4d5; border-radius: 7px }
+#autoHint { flex-basis: 100%; margin: 0 }
+#autoReconnect { flex-basis: 100%; margin: 0; color: #985016 }
 .replies p { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; margin-top: 6px }
 #agentTransport {
   display: flex; gap: 14px; align-items: center; min-height: 58px;
@@ -422,6 +431,8 @@ progress::-webkit-progress-value { background: #228477; border-radius: 4px }
   #copyAgent { padding: 0 8px }
   #quickReply, .agent-grid select, #copyAgent { font-size: 13px }
   #replyModes { gap: 6px }
+  #autoReply { column-gap: 8px }
+  #autoReply input { width: 58px; padding: 0 4px }
   #replyModes label { padding: 10px 8px }
   #liveOption { gap: 5px; font-size: 12px }
   .compose-actions { display: flex; flex-wrap: wrap }

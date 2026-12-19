@@ -13,7 +13,7 @@ from urllib.parse import quote
 import psutil
 import pynvml as nv
 
-from ..config import MCP_NAME, MODULE, PORT, PROJECT, SETTINGS
+from ..config import AUTO_RULE, MCP_NAME, MODULE, PORT, PROJECT, SETTINGS
 from ..engines import kitten, speech
 from ..engines.speech import SAMPLE, synthesize
 from . import agent_audio, prepare, voices
@@ -100,7 +100,7 @@ def library():
         info["sample"] = bool(voices.LEGACY_SAMPLE and has_sample(key, voices.LEGACY_SAMPLE))
     return {"catalog": catalog, "runtime": {"folder": str(FOLDER), "url": LIBRARY.url,
                                             "bundled": LIBRARY.path.is_file()},
-            "state": snapshot(), "mcpName": MCP_NAME, "mcp": {"command": sys.executable, "args": [
+            "state": snapshot(), "autoRule": AUTO_RULE, "mcpName": MCP_NAME, "mcp": {"command": sys.executable, "args": [
                 "-B", "-X", "utf8", str(MODULE / "mcp" / "agent_mcp.py")]}}
 
 
@@ -249,11 +249,15 @@ class Studio(BaseHTTPRequestHandler):
         finally:
             agent.disconnect(player)
 
+    def skip_auto(self):
+        return self.send_json({"success": True, "status": "skipped",
+                               "message": "本轮只发文字，无需说明或再次调用语音工具。"})
+
     def mcp_call(self, data, owner):
         action = data.get("action")
         # The first tool call can arrive before the initial heartbeat.
-        if action in ("heartbeat", "disconnect", "status", "stop", "reply", "speak", "file"):
-            agent.connection(owner, action != "disconnect")
+        if action in ("heartbeat", "disconnect", "status", "stop", "auto", "reply", "speak", "file"):
+            agent.connection(owner, action != "disconnect", data.get("supportsAuto") is True)
         if action in ("heartbeat", "disconnect"):
             return self.send_json({"ok": True})
         if action in ("status", "stop"):
@@ -262,19 +266,27 @@ class Studio(BaseHTTPRequestHandler):
             return self.send_json({**agent.info(owner), "model": active, "busy": busy.locked()})
         if action == "message":
             return self.reply(409, "已改用本地 WAV 文件。请重新连接 DSS 语音 MCP。")
-        if action not in ("reply", "speak", "file"):
+        if action not in ("auto", "reply", "speak", "file"):
             return self.reply(400, "不支持的语音操作。")
         if not busy.acquire(blocking=False):
+            if action == "auto":
+                return self.skip_auto()
             return self.reply(409, "本机正在合成、播放或切换模型，请稍后重试。")
         sent = False
         job = None
         try:
             if not active:
+                if action == "auto":
+                    return self.skip_auto()
                 return self.reply(409, "请先在模型库选择一个已安装的模型。")
             scan(active)
             if not active:
+                if action == "auto":
+                    return self.skip_auto()
                 return self.reply(409, "模型文件已更改，请重新选择。")
-            job, request = agent.begin(owner, action, active, data.get("text"))
+            job, request = agent.begin(owner, action, active, data.get("text"), data.get("scene"))
+            if job is None:
+                return self.skip_auto()
             # The request thread keeps the lock until the browser drains its last buffer.
             if job.mode == "speak":
                 self.send_json({"success": True, "status": "accepted", "mode": job.mode,

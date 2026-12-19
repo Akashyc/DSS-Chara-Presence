@@ -1,5 +1,6 @@
 """Route each Agent reply to the authorized studio player, WAV output, or both."""
 import queue
+import random
 import threading
 import time
 import uuid
@@ -7,6 +8,17 @@ from dataclasses import dataclass, field
 
 from ..engines import speech
 from . import voices
+
+FREQUENCIES = {"off": (0, 0), "interval": (1, 100), "probability": (0, 100), "content": (1, 3)}
+SCENES = ("chat", "answer", "report")
+CLIENT_TTL = 12
+
+
+@dataclass
+class Client:
+    seen: float
+    supports_auto: bool
+    count: int = 0
 
 
 @dataclass
@@ -33,14 +45,20 @@ class AgentAudio:
         self.lock = threading.Lock()
         self.voice = None
         self.reply_mode = "speak"
+        self.auto_reply = {"mode": "off", "value": 0}
         self.job = None
         self.player = None
         self.clients = {}
 
-    def connection(self, owner, active):
+    def connection(self, owner, active, supports_auto=False):
         with self.lock:
             if active:
-                self.clients[owner] = time.monotonic()
+                now = time.monotonic()
+                client = self.clients.get(owner)
+                if client and client.seen >= now - CLIENT_TTL:
+                    client.seen = now
+                else:
+                    self.clients[owner] = Client(now, supports_auto)
             else:
                 self.clients.pop(owner, None)
 
@@ -56,6 +74,19 @@ class AgentAudio:
                 if not self.voice:
                     raise voices.InvalidInput("请先在「Agent 连接」中允许本次使用。")
                 voice = self.voice
+            auto = data.get("autoReply", self.auto_reply)
+            if not isinstance(auto, dict) or set(auto) != {"mode", "value"}:
+                raise voices.InvalidInput("请检查自动语音设置。")
+            kind, value = auto["mode"], auto["value"]
+            if not isinstance(kind, str) or kind not in FREQUENCIES:
+                raise voices.InvalidInput("请选择自动语音方式。")
+            low, high = FREQUENCIES[kind]
+            if type(value) is not int or not low <= value <= high:
+                raise voices.InvalidInput(f"请输入 {low} 到 {high} 之间的整数。")
+            if self.voice != voice or self.auto_reply != auto:
+                for client in self.clients.values():
+                    client.count = 0
+            self.auto_reply = auto if voice else {"mode": "off", "value": 0}
             if self.voice != voice:
                 if self.job:
                     self.job.cancel()
@@ -97,13 +128,15 @@ class AgentAudio:
 
     def info(self, owner=None):
         with self.lock:
-            cutoff = time.monotonic() - 12
-            self.clients = {key: t for key, t in self.clients.items() if t >= cutoff}
+            cutoff = time.monotonic() - CLIENT_TTL
+            self.clients = {key: client for key, client in self.clients.items() if client.seen >= cutoff}
             job = self.job
             if job and owner is not None and owner != job.owner:
                 job = None
-            return {"voice": self.voice, "replyMode": self.reply_mode, "connected": self.player is not None,
+            return {"voice": self.voice, "replyMode": self.reply_mode, "autoReply": self.auto_reply,
+                    "connected": self.player is not None,
                     "clientCount": len(self.clients),
+                    "autoClientCount": sum(c.supports_auto for c in self.clients.values()),
                     "status": job.status if job else "idle", "mode": job.mode if job else None}
 
     def cancel(self, owner=None):
@@ -111,8 +144,25 @@ class AgentAudio:
             if self.job and (owner is None or self.job.owner == owner):
                 self.job.cancel()
 
-    def begin(self, owner, action, model, text):
+    def _should_speak(self, owner, scene):
+        if scene not in SCENES:
+            raise voices.InvalidInput("请标明回复属于闲聊、简答或工作结论。")
+        mode, value = self.auto_reply["mode"], self.auto_reply["value"]
+        if mode == "content":
+            return SCENES.index(scene) < value
+        if mode == "probability":
+            return random.randrange(100) < value
+        if mode == "interval":
+            client = self.clients[owner]
+            client.count = (client.count + 1) % value
+            return client.count == 0
+        return False
+
+    def begin(self, owner, action, model, text, scene=None):
         with self.lock:
+            if action == "auto" and (not self.voice or owner not in self.clients or self.auto_reply["mode"] == "off"
+                                     or (self.reply_mode != "message" and not self.player)):
+                return None, None
             if not self.voice:
                 raise voices.InvalidInput("请先在「Agent 连接」中允许本次使用。")
             if action == "speak" and self.reply_mode != "speak":
@@ -123,6 +173,8 @@ class AgentAudio:
                 raise voices.InvalidInput("请打开众生绘卷语音页面，点「在此页播放」连接播放器。")
             data = {"model": model, "voice": self.voice, "text": text}
             speech.validate(data)
+            if action == "auto" and not self._should_speak(owner, scene):
+                return None, None
             self.job = Job(owner, mode, self.player if mode != "message" else None)
             if self.job.player:
                 self.job.player.put({"begin": self.job.id, "model": model, "voice": self.voice})

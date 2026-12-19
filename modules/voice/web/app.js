@@ -103,7 +103,7 @@ async function init() {
     const data = await response.json();
     app.catalog = data.catalog;
     app.runtime = data.runtime;
-    app.agent.configure(data.mcp, data.mcpName);
+    app.agent.configure(data.mcp, data.mcpName, data.autoRule);
     if (!window.AudioContext || !window.TextDecoderStream || !crypto.randomUUID) {
       $("#stream").checked = false;
       $("#liveOption").hidden = true;
