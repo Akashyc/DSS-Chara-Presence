@@ -55,6 +55,7 @@
     </section>
     <strong id="fileState" hidden></strong>
     <button id="stopAgent" hidden><svg aria-hidden="true"><use href="#stop"/></svg>停止朗读</button>
+    <label for="quickReply" id="quickHost"></label>
     <select id="quickReply" aria-label="Agent 回复方式" title="切换下一条回复方式" hidden>
       <option value="speak">在本页播放</option>
       <option value="both">播放并返回 WAV</option>
@@ -68,9 +69,14 @@
       <section class="card settings replies" aria-labelledby="repliesTitle">
         <div class="row">
           <h2 id="repliesTitle">语音回复</h2>
-          <label for="agentVoice">授权音色</label>
-          <select id="agentVoice" disabled></select>
+          <label for="agentHost">配置宿主</label>
+          <select id="agentHost" disabled></select>
         </div>
+        <div class="profile-fields">
+          <label>音色<select id="agentVoice" disabled></select></label>
+          <label>语音模型<select id="profileModel" disabled></select></label>
+        </div>
+        <p id="profileIssue" role="alert" hidden></p>
         <fieldset id="replyModes">
           <legend>回复方式</legend>
           <label><input type="radio" name="replyMode" value="speak" checked>在本页播放<small>边生成边播，可暂停</small></label>
@@ -96,10 +102,12 @@
           <p id="autoHint" aria-live="polite"></p>
           <p id="autoReconnect" role="status" hidden></p>
         </div>
-        <p><span id="playHint">播放时请保持本页打开。</span>授权适用于本机已连接的 Agent，关闭授权或重启服务即可撤销。</p>
+        <p><span id="playHint">播放时请保持本页打开。</span>设置按宿主保存在本机。授权对所有宿主生效，重启后需重新允许。</p>
         <p id="noVoices" hidden>请先到<a href="#studio">语音室</a>克隆音色。</p>
         <div class="confirm-actions">
+          <span role="status" id="profileStatus"></span>
           <button type="button" id="disableAgent" hidden class="outline">关闭授权</button>
+          <button type="button" id="saveProfile" disabled class="outline">保存设置</button>
           <button type="button" id="enableAgent" disabled class="primary">允许本次使用</button>
         </div>
       </section>
@@ -112,7 +120,8 @@
         </button>
         <div class="row">语音授权<strong id="agentGrant"></strong></div>
         <div class="row">播放页面<strong id="receiver"></strong></div>
-        <div class="row">当前模型<a href="#library" id="agentModel">选择模型</a></div>
+        <div class="row">宿主音色<strong id="profileVoice"></strong></div>
+        <div class="row">宿主模型<a href="#library" id="agentModel">选择模型</a></div>
         <div class="row">最近任务<strong id="agentStatus" role="status"></strong></div>
       </section>
       <section class="card config" aria-labelledby="configTitle">
@@ -299,7 +308,7 @@
     <h2 id="clientsTitle">宿主连接</h2>
     <button class="close" aria-label="关闭宿主连接"><svg aria-hidden="true"><use href="#close"/></svg></button>
   </div>
-  <p>同一宿主可以有多条 MCP 连接，操作只影响选中的一条。</p>
+  <p>同一宿主的会话共用语音设置。断开或删除一条共享连接会影响这条连接上的所有会话。</p>
   <ul id="clientList"></ul>
   <p id="clientsEmpty" hidden>暂无连接。在宿主中启用 MCP 后，连接会自动出现在这里。</p>
   <p id="clientsHint">断开后可在这里恢复。删除后需在宿主中重新连接 MCP，原有配置会保留。</p>
@@ -348,8 +357,9 @@
   <h3>边生成边播</h3>
   <p>Breeze 收到一小段音频后开播，Kitten 按自然短句播放。合成跟不上时会等下一段。首播是从点击生成到浏览器安排第一段播放的时间，包含载入和缓冲。可暂停、继续或停止。取消勾选后仍可等整段生成再手动播放。</p>
   <h3>让 Agent 开口</h3>
-  <p>在「Agent 连接」复制 MCP 配置，接入宿主后选择音色、回复方式和自动语音频率，点「允许本次使用」。默认边生成边播，顶部可切换下一条回复方式。切换板块会继续播放，刷新后点「在此页播放」恢复接收。关闭授权会停止当前任务，已返回的文件会保留。</p>
-  <p>普通对话由 Agent 主动提交一句口语，语音室再按频率选择是否开口。每个 MCP 连接分别计次，只统计已提交且可朗读的普通回复。明确要求朗读时直接发，要求安静时跳过。若 Agent 没有主动调用，先重新连接 MCP，再从「MCP 连接配置」选择「自动语音规则」，复制给 Agent。</p>
+  <p>在「Agent 连接」复制 MCP 配置。选择宿主，分别保存音色、语音模型、回复方式和自动语音频率。未单独设置的宿主沿用通用设置。「跟随语音室」使用试听模型，指定模型只影响这个宿主。电脑每次只合成一条语音。</p>
+  <p>点一次「允许本次使用」即可授权本机各宿主。顶部的回复方式只切换所选宿主。刷新页面后点「在此页播放」恢复接收。关闭授权或重启服务会停止发声，保留已保存的设置和文件。</p>
+  <p>普通对话由 Agent 主动提交一句口语，语音室再按频率决定是否开口。支持共享的 Codex 按会话分别计次和停止，其他客户端按连接处理。明确要求朗读时直接发，要求安静时跳过。若 Agent 没有主动调用，先重新连接 MCP，再从「MCP 连接配置」选择「自动语音规则」，复制给 Agent。</p>
   <h3>管理宿主连接</h3>
   <p>在「连接状态」点「管理」，按宿主名和 MCP 进程号区分连接。断开会停止该连接的语音，恢复后可继续使用。删除还会移除这条记录，需在宿主重新连接 MCP 才能再次接入。两种操作都保留宿主配置和已有文件。</p>
   <h3>试听与保存</h3>

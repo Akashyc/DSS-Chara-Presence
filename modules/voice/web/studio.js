@@ -69,7 +69,13 @@ export function createStudio(app) {
     notice.textContent = currentTrack.status;
   }
 
-  voice.onchange = () => { showTrack(); update(); };
+  const preference = "dss.voice.studio";
+  function remember() {
+    try { localStorage.setItem(preference, JSON.stringify({voice: voice.value, stream: $("#stream").checked})); }
+    catch { /* Browser storage is optional. */ }
+  }
+  voice.onchange = () => { remember(); showTrack(); update(); };
+  $("#stream").onchange = remember;
 
   const cloneDialog = $("#cloneDialog"), recording = $("#recording"), preview = $("#preview");
   const cloneStatus = $("#cloneStatus");
@@ -128,6 +134,7 @@ export function createStudio(app) {
       const item = await sendSettings("voices", data);
       addVoice(item);
       voice.value = item.id;
+      remember();
       app.agent.render();
       showTrack();
       update();
@@ -360,6 +367,11 @@ export function createStudio(app) {
     examples[0] = example.text;
     voice.replaceChildren();
     example.voices.forEach(addVoice);
+    try {
+      const saved = JSON.parse(localStorage.getItem(preference));
+      if (voices.has(saved?.voice)) voice.value = saved.voice;
+      if (!$("#liveOption").hidden && typeof saved?.stream === "boolean") $("#stream").checked = saved.stream;
+    } catch { /* Use the default voice and playback mode. */ }
   }
 
   function pause() {

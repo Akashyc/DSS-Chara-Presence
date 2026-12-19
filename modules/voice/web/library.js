@@ -68,9 +68,12 @@ export function createLibrary(app) {
     const remove = ["ready", "runtime"].includes(app.state.models[key].status);
     const current = app.state.active;
     const selected = current === key;
+    const assigned = Object.values(app.state.agent.profiles).some(profile => profile.model === key);
     $("#confirmTitle").textContent = (remove ? "删除 " : "取消下载 ") + model.name + "？";
     $("#confirmMessage").textContent = remove
-      ? (selected ? "该模型正在使用，将先停用。" : "") + "将永久删除以下模型文件，不经过回收站。其他模型、共享运行库和所有音色都会保留。"
+      ? (selected ? "语音室将先停用该模型。" : "") +
+        (assigned ? "已指定此模型的宿主需更换模型或重新安装后才能发声。" : "") +
+        "将永久删除以下模型文件，不经过回收站。其他模型、共享运行库和所有音色都会保留。"
       : "任务会退出队列，并清理这个模型的下载临时文件。已安装的文件会保留。想保留进度可以选择暂停。";
     $("#filePreview").hidden = !remove;
     $("#filePreview").open = remove && model.files.length === 1;

@@ -4,15 +4,14 @@ import http.client
 import json
 import sys
 import uuid
-from contextlib import suppress
+from contextlib import asynccontextmanager, suppress
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
 from urllib.parse import quote
 
-from mcp.server.fastmcp import FastMCP
-from mcp.server.fastmcp.utilities.types import Audio
-from mcp.types import CallToolResult, InitializedNotification, TextContent
+from mcp.server.mcpserver import Audio, Context, Extension, MCPServer, MethodBinding
+from mcp_types import CallToolResult, EmptyResult, RequestParams, TextContent
 
 # The host launches this file by absolute path from its own working directory.
 if not __package__:
@@ -20,10 +19,7 @@ if not __package__:
 from modules.voice.config import AUTO_RULE, OUTPUT, PORT
 
 bridge = uuid.uuid4().hex
-mcp = FastMCP("DSS 本地语音", log_level="WARNING", instructions=AUTO_RULE + (
-    "仅在本页播放也是完整的语音回复。accepted 表示已成功接收，不需要 WAV 附件，不要重发或报告发送失败。"
-    "如果返回了本地 WAV 文件链接，原样保留在回复中。不要构造网页地址。"
-))
+leases = set()
 
 
 def audio_result(data):
@@ -45,11 +41,12 @@ def audio_result(data):
     ])
 
 
-def call(action, text=None, scene=None):
-    timeout = 1 if action in ("heartbeat", "disconnect") else 300 if text is not None else 10
+def call(action, scope="", text=None, scene=None):
+    timeout = 1 if action in ("heartbeat", "disconnect", "release") else 300 if text is not None else 10
     connection = http.client.HTTPConnection("127.0.0.1", PORT, timeout=timeout)
     try:
-        body = json.dumps({"action": action, "text": text, "scene": scene, "supportsAuto": True},
+        body = json.dumps({"action": action, "text": text, "scene": scene, "supportsAuto": True,
+                           "scope": scope, "sessions": len(leases)},
                           ensure_ascii=False).encode()
         connection.request("POST", "/api/mcp", body, {
             "Content-Type": "application/json", "X-DSS-Bridge": bridge,
@@ -63,62 +60,105 @@ def call(action, text=None, scene=None):
         result = json.loads(data)
         if action in ("auto", "reply", "file"):
             message = result.get("message") or data.decode()
-            return CallToolResult(content=[TextContent(type="text", text=message)], structuredContent=result)
+            return CallToolResult(content=[TextContent(type="text", text=message)], structured_content=result)
         return result
     except (OSError, http.client.HTTPException, json.JSONDecodeError) as error:
         if action == "auto" and isinstance(error, ConnectionRefusedError):
             message = "本机语音服务未启动，本轮只发文字，无需重试。"
             return CallToolResult(content=[TextContent(type="text", text=message)],
-                                  structuredContent={"success": True, "status": "skipped", "message": message})
+                                  structured_content={"success": True, "status": "skipped", "message": message})
         raise RuntimeError("请检查本机 DSS 语音服务是否已启动。") from error
     finally:
         connection.close()
 
 
-async def connection_status(_):
-    # The SDK cancels notification handlers on stdio EOF. A killed client expires server-side.
+class Lease(RequestParams):
+    leaseId: uuid.UUID
+
+
+class CodexLeases(Extension):
+    identifier = "codex/connection-lease"
+
+    def methods(self):
+        return [MethodBinding("codex/connection/open", Lease, self.open),
+                MethodBinding("codex/connection/release", Lease, self.release)]
+
+    async def open(self, ctx, params):
+        leases.add(params.leaseId)
+        return EmptyResult()
+
+    async def release(self, ctx, params):
+        leases.discard(params.leaseId)
+        with suppress(RuntimeError, ValueError):
+            await asyncio.to_thread(call, "release", params.leaseId.hex)
+        return EmptyResult()
+
+
+def session(ctx):
+    # Only host metadata can identify a chat. Legacy stdio clients own their entire connection.
+    key = (ctx.request_context.meta or {}).get("codex/connectionLease")
+    if not leases and key is None:
+        return ""
+    if not isinstance(key, str) or (lease := uuid.UUID(key)) not in leases:
+        raise ValueError("会话已结束，请在 Codex 重新连接 MCP。")
+    return lease.hex
+
+
+async def heartbeat():
+    while True:
+        with suppress(RuntimeError, ValueError):
+            await asyncio.to_thread(call, "heartbeat")
+        await asyncio.sleep(4)
+
+
+@asynccontextmanager
+async def lifespan(_):
+    task = asyncio.create_task(heartbeat())
     try:
-        while True:
-            with suppress(RuntimeError, ValueError):
-                await asyncio.to_thread(call, "heartbeat")
-            await asyncio.sleep(4)
+        yield
     finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
         with suppress(RuntimeError, ValueError):
             call("disconnect")
 
 
-# FastMCP 1.30 exposes the initialized notification on its low-level server.
-mcp._mcp_server.notification_handlers[InitializedNotification] = connection_status
+mcp = MCPServer("DSS 本地语音", log_level="WARNING", lifespan=lifespan, extensions=[CodexLeases()],
+                instructions=AUTO_RULE + (
+    "仅在本页播放也是完整的语音回复。accepted 表示已成功接收，不需要 WAV 附件，不要重发或报告发送失败。"
+    "如果返回了本地 WAV 文件链接，原样保留在回复中。不要构造网页地址。"
+))
 
 
 @mcp.tool()
-def avatar_capabilities() -> dict:
+async def avatar_capabilities(ctx: Context) -> dict:
     """查看连接、模型、授权音色、回复方式、自动语音频率和最近任务。无需每轮查询。"""
-    return call("status")
+    return await asyncio.to_thread(call, "status", session(ctx))
 
 
 @mcp.tool(structured_output=False)
-async def avatar_auto_reply(text: str, scene: Literal["chat", "answer", "report"]) -> CallToolResult:
+async def avatar_auto_reply(ctx: Context, text: str, scene: Literal["chat", "answer", "report"]) -> CallToolResult:
     """普通对话每轮最终回复前调用一次，不等用户要求语音。传一句 120 字内的口语，标记闲聊 chat、简答 answer 或工作结论 report。要求静默时跳过。skipped 表示本轮只发文字，勿补发。"""
-    return await asyncio.to_thread(call, "auto", text, scene)
+    return await asyncio.to_thread(call, "auto", session(ctx), text, scene)
 
 
 @mcp.tool(structured_output=False)
-async def avatar_perform(text: str) -> CallToolResult:
+async def avatar_perform(ctx: Context, text: str) -> CallToolResult:
     """用户明确要求说话或朗读时调用一次，不受自动频率限制。普通对话用 avatar_auto_reply。accepted 表示已接收，勿重发。"""
-    return await asyncio.to_thread(call, "reply", text)
+    return await asyncio.to_thread(call, "reply", session(ctx), text)
 
 
 @mcp.tool(structured_output=False)
-async def avatar_voice_message(text: str) -> CallToolResult:
+async def avatar_voice_message(ctx: Context, text: str) -> CallToolResult:
     """仅用于单独发送 WAV。允许文件时只返回文件。仅播放模式下会按用户设置在本页朗读，收到回执后不要重发。"""
-    return await asyncio.to_thread(call, "file", text)
+    return await asyncio.to_thread(call, "file", session(ctx), text)
 
 
 @mcp.tool()
-def avatar_stop() -> dict:
-    """停止本连接发起的朗读或语音生成，不影响其他 Agent 或网页试听。"""
-    return call("stop")
+async def avatar_stop(ctx: Context) -> dict:
+    """停止本会话发起的语音。未区分会话的宿主按连接停止，不影响其他连接或网页试听。"""
+    return await asyncio.to_thread(call, "stop", session(ctx))
 
 
 if __name__ == "__main__":

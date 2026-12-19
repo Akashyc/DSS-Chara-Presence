@@ -44,6 +44,10 @@ selection = SETTINGS / "active-model.txt"
 active = None
 
 
+def valid_id(value):
+    return len(value) == 32 and all(ch in "0123456789abcdef" for ch in value)
+
+
 def initialize():
     global active
     print("正在校验本机语音模型…", flush=True)
@@ -101,7 +105,8 @@ def library():
         info["sample"] = bool(voices.LEGACY_SAMPLE and has_sample(key, voices.LEGACY_SAMPLE))
     return {"catalog": catalog, "runtime": {"folder": str(FOLDER), "url": LIBRARY.url,
                                             "bundled": LIBRARY.path.is_file()},
-            "state": snapshot(), "autoRule": AUTO_RULE, "mcpName": MCP_NAME, "mcp": {"command": sys.executable, "args": [
+            "state": snapshot(), "autoRule": AUTO_RULE, "mcpName": MCP_NAME,
+            "mcp": {"command": sys.executable, "cwd": str(PROJECT), "args": [
                 "-B", "-X", "utf8", str(MODULE / "mcp" / "agent_mcp.py")]}}
 
 
@@ -273,20 +278,26 @@ class Studio(BaseHTTPRequestHandler):
 
     def mcp_call(self, data, owner):
         action = data.get("action")
+        scope, sessions = data.get("scope", ""), data.get("sessions")
+        if (not isinstance(scope, str) or (scope and not valid_id(scope))
+                or (sessions is not None and (type(sessions) is not int or sessions < 0))
+                or (action == "release" and not scope)):
+            return self.reply(400, "请检查 MCP 会话信息。")
         # The first tool call can arrive before the initial heartbeat.
-        if action in ("heartbeat", "disconnect", "status", "stop", "auto", "reply", "speak", "file"):
+        if action in ("heartbeat", "disconnect", "release", "status", "stop", "auto", "reply", "speak", "file"):
             allowed = agent.connection(owner, action != "disconnect", data.get("supportsAuto") is True,
-                                       self.identify_bridge)
+                                       self.identify_bridge, sessions)
             if not allowed:
                 if action == "auto":
                     return self.skip_auto()
                 return self.reply(403, "此连接已停用。请在「Agent 连接」中恢复，已删除的连接需在宿主重连 MCP。")
         if action in ("heartbeat", "disconnect"):
             return self.send_json({"ok": True})
-        if action in ("status", "stop"):
-            if action == "stop":
-                agent.cancel(owner)
-            return self.send_json({**agent.info(owner), "model": active, "busy": busy.locked()})
+        if action in ("status", "stop", "release"):
+            if action != "status":
+                agent.cancel(owner, scope, release=action == "release")
+            info = agent.info(owner, scope)
+            return self.send_json({**info, "model": info["model"] or active, "busy": busy.locked()})
         if action == "message":
             return self.reply(409, "已改用本地 WAV 文件。请重新连接 DSS 语音 MCP。")
         if action not in ("auto", "reply", "speak", "file"):
@@ -298,18 +309,19 @@ class Studio(BaseHTTPRequestHandler):
         sent = False
         job = None
         try:
-            if not active:
-                if action == "auto":
-                    return self.skip_auto()
-                return self.reply(409, "请先在模型库选择一个已安装的模型。")
-            scan(active)
-            if not active:
-                if action == "auto":
-                    return self.skip_auto()
-                return self.reply(409, "模型文件已更改，请重新选择。")
-            job, request = agent.begin(owner, action, active, data.get("text"), data.get("scene"))
+            job, request = agent.begin(owner, action, active, data.get("text"), data.get("scene"), scope)
             if job is None:
                 return self.skip_auto()
+            model = request["model"]
+            if prepare.states.get(model, {}).get("status") in prepare.installing:
+                raise InvalidInput("宿主所选模型正在安装，请稍后重试。")
+            scan(model)
+            if prepare.states[model]["status"] != "ready":
+                raise InvalidInput("宿主所选模型不可用，请在「Agent 连接」重新选择或到模型库安装。")
+            if job.stop.is_set():
+                raise speech.Cancelled
+            if job.player:
+                job.player.put({"begin": job.id, "model": model, "voice": request["voice"], "host": job.host})
             # The request thread keeps the lock until the browser drains its last buffer.
             if job.mode == "speak":
                 self.send_json({"success": True, "status": "accepted", "mode": job.mode,
@@ -338,6 +350,8 @@ class Studio(BaseHTTPRequestHandler):
                 job.cancel(failed=True)
             if not sent:
                 if isinstance(error, InvalidInput):
+                    if action == "auto":
+                        return self.skip_auto()
                     return self.reply(400, str(error))
                 return self.reply(500, "生成失败，请在「Agent 连接」检查状态。")
         finally:
@@ -382,8 +396,7 @@ class Studio(BaseHTTPRequestHandler):
         bridge = self.path == "/api/mcp"
         if self.headers.get("Host") != HOST or origin != (None if bridge else URL):
             return self.reply(403, "请从本机打开试听台。")
-        # A bridge ID scopes cancellation to one stdio client, not to a host conversation.
-        if bridge and (len(owner) != 32 or any(ch not in "0123456789abcdef" for ch in owner)):
+        if bridge and not valid_id(owner):
             return self.reply(403, "请从本机打开试听台。")
         if self.path not in ("/api/speech", "/api/select", "/api/download", "/api/rescan",
                              "/api/pause", "/api/cancel", "/api/delete", "/api/voices",
@@ -427,9 +440,15 @@ class Studio(BaseHTTPRequestHandler):
                     agent.playback(data.get("id"), data["playback"])
                     return self.send_json({"ok": True})
                 else:
+                    model = data.get("model")
+                    if model is not None and (not isinstance(model, str) or
+                                              prepare.states.get(model, {}).get("status") != "ready"):
+                        raise InvalidInput("请先在模型库安装这个模型。")
                     agent.settings(data)
             except InvalidInput as error:
                 return self.reply(400, str(error))
+            except OSError:
+                return self.reply(500, "语音设置保存失败，请检查 data/settings 的写入权限。")
             return self.send_json(snapshot())
         if self.path == "/api/voices":
             try:
@@ -486,6 +505,8 @@ class Studio(BaseHTTPRequestHandler):
                         return self.reply(409, "当前模型已更改，请重新确认删除。")
                     if key == active:
                         select(None)
+                    elif key == "kitten":
+                        kitten.release()
                     prepare.remove(key)
                 elif data.get("stream") is True:
                     return self.stream_speech(data)

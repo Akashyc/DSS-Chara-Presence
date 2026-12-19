@@ -73,6 +73,7 @@ def synthesize(data, emit=None, stop=None):
                 loading += load
                 elapsed += duration
         else:
+            kitten.release()
             from . import breeze
             loading, elapsed = breeze.generate(key, text, path, transcript, deliver)
         check()
