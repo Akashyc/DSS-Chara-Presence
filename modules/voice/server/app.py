@@ -1,5 +1,6 @@
 import atexit
 import base64
+import hashlib
 import json
 import os
 import queue
@@ -37,7 +38,7 @@ for script in ("app.js", "studio.js", "library.js", "agent.js", "stream.js", "sh
     FILES["/" + script] = (script, "text/javascript")
 
 busy = threading.Lock()
-agent = agent_audio.AgentAudio()
+agent = agent_audio.AgentAudio(SETTINGS / "mcp-connections.json")
 web_job = None
 selection = SETTINGS / "active-model.txt"
 active = None
@@ -253,11 +254,33 @@ class Studio(BaseHTTPRequestHandler):
         return self.send_json({"success": True, "status": "skipped",
                                "message": "本轮只发文字，无需说明或再次调用语音工具。"})
 
+    def identify_bridge(self):
+        # Resolve only the other end of this loopback request, once per stdio connection.
+        pid = None
+        try:
+            pid = next(c.pid for c in psutil.net_connections("tcp4")
+                       if c.laddr == self.client_address and c.raddr == ADDRESS and c.pid)
+            host = psutil.Process(pid).parent()
+            if (host and sys.prefix != sys.base_prefix
+                    and os.path.normcase(host.exe()) == os.path.normcase(sys.executable)):
+                host = host.parent()  # Windows venv launcher
+            if host:
+                name = host.name().removesuffix(".exe")
+                return {"codex": "Codex", "deepseek harness": "DeepSeek Harness"}.get(name.lower(), name), pid
+        except (StopIteration, OSError, psutil.Error):
+            pass
+        return "未知宿主", pid
+
     def mcp_call(self, data, owner):
         action = data.get("action")
         # The first tool call can arrive before the initial heartbeat.
         if action in ("heartbeat", "disconnect", "status", "stop", "auto", "reply", "speak", "file"):
-            agent.connection(owner, action != "disconnect", data.get("supportsAuto") is True)
+            allowed = agent.connection(owner, action != "disconnect", data.get("supportsAuto") is True,
+                                       self.identify_bridge)
+            if not allowed:
+                if action == "auto":
+                    return self.skip_auto()
+                return self.reply(403, "此连接已停用。请在「Agent 连接」中恢复，已删除的连接需在宿主重连 MCP。")
         if action in ("heartbeat", "disconnect"):
             return self.send_json({"ok": True})
         if action in ("status", "stop"):
@@ -365,7 +388,7 @@ class Studio(BaseHTTPRequestHandler):
         if self.path not in ("/api/speech", "/api/select", "/api/download", "/api/rescan",
                              "/api/pause", "/api/cancel", "/api/delete", "/api/voices",
                              "/api/proxy", "/api/probe", "/api/stop", "/api/mcp", "/api/agent",
-                             "/api/agent/listen"):
+                             "/api/agent/listen", "/api/agent/connection"):
             return self.reply(404, "没有这个接口。")
         if self.headers.get_content_type() != "application/json":
             return self.reply(415, "请求格式有误。")
@@ -380,7 +403,7 @@ class Studio(BaseHTTPRequestHandler):
         except (ValueError, RecursionError):
             return self.reply(400, "请求格式有误。")
         if bridge:
-            return self.mcp_call(data, owner)
+            return self.mcp_call(data, hashlib.sha256(owner.encode("ascii")).hexdigest())
         if self.path == "/api/stop":
             job = web_job
             if job and data.get("id") == job[0]:
@@ -388,6 +411,14 @@ class Studio(BaseHTTPRequestHandler):
             return self.send_json({"stopped": bool(job and job[1].is_set())})
         if self.path == "/api/agent/listen":
             return self.listen_agent()
+        if self.path == "/api/agent/connection":
+            try:
+                agent.manage(data)
+            except InvalidInput as error:
+                return self.reply(400, str(error))
+            except OSError:
+                return self.reply(500, "连接设置保存失败，请检查 data/settings 的写入权限。")
+            return self.send_json(snapshot())
         if self.path == "/api/agent":
             try:
                 if data.get("stop") is True:

@@ -164,14 +164,102 @@ export function createAgent(app) {
   const agentStates = {paused: "已暂停", accepted: "已接收", generating: "合成中", playing: "朗读中", stopping: "正在停止",
     stopped: "已停止", finished: "已完成", failed: "失败，请检查模型或本机音频输出"};
 
+  const clientsDialog = $("#clientsDialog"), clientList = $("#clientList"), clientNotice = $("#clientNotice");
+  let managingClient = false;
+  $("#manageClients").onclick = () => {
+    clientNotice.textContent = "";
+    renderClients(app.state.agent.clients);
+    clientsDialog.showModal();
+  };
+
+  function clientLabel(client) {
+    return client.pid ? "MCP 进程 " + client.pid : "连接 " + client.id.slice(0, 8);
+  }
+
+  function confirmDelete(client) {
+    if (managingClient) return;
+    const dialog = $("#confirmDialog");
+    $("#confirmTitle").textContent = "删除这条连接？";
+    $("#confirmMessage").textContent = client.host + " · " + clientLabel(client) +
+      " 将停止使用语音并从列表移除。需在宿主重新连接 MCP 才能再次接入，宿主配置会保留。";
+    $("#filePreview").hidden = true;
+    $("#confirmAction").textContent = "确认删除";
+    $("#confirmAction").onclick = () => { dialog.close(); updateClient(client, "delete"); };
+    dialog.showModal();
+  }
+
+  async function updateClient(client, action) {
+    if (managingClient) return;
+    const revision = ++app.revision;
+    managingClient = true;
+    clientList.setAttribute("aria-busy", "true");
+    clientNotice.textContent = "";
+    clientNotice.classList.remove("error");
+    try {
+      const next = await sendSettings("agent/connection", {id: client.id, action, confirm: action === "delete"});
+      if (revision === app.revision) app.applyState(next);
+      clientNotice.textContent = client.host + " · " + clientLabel(client) +
+        ({disconnect: " 已断开。", resume: " 已恢复。", delete: " 已删除。"})[action];
+    } catch (error) {
+      clientNotice.classList.add("error");
+      clientNotice.textContent = error instanceof TypeError ? "本机连接中断，请检查启动窗口。" : error.message;
+    } finally {
+      managingClient = false;
+      clientList.removeAttribute("aria-busy");
+    }
+  }
+
+  function renderClients(clients) {
+    const offline = !app.connected;
+    if (clientList.inert !== offline) {
+      clientList.inert = offline;
+      clientNotice.classList.toggle("error", offline);
+      clientNotice.textContent = offline ? "本机服务中断，正在重新连接。" : "";
+    }
+    $("#clientsEmpty").hidden = !!clients.length;
+    $("#clientsHint").hidden = !clients.length;
+    for (const row of [...clientList.children]) {
+      if (clients.some(c => c.id === row.dataset.id)) continue;
+      if (row.contains(document.activeElement)) clientsDialog.querySelector(".close").focus();
+      row.remove();
+    }
+    for (const client of clients) {
+      let row = clientList.querySelector('[data-id="' + client.id + '"]');
+      if (!row) {
+        row = $("#clientTemplate").content.firstElementChild.cloneNode(true);
+        row.dataset.id = client.id;
+        clientList.append(row);
+      }
+      const label = clientLabel(client), state = row.querySelector("span");
+      row.querySelector("strong").textContent = client.host;
+      state.textContent = client.disconnected ? "已断开" : client.active ? "语音使用中" : "已连接";
+      state.classList.toggle("ok", !client.disconnected);
+      const time = new Date(client.since * 1000).toLocaleTimeString("zh-CN", {hour12: false});
+      row.querySelector("small").textContent = label + " · " + time + " 接入" + (client.supportsAuto ? "" : " · 需重连以启用自动语音");
+      const toggle = row.querySelector(".outline"), remove = row.querySelector(".destructive");
+      toggle.textContent = client.disconnected ? "恢复" : "断开";
+      for (const button of [toggle, remove]) button.setAttribute("aria-label", button.textContent + " " + client.host + " " + label);
+      toggle.onclick = () => updateClient(client, client.disconnected ? "resume" : "disconnect");
+      remove.onclick = () => confirmDelete(client);
+    }
+  }
+
   function renderAgent() {
     const info = app.state.agent;
     if (!info) return;
     const enabled = !!info.voice;
-    const mcp = $("#mcpStatus");
-    mcp.textContent = !app.connected ? "服务中断" : info.clientCount == null ? "请重启服务" :
-      info.clientCount ? "已连接 · " + info.clientCount : "等待连接";
+    const mcp = $("#mcpStatus"), clients = info.clients || [];
+    $("#manageClients").disabled = !app.connected || !info.clients;
+    mcp.textContent = !app.connected ? "服务中断" : !info.clients ? "请重启服务" :
+      info.clientCount ? "已连接 · " + info.clientCount : clients.length ? "已断开 · " + clients.length : "等待连接";
     mcp.classList.toggle("ok", app.connected && !!info.clientCount);
+    const hosts = new Map();
+    for (const client of clients) {
+      if (!client.disconnected) hosts.set(client.host, (hosts.get(client.host) || 0) + 1);
+    }
+    $("#clientHosts").textContent = app.connected ?
+      [...hosts].map(([name, count]) => count > 1 ? name + " × " + count : name).join("、") : "";
+    if (clientsDialog.open) renderClients(clients);
     $("#agentGrant").textContent = !app.connected ? "—" : enabled ? "已授权 · " + (voices.get(info.voice)?.name || info.voice) : "未授权";
     $("#agentModel").textContent = app.catalog[app.state.active]?.name || "选择模型";
     $("#agentStatus").textContent = app.connected ? agentStates[info.status] || "暂无任务" : "—";

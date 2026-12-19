@@ -96,7 +96,7 @@
           <p id="autoHint" aria-live="polite"></p>
           <p id="autoReconnect" role="status" hidden></p>
         </div>
-        <p><span id="playHint">播放时请保持本页打开。</span>授权适用于本机所有 Agent，关闭授权或重启服务即可撤销。</p>
+        <p><span id="playHint">播放时请保持本页打开。</span>授权适用于本机已连接的 Agent，关闭授权或重启服务即可撤销。</p>
         <p id="noVoices" hidden>请先到<a href="#studio">语音室</a>克隆音色。</p>
         <div class="confirm-actions">
           <button type="button" id="disableAgent" hidden class="outline">关闭授权</button>
@@ -105,7 +105,11 @@
       </section>
       <section class="card connection" aria-labelledby="statusTitle">
         <h2 id="statusTitle">连接状态</h2>
-        <div class="row">MCP 客户端<strong id="mcpStatus" role="status">正在检查</strong></div>
+        <button id="manageClients" class="row" aria-haspopup="dialog" aria-controls="clientsDialog" disabled>
+          <span>MCP 客户端<small id="clientHosts"></small></span>
+          <strong id="mcpStatus" role="status">正在检查</strong>
+          <span>管理</span>
+        </button>
         <div class="row">语音授权<strong id="agentGrant"></strong></div>
         <div class="row">播放页面<strong id="receiver"></strong></div>
         <div class="row">当前模型<a href="#library" id="agentModel">选择模型</a></div>
@@ -290,6 +294,27 @@
     </div>
   </form>
 </dialog>
+<dialog id="clientsDialog" class="settings" aria-labelledby="clientsTitle">
+  <div class="row">
+    <h2 id="clientsTitle">宿主连接</h2>
+    <button class="close" aria-label="关闭宿主连接"><svg aria-hidden="true"><use href="#close"/></svg></button>
+  </div>
+  <p>同一宿主可以有多条 MCP 连接，操作只影响选中的一条。</p>
+  <ul id="clientList"></ul>
+  <p id="clientsEmpty" hidden>暂无连接。在宿主中启用 MCP 后，连接会自动出现在这里。</p>
+  <p id="clientsHint">断开后可在这里恢复。删除后需在宿主中重新连接 MCP，原有配置会保留。</p>
+  <p id="clientNotice" role="status"></p>
+</dialog>
+<template id="clientTemplate">
+  <li>
+    <div class="client-info">
+      <strong></strong><span></span>
+      <small></small>
+    </div>
+    <button class="outline"></button>
+    <button class="destructive">删除</button>
+  </li>
+</template>
 <dialog id="confirmDialog" aria-labelledby="confirmTitle" aria-describedby="confirmMessage">
   <h2 id="confirmTitle"></h2>
   <p id="confirmMessage"></p>
@@ -325,6 +350,8 @@
   <h3>让 Agent 开口</h3>
   <p>在「Agent 连接」复制 MCP 配置，接入宿主后选择音色、回复方式和自动语音频率，点「允许本次使用」。默认边生成边播，顶部可切换下一条回复方式。切换板块会继续播放，刷新后点「在此页播放」恢复接收。关闭授权会停止当前任务，已返回的文件会保留。</p>
   <p>普通对话由 Agent 主动提交一句口语，语音室再按频率选择是否开口。每个 MCP 连接分别计次，只统计已提交且可朗读的普通回复。明确要求朗读时直接发，要求安静时跳过。若 Agent 没有主动调用，先重新连接 MCP，再从「MCP 连接配置」选择「自动语音规则」，复制给 Agent。</p>
+  <h3>管理宿主连接</h3>
+  <p>在「连接状态」点「管理」，按宿主名和 MCP 进程号区分连接。断开会停止该连接的语音，恢复后可继续使用。删除还会移除这条记录，需在宿主重新连接 MCP 才能再次接入。两种操作都保留宿主配置和已有文件。</p>
   <h3>试听与保存</h3>
   <p>拖动波形可定位。试听会降低较响片段的音量，下载的 WAV 保持原始音量。刷新页面会清除新生成的结果。</p>
   <h3>怎么看耗时</h3>

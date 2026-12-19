@@ -60,7 +60,12 @@ nav a[aria-current] { border-color: currentColor }
 .connection .row { flex: 1; min-height: 42px; font-size: 14px; color: var(--muted) }
 .connection .row + .row { border-top: 1px solid #eceeef }
 .connection strong { overflow-wrap: anywhere; text-align: right; color: var(--ink); font-weight: 550 }
-#mcpStatus { display: inline-flex; align-items: center; gap: 7px }
+#manageClients { min-height: 56px; text-align: left; border-radius: 0 }
+#manageClients > span:first-child { min-width: 0; flex: 1 }
+#clientHosts { display: block; color: var(--ink); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+#manageClients > span:last-child { color: #10685d; font-weight: 600; text-decoration: underline; text-underline-offset: 4px }
+#manageClients:hover:enabled > span:last-child { color: #004238 }
+#mcpStatus { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap }
 #mcpStatus.ok, #agentModel, #noVoices a { color: #10685d; text-underline-offset: 4px }
 #agentModel { font-weight: 600 }
 .replies .row label { margin: 0 0 0 auto; color: var(--muted); font-weight: 400; white-space: nowrap }
@@ -214,6 +219,16 @@ dialog::backdrop { background: #1a222960 }
 dialog h3 { margin: 19px 0 6px; font-size: 16px }
 dialog p { color: #50595e; line-height: 1.8; font-size: 14px }
 dialog.settings { width: min(510px,92vw); max-width: none; max-height: 92dvh }
+#clientsDialog { width: min(580px,92vw) }
+#clientList { margin: 0 0 14px; padding: 0; list-style: none }
+#clientList li { display: flex; align-items: center; gap: 16px; padding: 16px 0; border-top: 1px solid var(--line) }
+#clientList li:last-child { border-bottom: 1px solid var(--line) }
+.client-info { flex: 1; min-width: 0; overflow-wrap: anywhere }
+.client-info span { margin-left: 10px; font-size: 13px; white-space: nowrap; color: var(--muted) }
+.client-info .ok, #clientNotice { color: #10685d }
+.client-info small { display: block; margin-top: 3px; color: var(--muted); font-size: 13px }
+#clientsHint { font-size: 13px }
+#clientNotice:not(:empty) { margin-top: 10px }
 .settings .row + p { margin: 8px 0 18px }
 .settings label { display: block; font-weight: 600; font-size: 14px; margin: 15px 0 6px }
 .settings label span, #proxyHint { font-size: 12px; font-weight: 400; color: var(--muted) }
@@ -234,7 +249,7 @@ dialog.settings { width: min(510px,92vw); max-width: none; max-height: 92dvh }
 #preview { width: 100%; height: 42px; margin-top: 8px }
 #proxyHint { margin: 6px 0 12px }
 #proxyStatus:not(:empty) { margin-top: 12px; color: #10685d }
-#proxyStatus.error { color: #a6331c }
+#proxyStatus.error, #clientNotice.error { color: #a6331c }
 .library-heading { margin-bottom: 6px }
 #libraryTitle { gap: 8px; flex-wrap: wrap }
 #installed { font-weight: 400; margin-left: 6px }
@@ -444,6 +459,8 @@ progress::-webkit-progress-value { background: #228477; border-radius: 4px }
   #reference { font-size: 11px }
   .settings label span { display: block; margin: 2px 0 0 }
   dialog.settings { padding: 18px }
+  #clientList li { flex-wrap: wrap; gap: 8px 16px; justify-content: flex-end; padding: 12px 0 }
+  .client-info { flex-basis: 100% }
   .identity .select-wrap { flex: 1; min-width: 68px }
   .play { width: 39px; height: 39px }
   .track-head { margin: 10px 0 }

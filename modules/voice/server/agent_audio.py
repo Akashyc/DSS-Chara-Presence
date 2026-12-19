@@ -1,6 +1,8 @@
 """Route each Agent reply to the authorized studio player, WAV output, or both."""
+import json
 import queue
 import random
+import re
 import threading
 import time
 import uuid
@@ -18,6 +20,9 @@ CLIENT_TTL = 12
 class Client:
     seen: float
     supports_auto: bool
+    host: str
+    pid: int | None
+    since: float = field(default_factory=time.time)
     count: int = 0
 
 
@@ -41,7 +46,7 @@ class Job:
 
 
 class AgentAudio:
-    def __init__(self):
+    def __init__(self, restrictions_path=None):
         self.lock = threading.Lock()
         self.voice = None
         self.reply_mode = "speak"
@@ -49,18 +54,63 @@ class AgentAudio:
         self.job = None
         self.player = None
         self.clients = {}
+        self.restrictions_path = restrictions_path
+        self.restrictions = {}
+        if restrictions_path and restrictions_path.exists():
+            if restrictions_path.resolve() != restrictions_path:
+                raise ValueError("请使用项目内的 MCP 连接设置文件。")
+            rules = json.loads(restrictions_path.read_text(encoding="utf-8"))
+            if not isinstance(rules, dict) or not all(
+                    re.fullmatch("[0-9a-f]{64}", key) and state in ("disconnect", "delete")
+                    for key, state in rules.items()):
+                raise ValueError("请检查 MCP 连接设置文件。")
+            self.restrictions = rules
 
-    def connection(self, owner, active, supports_auto=False):
+    def connection(self, owner, active, supports_auto=False, identify=None):
         with self.lock:
-            if active:
-                now = time.monotonic()
-                client = self.clients.get(owner)
-                if client and client.seen >= now - CLIENT_TTL:
-                    client.seen = now
-                else:
-                    self.clients[owner] = Client(now, supports_auto)
-            else:
+            if not active:
                 self.clients.pop(owner, None)
+                return True
+            if self.restrictions.get(owner) == "delete":
+                return False
+            now = time.monotonic()
+            client = self.clients.get(owner)
+            if client and client.seen >= now - CLIENT_TTL:
+                client.seen = now
+            else:
+                host, pid = identify() if identify else ("未知宿主", None)
+                self.clients[owner] = Client(now, supports_auto, host, pid)
+            return owner not in self.restrictions
+
+    def manage(self, data):
+        owner, action = data.get("id"), data.get("action")
+        with self.lock:
+            client = self.clients.get(owner) if isinstance(owner, str) else None
+            if not client or client.seen < time.monotonic() - CLIENT_TTL:
+                raise voices.InvalidInput("该连接已离线，请查看最新列表。")
+            rules = self.restrictions.copy()
+            if action == "resume" and owner in rules:
+                del rules[owner]
+            elif action == "disconnect" and owner not in rules:
+                rules[owner] = action
+            elif action == "delete" and data.get("confirm") is True:
+                rules[owner] = action
+            else:
+                raise voices.InvalidInput("请检查当前连接状态和操作。")
+            # Persist only blocked bridge digests. A fresh stdio session has a different ID.
+            path = self.restrictions_path
+            if path:
+                temp = path.with_suffix(".new")
+                if path.resolve() != path or temp.resolve() != temp:
+                    raise OSError("请使用项目内的 MCP 连接设置文件。")
+                temp.write_text(json.dumps(rules), encoding="utf-8")
+                temp.replace(path)
+            self.restrictions = rules
+            client.count = 0
+            if action == "delete":
+                del self.clients[owner]
+            if action != "resume" and self.job and self.job.owner == owner:
+                self.job.cancel()
 
     def settings(self, data):
         voice = data.get("voice")
@@ -133,11 +183,21 @@ class AgentAudio:
             job = self.job
             if job and owner is not None and owner != job.owner:
                 job = None
-            return {"voice": self.voice, "replyMode": self.reply_mode, "autoReply": self.auto_reply,
-                    "connected": self.player is not None,
-                    "clientCount": len(self.clients),
-                    "autoClientCount": sum(c.supports_auto for c in self.clients.values()),
-                    "status": job.status if job else "idle", "mode": job.mode if job else None}
+            connected = self.clients.keys() - self.restrictions.keys()
+            result = {"voice": self.voice, "replyMode": self.reply_mode, "autoReply": self.auto_reply,
+                      "connected": self.player is not None, "clientCount": len(connected),
+                      "autoClientCount": sum(self.clients[key].supports_auto for key in connected),
+                      "status": job.status if job else "idle", "mode": job.mode if job else None}
+            if owner is None:
+                result["clients"] = [
+                    {"id": key, "host": c.host, "pid": c.pid, "since": c.since,
+                     "disconnected": key not in connected, "supportsAuto": c.supports_auto,
+                     "active": bool(job and job.owner == key and job.status in ("accepted", "generating", "playing", "paused"))}
+                    for key, c in self.clients.items()]
+            elif owner in connected:
+                result["connection"] = {"host": self.clients[owner].host, "pid": self.clients[owner].pid,
+                                        "id": owner[:8]}
+            return result
 
     def cancel(self, owner=None):
         with self.lock:
@@ -160,7 +220,12 @@ class AgentAudio:
 
     def begin(self, owner, action, model, text, scene=None):
         with self.lock:
-            if action == "auto" and (not self.voice or owner not in self.clients or self.auto_reply["mode"] == "off"
+            # Management may have revoked this bridge while the model was being checked.
+            if owner not in self.clients or owner in self.restrictions:
+                if action == "auto":
+                    return None, None
+                raise voices.InvalidInput("此 MCP 连接已停用，请在「Agent 连接」中查看。")
+            if action == "auto" and (not self.voice or self.auto_reply["mode"] == "off"
                                      or (self.reply_mode != "message" and not self.player)):
                 return None, None
             if not self.voice:

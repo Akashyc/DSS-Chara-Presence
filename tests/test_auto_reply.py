@@ -1,11 +1,48 @@
 """Exercise reply selection without loading a model or reading a real voice."""
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from modules.voice.server import agent_audio
 
 
 class AutoReplyTest(unittest.TestCase):
+    def test_manage_one_bridge_across_heartbeats_and_restart(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder).resolve() / "mcp-connections.json"
+            studio = agent_audio.AgentAudio(path)
+            first, other, fresh = "a" * 64, "b" * 64, "c" * 64
+            studio.connection(first, True, True, lambda: ("Codex", 101))
+            studio.connection(other, True, True, lambda: ("Codex", 102))
+            self.assertEqual([c["pid"] for c in studio.info()["clients"]], [101, 102])
+            self.assertNotIn("clients", studio.info(other))
+            studio.voice = "demo"
+            studio.reply_mode = "message"
+            studio.job = agent_audio.Job(other, "message", None)
+            studio.manage({"id": first, "action": "disconnect"})
+            self.assertFalse(studio.job.stop.is_set())
+            self.assertFalse(studio.connection(first, True))
+            self.assertEqual(studio.info()["autoClientCount"], 1)
+            self.assertTrue(studio.info()["clients"][0]["disconnected"])
+            self.assertIsNone(studio.begin(first, "auto", "breeze-q4", "早安。", "chat")[0])
+            with self.assertRaises(agent_audio.voices.InvalidInput):
+                studio.begin(first, "reply", "breeze-q4", "早安。")
+            studio.manage({"id": first, "action": "resume"})
+            self.assertEqual(studio.info()["clientCount"], 2)
+            self.assertEqual(studio.info()["voice"], "demo")
+            with self.assertRaises(agent_audio.voices.InvalidInput):
+                studio.manage({"id": other, "action": "delete"})
+            studio.manage({"id": other, "action": "delete", "confirm": True})
+            self.assertTrue(studio.job.stop.is_set())
+            self.assertFalse(studio.connection(other, True))
+            self.assertEqual([c["id"] for c in studio.info()["clients"]], [first])
+            self.assertNotIn("Codex", path.read_text())
+            studio = agent_audio.AgentAudio(path)
+            self.assertFalse(studio.connection(other, True))
+            self.assertTrue(studio.connection(fresh, True))
+            self.assertEqual(studio.info()["clientCount"], 1)
+
     @patch.object(agent_audio.voices, "reference", return_value=None)
     def test_frequency_and_explicit_requests(self, _reference):
         studio = agent_audio.AgentAudio()
