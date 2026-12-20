@@ -25,5 +25,11 @@ Powered by KittenML
 This Stellon Labs Model is licensed under the Stellon Labs Community License, Copyright ©  Stellon Labs Inc. All Rights Reserved
 See licenses/Kitten-TTS-2.txt and https://huggingface.co/KittenML/kitten-tts-2
 
+Built with Fish Audio. Optional Drama 3 W4A8 weights and the Drama 3 Studio
+runtime are downloaded separately. See the license and notices in the runtime.
+https://huggingface.co/fishaudio/drama-3/blob/main/LICENSE
+https://huggingface.co/PedroMarinhoDev/Drama-3-ComfyUI
+https://github.com/nkxx188/Drama3-Studio/releases/tag/v1.5.2
+
 Model weights are downloaded separately. The 大肥鱼 edition includes one reference
 recording and its transcript for local non-commercial testing.

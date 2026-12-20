@@ -2,10 +2,13 @@
 from pathlib import Path
 from typing import NamedTuple
 
-from ..config import CACHE, MODELS_DIR
+from ..config import CACHE, MODELS_DIR, PROJECT
 
 FOLDER = MODELS_DIR / "breeze"
 KITTEN = MODELS_DIR / "kitten-tts-2"
+DRAMA = MODELS_DIR / "drama-3-w4a8"
+DRAMA_ENV = PROJECT / ".runtime/drama3-v1.5.2"
+DRAMA_PYTHON = DRAMA_ENV / "runtime/python/python.exe"
 HUB = MODELS_DIR / "hf" / "hub"
 DECODER = HUB / "models--ResembleAI--chatterbox-turbo"
 DECODER_REV = "749d1c1a46eb10492095d68fbcf55691ccf137cd"
@@ -18,6 +21,35 @@ class Asset(NamedTuple):
     size: int
     sha256: str
     url: str
+
+
+# Drama3 Studio v1.5.2, model-download-catalog.json and release-parts.json.
+DRAMA_URL = "https://huggingface.co/fishaudio/drama-3/resolve/e0a9218aa48888270f06ef1ed9ea67622c0e17d2/"
+DRAMA_RELEASE = "https://github.com/nkxx188/Drama3-Studio/releases/download/v1.5.2/"
+DRAMA_FILES = [
+    Asset(DRAMA / name, size, sha, url + name)
+    for name, size, sha, url in (
+        ("drama3_w4a8experts_bf16.safetensors", 24603565376,
+         "18fea6b8194f03c639098c93db5e4fc886e190e6b08e6eb69f9501f9703d7274",
+         "https://huggingface.co/PedroMarinhoDev/Drama-3-ComfyUI/resolve/9063c072019aa578895e51adb5489c6cd2c834b0/"),
+        ("codec.pth", 1871099728, "74fc41c5a7151c6f350af8bd7e5d6e3accfcc7f3dfbfac23afd35af07052bb2f", DRAMA_URL),
+        ("config.json", 5535, "4b13a31b504cf54181f52df5bbb27604f5cc4b77b6e90a12ab85d62e0d70b693", DRAMA_URL),
+        ("tokenizer.json", 20791070, "0e9b9db76b2f0389b04b6ef057a2ac3b89100b7e96f2dd7034d19580a09654d6", DRAMA_URL),
+        ("control-head.safetensors", 4240, "42f78f0f377f0e6d29f0a2efe2d2e7c1a6d72f7326bd4345921a672182d29f53",
+         "https://raw.githubusercontent.com/nkxx188/Drama3-Studio/v1.5.2/src/drama_low_vram/data/"),
+    )
+]
+DRAMA_PARTS = [
+    Asset(CACHE / "drama3" / name, size, sha, DRAMA_RELEASE + name)
+    for name, size, sha in (
+        ("Drama3-Studio-v1.5.2-Windows-NVIDIA.zip.001", 1992294400,
+         "5cc58c0c923952d4506fcead0d5eb0fe2ba4e9837b6622c3d26ed63bf9dab916"),
+        ("Drama3-Studio-v1.5.2-Windows-NVIDIA.zip.002", 1992294400,
+         "75ed67874a5955a1403f76d32e1464f6521e6be3741e0504c0feb6a27ea039ea"),
+        ("Drama3-Studio-v1.5.2-Windows-NVIDIA.zip.003", 1576403424,
+         "08bffed32369159d1f2d31f0a991a2e197e0e321e5498f31aaef02ccbbcd3959"),
+    )
+]
 
 
 RELEASE = "breeze-tts-2-v0.1.7-windows-x64-vulkan"
@@ -100,6 +132,8 @@ CATALOG = {
                          8, "高精度音质参照，适合细听音色和气息。"),
     "kitten": Model("KittenTTS 2", "适合没有独显或希望把显卡留给其他程序的电脑。",
                     "8 线程 CPU · 16 GB 内存 · 无需独显", KITTEN_FILES),
+    "drama3-w4a8": Model("Drama 3 W4A8", "角色配音，可在台词中加入 [laughs] 或 [sighs]。首次另装 5.56 GB 运行库。",
+                         "Windows x64 · 32 GB 内存 · NVIDIA RTX 8 GB 显存", DRAMA_FILES, True),
     "breeze-q8-dd4": breeze("Q8_0-dd4", 3401072320, "5248f348388cb7fd904a8bde3e65383a0fbc562d2fe48d7c375cf17372d3751b",
                             5, "使用 4 位深度解码器，适合对比 Q8_0 的短句速度。"),
     "breeze-q8-dd2": breeze("Q8_0-dd2", 3322429120, "c43155fdd783e459f84c78b88f6cd91e833cf8b54649f289de7825139ee2d1c9",

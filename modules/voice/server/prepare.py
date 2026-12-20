@@ -2,6 +2,7 @@
 import hashlib
 import http.client
 import ipaddress
+import json
 import os
 import re
 import shutil
@@ -18,7 +19,8 @@ from functools import lru_cache
 from pathlib import Path
 
 from ..config import CACHE, KITTEN_ENV, MODELS_DIR, PORTABLE, PROJECT, SETTINGS
-from .catalog import ARCHIVE, CATALOG, DECODER, DECODER_REV, KITTEN_WHEELS, LIBRARY, RELEASE
+from .catalog import (ARCHIVE, CATALOG, DECODER, DECODER_REV, DRAMA, DRAMA_ENV, DRAMA_FILES,
+                      DRAMA_PARTS, DRAMA_PYTHON, KITTEN_WHEELS, LIBRARY, RELEASE)
 
 PROXY_FILE = SETTINGS / "download-proxy.txt"
 UV_EXE_HASH = "36d6a6f3f23f538a97159440df12708d52759a2725080fba6799436688edb17e"
@@ -83,6 +85,37 @@ def partial_path(asset):
     return asset.path.with_name(asset.path.name + ".dss-part")
 
 
+def ensure_drama_index():
+    weight = DRAMA_FILES[0]
+    path = DRAMA / "shared-model.json"
+    check_location(path)
+    entry = {"format": "drama3-packed-shared-v1", "model": weight.path.name,
+             "size": weight.size, "sha256": weight.sha256, "quantization": "w4a8",
+             "precision": "w4a8-codebook-experts/bf16"}
+    if not path.exists():
+        with path.open("x", encoding="utf-8") as stream:
+            json.dump(entry, stream)
+    try:
+        actual = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError:
+        actual = None
+    if not isinstance(actual, dict) or any(actual.get(k) != v for k, v in entry.items()):
+        raise InstallError("Drama 3 的 shared-model.json 与 W4A8 文件不匹配，请检查模型目录。")
+
+
+def drama_ready(root=DRAMA_ENV):
+    check_location(root, PROJECT / ".runtime")
+    if not root.exists():
+        return False
+    for name in (DRAMA_PYTHON.relative_to(DRAMA_ENV), "tools/windows_launcher.py",
+                 "src/drama_low_vram/engine.py", "vendor/fish-speech/fish_speech/models/text2semantic/fish_omni/generate.py"):
+        path = root / name
+        check_location(path, root)
+        if not path.is_file():
+            raise InstallError("Drama 3 运行库不完整，请检查 .runtime 下的 drama3-v1.5.2 目录。")
+    return True
+
+
 def needs_kitten_runtime():
     if not PORTABLE:
         return False
@@ -94,10 +127,14 @@ def file_state(key):
     files = CATALOG[key].files
     missing = [f for f in files if not present(f)]
     total = sum(f.size for f in files)
-    if key != "kitten" and not present(LIBRARY):
+    if key.startswith("breeze-") and not present(LIBRARY):
         missing.append(ARCHIVE)
         total += ARCHIVE.size
     if not missing:
+        if key == "drama3-w4a8":
+            ensure_drama_index()
+            if not drama_ready():
+                return {"status": "runtime", "runtimeOnly": True, "detail": "模型文件已齐，还需安装 Drama 3 运行库。"}
         if key == "kitten":
             ensure_decoder_index()
             if needs_kitten_runtime():
@@ -336,6 +373,35 @@ def install_kitten(client, proxy):
         stage.rename(KITTEN_ENV)
 
 
+def install_drama(client, progress):
+    # The Windows release is a single ZIP split into three consecutive byte ranges.
+    done = 0
+    for asset in DRAMA_PARTS:
+        check_running()
+        if not present(asset, CACHE):
+            fetch(client, asset, lambda count, *args, **kw: progress(done + count, *args, **kw), CACHE)
+            publish(asset)
+        done += asset.size
+        progress(done)
+    progress(done, checking=True)
+    with tempfile.TemporaryDirectory(dir=DRAMA_ENV.parent, prefix=".drama-") as temp:
+        stage = Path(temp)
+        with tempfile.TemporaryFile(dir=stage) as combined:
+            for asset in DRAMA_PARTS:
+                check_running()
+                with asset.path.open("rb") as part:
+                    shutil.copyfileobj(part, combined, 4 * 1024 * 1024)
+            with zipfile.ZipFile(combined) as archive:
+                for item in archive.infolist():
+                    check_running()
+                    archive.extract(item, stage)
+        check_running()
+        runtime = stage / "Drama3 Windows NVIDIA"
+        if not drama_ready(runtime):
+            raise InstallError("Drama 3 运行库安装未完成。")
+        runtime.rename(DRAMA_ENV)
+
+
 def install(key):
     proxy = saved_proxy()
     client = download_client(proxy)
@@ -362,7 +428,12 @@ def install(key):
                            "done": completed + count, "total": total,
                            "speed": round(transferred / max(.01, time.monotonic() - started))}
 
-    if key != "kitten" and not present(LIBRARY):
+    if key == "drama3-w4a8" and not drama_ready():
+        total += sum(part.size for part in DRAMA_PARTS)
+        progress(0)
+        install_drama(client, progress)
+        completed += sum(part.size for part in DRAMA_PARTS)
+    if key.startswith("breeze-") and not present(LIBRARY):
         total += ARCHIVE.size
         progress(0)
         install_runtime(client, progress)
@@ -383,10 +454,12 @@ def install(key):
 def stop_transfer(key, cancel):
     if cancel:
         files = [] if states[key].get("runtimeOnly") else CATALOG[key].files
-        wheels = KITTEN_WHEELS if PORTABLE and key == "kitten" else []
-        for asset in files + wheels:
+        dependencies = KITTEN_WHEELS if PORTABLE and key == "kitten" else []
+        if key == "drama3-w4a8":
+            dependencies = DRAMA_PARTS
+        for asset in files + dependencies:
             part = partial_path(asset)
-            check_location(part, CACHE if asset in wheels else MODELS_DIR)
+            check_location(part, CACHE if asset in dependencies else MODELS_DIR)
             part.unlink(missing_ok=True)
         scan(key)
     else:
@@ -402,6 +475,7 @@ def transfer(key, action):
                                "runtimeOnly": states[key].get("runtimeOnly", False)}
             else:
                 states[key] = {"status": "queued", "done": states[key].get("done", 0),
+                               "runtimeOnly": states[key].get("runtimeOnly", False),
                                "total": sum(f.size for f in CATALOG[key].files)}
             pending.append(key)
             downloads.notify()

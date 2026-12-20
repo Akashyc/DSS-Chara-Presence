@@ -186,7 +186,7 @@
           </div>
           <a href="#library" id="openLibrary">模型库</a>
         </div>
-        <label id="liveOption" title="Breeze 按音频块播放，Kitten 按自然短句播放"><input type="checkbox" id="stream" checked>边生成边播</label>
+        <label id="liveOption" title="Breeze 按音频块播放，Kitten 和 Drama 3 按句段播放"><input type="checkbox" id="stream" checked>边生成边播</label>
         <div class="tools"><span id="counter">0 / 120</span>
           <button id="clearBtn"><svg aria-hidden="true"><use href="#clear"/></svg>清空</button>
         </div>
@@ -215,11 +215,13 @@
     <p id="libraryStatus" role="status"></p>
     <div class="edition"><h2>常规版</h2></div>
     <div class="card shelf" id="standard"></div>
-    <div class="edition"><h2>实验版</h2><p>适合短对白。连续朗读超过约 45 秒，声音可能逐渐发闷。</p></div>
+    <div class="edition"><h2>实验版</h2><p>Breeze 的 dd 版本适合短对白。连续朗读超过约 45 秒，声音可能逐渐发闷。</p></div>
     <div class="card shelf" id="experimental"></div>
     <p class="foot">Breeze 使用 Vulkan 加速，便携包已含共享运行库。Kitten 的大小已含解码器，便携包首次安装 Kitten 还需联网下载专用依赖。<br>
       <a href="https://github.com/HoppouAI/Breeze-TTS-2.cpp#weights" target="_blank" rel="noreferrer">Breeze-TTS-2.cpp</a> ·
-      <a href="https://github.com/KittenML/KittenTTS" target="_blank" rel="noreferrer">Powered by KittenML</a>
+      <a href="https://github.com/KittenML/KittenTTS" target="_blank" rel="noreferrer">Powered by KittenML</a> ·
+      <a href="https://huggingface.co/fishaudio/drama-3" target="_blank" rel="noreferrer">Built with Fish Audio</a> ·
+      <a href="https://github.com/nkxx188/Drama3-Studio" target="_blank" rel="noreferrer">Drama 3 Studio</a>
     </p>
   </section>
 </main>
@@ -291,7 +293,7 @@
 <dialog id="proxyDialog" class="settings" aria-labelledby="proxyTitle">
   <form id="proxyForm">
     <div class="row"><h2 id="proxyTitle">下载代理</h2><button type="button" class="close" aria-label="关闭下载代理"><svg aria-hidden="true"><use href="#close"/></svg></button></div>
-    <p>用于下载模型、共享运行库和 Kitten 依赖。留空跟随系统和环境变量，录音与台词始终留在本机。</p>
+    <p>用于下载模型、运行库和依赖。留空跟随系统和环境变量，录音与台词始终留在本机。</p>
     <label for="address">HTTP 代理地址</label>
     <input id="address" type="text" maxlength="270" placeholder="例如 http://127.0.0.1:7897" autocomplete="off" spellcheck="false" aria-describedby="proxyHint" autofocus>
     <p id="proxyHint"></p>
@@ -352,10 +354,11 @@
   <p>在「语音室」选音色，切换模型会保留当前音色。点「克隆音色」，导入本人或获授权的录音，核对逐字稿后保存。模型会根据录音和逐字稿合成新台词，无需训练。每份音色单独保存在项目的 data/voices 文件夹下。</p>
   <h3>生成语音</h3>
   <p>选择示例或输入 1 至 120 字，点「生成语音」。每个模型和音色组合的最近一次结果都会在当前页面保留，切回即可重听。</p>
+  <p>Drama 3 W4A8 支持在台词中写入表演提示，例如「[sighs] 差一点就赶上了。」首次生成需要加载模型和编译算子，可能要等几分钟。切换到其他模型可释放显存。</p>
   <h3>下载慢怎么办</h3>
   <p>在模型库打开「下载代理」，留空测试当前线路，或填入其他 HTTP 代理地址对比。测速包含连接耗时，实际下载还会并行读取多个分段。</p>
   <h3>边生成边播</h3>
-  <p>Breeze 收到一小段音频后开播，Kitten 按自然短句播放。合成跟不上时会等下一段。首播是从点击生成到浏览器安排第一段播放的时间，包含载入和缓冲。可暂停、继续或停止。取消勾选后仍可等整段生成再手动播放。</p>
+  <p>Breeze 收到一小段音频后开播，Kitten 和 Drama 3 按句段播放。合成跟不上时会等下一段。首播是从点击生成到浏览器安排第一段播放的时间，包含载入和缓冲。可暂停、继续或停止。取消勾选后仍可等整段生成再手动播放。</p>
   <h3>让 Agent 开口</h3>
   <p>在「Agent 连接」复制 MCP 配置。选择宿主，分别保存音色、语音模型、回复方式和自动语音频率。未单独设置的宿主沿用通用设置。「跟随语音室」使用试听模型，指定模型只影响这个宿主。电脑每次只合成一条语音。</p>
   <p>点一次「允许本次使用」即可授权本机各宿主。顶部的回复方式只切换所选宿主。刷新页面后点「在此页播放」恢复接收。关闭授权或重启服务会停止发声，保留已保存的设置和文件。</p>
@@ -365,7 +368,7 @@
   <h3>试听与保存</h3>
   <p>拖动波形可定位。试听会降低较响片段的音量，下载的 WAV 保持原始音量。刷新页面会清除新生成的结果。</p>
   <h3>怎么看耗时</h3>
-  <p>载入是准备模型的时间。合成耗时包含参考音处理，实时率越低，生成同样时长的语音就越快。Breeze 在每段合成后释放模型，Kitten 在切换前留在内存里复用。</p>
+  <p>载入是准备模型的时间。合成耗时包含参考音处理，实时率越低，生成同样时长的语音就越快。Breeze 在每段合成后释放模型，Kitten 和 Drama 3 在切换前复用。</p>
   <h3>怎么看资源占用</h3>
   <p>「Agent 连接」显示整机 CPU、物理内存、NVIDIA 显卡和显存的使用情况，底部单列试听服务的 CPU 和驻留内存。Breeze 用 CPU 处理文字，优先用显卡生成声音。Kitten 使用 CPU。</p>
 </dialog>

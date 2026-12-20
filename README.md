@@ -1,6 +1,6 @@
 # DSS 众生绘卷 · 语音子模块
 
-这是众生绘卷独立工程的本机 HTML 原型。7 个 Breeze TTS 2 版本和 KittenTTS 2 共用本机音色库，可同时安装多个模型。每次只有一个模型可合成。网页试听和推理在本机完成，无需安装或启动众声。接入 MCP 后，Agent 可以直接在页面开口，也可按需返回 WAV 文件。
+这是众生绘卷独立工程的本机 HTML 原型。7 个 Breeze TTS 2 版本、KittenTTS 2 和 Drama 3 W4A8 共用本机音色库，可同时安装多个模型。每次只有一个模型可合成。网页试听和推理在本机完成，无需安装或启动众声。接入 MCP 后，Agent 可以直接在页面开口，也可按需返回 WAV 文件。
 
 | 板块 | 可以做什么 |
 |---|---|
@@ -114,9 +114,9 @@
 
 ## 选择模型
 
-模型库的常规版和实验版各按文件总大小从小到大排列，下拉框对所有已安装模型按大小排序。以下是单路合成的建议，按 8 线程 CPU、16 GB 系统内存估算。Breeze 优先使用支持 Vulkan 的显卡。建议空闲显存考虑了模型以外的运行开销，和显卡标称总量可能相差很大。具体余量取决于驱动、桌面角色和其他程序。文件大小用十进制 GB，监控容量用 GiB。
+模型库的常规版和实验版各按文件总大小从小到大排列，下拉框对所有已安装模型按大小排序。Breeze 和 Kitten 按 8 线程 CPU、16 GB 系统内存估算。Breeze 优先使用支持 Vulkan 的显卡。Drama 3 需要 NVIDIA 显卡和更多系统内存。具体余量取决于驱动、桌面角色和其他程序。文件大小用十进制 GB，监控容量用 GiB。
 
-| 模型 | 文件大小 | 建议空闲显存 | 适合场景 |
+| 模型 | 文件大小 | 显卡建议 | 适合场景 |
 |---|---:|---:|---|
 | KittenTTS 2 | 2.06 GB | 无需独显 | CPU 合成，含 S3Gen 解码器 |
 | Breeze Q4_K | 2.54 GB | 3.5 GB | 显存有限的常规对白 |
@@ -126,8 +126,17 @@
 | Breeze Q4_K-dd2 | 2.46 GB | 3.5 GB | 实验版，低显存短句 |
 | Breeze Q8_0-dd2 | 3.32 GB | 4.5 GB | 实验版，检查 2 位深度解码器的短句音色 |
 | Breeze Q8_0-dd4 | 3.40 GB | 5 GB | 实验版，比较 4 位深度解码器的速度 |
+| Drama 3 W4A8 | 26.50 GB | NVIDIA RTX 8 GB 起 | 实验版，中文角色配音。建议至少 32 GB 内存，多任务时建议 64 GB |
 
 [上游权重说明](https://github.com/HoppouAI/Breeze-TTS-2.cpp#weights)给出常规版的大致显存用量。上述建议保留了余量，实验版的配置由 DSS 估算。三个 `-dd` 版本额外压缩了深度解码器，上游提示连续生成超过约 45 秒时音色可能逐渐发闷。
+
+### 试听 Drama 3 W4A8
+
+在「模型库 → 实验版」安装并切换。在「语音室」选择已有音色，试读「[sighs] 我还以为，今天一定能赶上呢。」表演提示也计入 120 字。首次加载可能需要几分钟，连续试听会复用模型。按句段返回音频，短句通常整句生成后开播。推理进程把 44.1 kHz 的音频交给语音室转为 24 kHz，网页、下载和 Agent 共用同一份结果。停止流式生成或切换模型会释放推理进程。
+
+8 GB 显卡上，语音室把约 1.4 GiB 的注意力层权重留在内存，计算时逐层传到显卡。RTX 5060 Laptop 实测，约 5 秒的问候首次用时 96 秒，连续换音色用时 45 至 61 秒。三次生成期间推理进程驻留内存最高 27.63 GiB，整机显存最高 7,306 MiB。适合预先配音，实时对话建议继续用 Breeze。语音室的选项与「Agent 连接」中按宿主保存的模型相互独立。
+
+Windows x64 使用独立的 [Drama 3 Studio v1.5.2](https://github.com/nkxx188/Drama3-Studio/releases/tag/v1.5.2) 推理环境。首次还要下载 5.56 GB 分卷到 `.runtime/cache/drama3/`，校验后解压到 `.runtime/drama3-v1.5.2/`。建议预留 45 GB 磁盘空间。无需启动上游网页或安装全局 Python。安装后可以离线生成。语音室只在本机临时处理分段和参考信息，正常结束时清理本次临时目录。
 
 ## 下载与手动安装
 
@@ -140,6 +149,7 @@
 - **手动安装**只在尚未安装完成的模型上显示，列出每个文件的官方直链和本机绝对目录，可以复制路径。按目录放好原文件后点「重新扫描」。扫描会跳过正在下载的模型，其他模型无需重启即可识别。
 - **Breeze** 的 GGUF 放在 `data/models/voice/breeze/`。便携包已含运行库，开发版首次安装还需要 [v0.1.7 Windows x64 Vulkan 压缩包](https://github.com/HoppouAI/Breeze-TTS-2.cpp/releases/download/v0.1.7/breeze-tts-2-v0.1.7-windows-x64-vulkan.zip)，约 73 MB，所有版本共用。手动安装时把包内的 `libbreeze.dll`、`LICENSE`、`THIRD_PARTY_NOTICES.txt` 放在同一目录。
 - **KittenTTS 2** 的主模型、分词器、声纹和许可文件按相对目录放入 `data/models/voice/kitten-tts-2/`。解码器 `s3gen_meanflow.safetensors` 放入 `data/models/voice/hf/hub/models--ResembleAI--chatterbox-turbo/snapshots/749d1c1a46eb10492095d68fbcf55691ccf137cd/`。校验后自动补齐缺失的本地缓存索引。
+- **Drama 3 W4A8** 的权重、解码器、配置、分词器和控制文件按「手动安装」链接放进 `data/models/voice/drama-3-w4a8/`。重新扫描后自动生成 `shared-model.json`。如显示「安装依赖」，点击下载独立运行库。删除模型时保留运行库、下载缓存和本地索引。
 - [catalog.py](modules/voice/server/catalog.py) 统一维护文件名、大小、SHA-256 和下载版本。手动下载和自动下载共用清单。浏览器不能指定任意下载地址或目标路径。
 
 ## 推理与资源
@@ -156,9 +166,11 @@ Breeze 用 8 个 CPU 线程编码文字，优先用 Vulkan 显卡生成声音，
 |---|---|
 | CPU、内存 | 整机 CPU 使用率与逻辑处理器数，物理内存的已用量、总量和占用率。 |
 | GPU、显存 | 第一张可读取的 NVIDIA 显卡（设备 0）的整卡使用率，显存已用量、总量和占用率。已用量扣除驱动预留。显卡驱动无法提供读数时显示「不可用」。 |
-| 试听服务 | 试听服务和 Kitten 推理子进程合计使用的 CPU 占整机的比例，以及合计驻留的内存和占整机物理内存的比例。浏览器和其他程序的占用只计入整机。 |
+| 试听服务 | 试听服务及当前推理子进程合计使用的 CPU 占整机的比例，以及合计驻留的内存和占整机物理内存的比例。浏览器和其他程序的占用只计入整机。 |
 
 ## 模型和许可
+
+Built with Fish Audio。使用 [Drama 3 的 W4A8 第一版社区量化权重](https://huggingface.co/PedroMarinhoDev/Drama-3-ComfyUI/tree/9063c072019aa578895e51adb5489c6cd2c834b0)，遵循 [Fish Audio Community License](https://huggingface.co/fishaudio/drama-3/blob/main/LICENSE)。[Drama 3 Studio](https://github.com/nkxx188/Drama3-Studio/tree/v1.5.2) 及相关依赖按需单独下载，许可和第三方声明保留在运行库目录。
 
 [Breeze-TTS-2.cpp v0.1.7](https://github.com/HoppouAI/Breeze-TTS-2.cpp/releases/tag/v0.1.7) 使用 Windows x64 Vulkan 版，配套 [GGUF 权重](https://huggingface.co/HoppouAI/Breeze-TTS-2.cpp/tree/main)。Breeze 模型及自托管生成的音频适用 [BreezeBlue 研究与非商业许可](https://huggingface.co/BreezeBlue/Breeze-TTS-2/blob/main/LICENSE)，限本地非商业评测使用。
 

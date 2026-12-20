@@ -6,13 +6,18 @@ import wave
 from ..server import voices
 from ..server.catalog import MODELS
 from ..server.voices import InvalidInput
-from . import kitten
+from . import drama, kitten
 
 SAMPLE = "欢迎回来。窗边那本书，还翻在昨天那一页呢。"
 
 
 class Cancelled(Exception):
     pass
+
+
+def release():
+    kitten.release()
+    drama.release()
 
 
 def phrases(text):
@@ -65,6 +70,7 @@ def synthesize(data, emit=None, stop=None):
 
         check()
         if key == "kitten":
+            drama.release()
             loading = elapsed = 0
             for phrase in phrases(text) if emit is not None else [text]:
                 check()
@@ -72,8 +78,11 @@ def synthesize(data, emit=None, stop=None):
                 deliver(samples, rate)
                 loading += load
                 elapsed += duration
-        else:
+        elif key == "drama3-w4a8":
             kitten.release()
+            loading, elapsed = drama.generate(text, path, transcript, deliver, check)
+        else:
+            release()
             from . import breeze
             loading, elapsed = breeze.generate(key, text, path, transcript, deliver)
         check()

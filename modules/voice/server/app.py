@@ -15,7 +15,7 @@ import psutil
 import pynvml as nv
 
 from ..config import AUTO_RULE, MCP_NAME, MODULE, PORT, PROJECT, SETTINGS
-from ..engines import kitten, speech
+from ..engines import drama, kitten, speech
 from ..engines.speech import SAMPLE, synthesize
 from . import agent_audio, prepare, voices
 from .catalog import FOLDER, LIBRARY, MODELS
@@ -71,7 +71,7 @@ def select(key):
         prepare.check_location(temp, SETTINGS)
         temp.write_text(key or "", encoding="ascii")
         temp.replace(selection)
-        kitten.release()
+        speech.release()
         active = key
 
 
@@ -79,7 +79,7 @@ def scan(key):
     global active
     prepare.scan(key)
     if key == active and prepare.states[key]["status"] != "ready":
-        kitten.release()
+        speech.release()
         active = None
 
 
@@ -121,7 +121,8 @@ except (nv.NVMLError, OSError):
 def resources():
     # Each HTTP request has its own thread. Sample both CPU counters over the same interval.
     processes = [psutil.Process()]
-    pid = kitten.pid
+    process = drama.worker
+    pid = process.pid if process and process.poll() is None else kitten.pid
     if pid:
         try:
             processes.append(psutil.Process(pid))
@@ -507,6 +508,8 @@ class Studio(BaseHTTPRequestHandler):
                         select(None)
                     elif key == "kitten":
                         kitten.release()
+                    elif key == "drama3-w4a8":
+                        drama.release()
                     prepare.remove(key)
                 elif data.get("stream") is True:
                     return self.stream_speech(data)
@@ -554,7 +557,7 @@ def main():
         finally:
             agent.cancel()
             prepare.stop()
-            kitten.release()
+            speech.release()
 
 
 if __name__ == "__main__":
