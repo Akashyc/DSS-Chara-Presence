@@ -376,7 +376,8 @@ class Studio(BaseHTTPRequestHandler):
                                 "message": "本页播放器已接收语音回复，将边生成边播放。当前仅在本页播放，无需返回 WAV 文件。"})
                 sent = True
             job.status = "generating"
-            wav, _, _ = synthesize(request, job.player.put if job.player else None, job.stop)
+            wav, _, _ = synthesize(request, job.player.put if job.player else None, job.stop,
+                                   want_wav=job.mode != "speak")
             if job.stop.is_set():
                 raise speech.Cancelled
             if job.player:

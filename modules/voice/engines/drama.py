@@ -1,4 +1,5 @@
 """Keep Drama 3's CUDA dependencies and model in a separate local process."""
+import base64
 import json
 import queue
 import subprocess
@@ -39,7 +40,7 @@ def read_events(pipe, messages):
 
 def generate(text, path, transcript, deliver, check):
     global worker, events
-    import soundfile as sf
+    import numpy as np
     import soxr
     from ..config import CACHE
     from ..server.catalog import DRAMA, DRAMA_ENV, DRAMA_PYTHON
@@ -69,10 +70,10 @@ def generate(text, path, transcript, deliver, check):
                     continue
                 if event == b"ready":
                     ready = time.perf_counter()
-                elif event == b"part":
+                elif event.startswith(b"part "):
                     index += 1
-                    samples, rate = sf.read(Path(temp) / f"take.part-{index:04d}.wav", dtype="float32")
-                    deliver(soxr.resample(samples, rate, 24000), 24000)
+                    samples = np.frombuffer(base64.b64decode(event[5:], validate=True), dtype="<f4")
+                    deliver(soxr.resample(samples, 44100, 24000), 24000)
                 elif event == b"done" and index and ready is not None:
                     return ready - started, time.perf_counter() - ready
                 elif event == b"memory":
@@ -84,6 +85,13 @@ def generate(text, path, transcript, deliver, check):
             raise
 
 
+def stream_part(audio, output):
+    # The pinned workflow calls its writer for each segment, then for the same audio joined.
+    if ".part-" in output.name:
+        samples = audio.detach().cpu().float().numpy().astype("<f4", copy=False)
+        print("DSS:part", base64.b64encode(samples.tobytes()).decode("ascii"), flush=True)
+
+
 def serve():
     # Use the release's cache directories and import paths without starting its web server.
     import os
@@ -93,7 +101,12 @@ def serve():
     os.environ.update(CUDA_MODULE_LOADING="LAZY", CUBLAS_WORKSPACE_CONFIG=":16:8")
     import torch
     from drama_low_vram.engine import DramaEngine, EngineOptions
+    from drama_low_vram import workflows
     from drama_low_vram.workflows import DramaWorkflows, VoiceReference
+
+    # Only this dedicated worker runs the workflow. Do not persist previews, takes or final WAV.
+    workflows.write_wav = stream_part
+    workflows.save_take = lambda *args, **kwargs: None
 
     class StagedProjection(torch.nn.Module):
         """Keep a bias-free attention projection in pinned RAM across codec swaps."""
@@ -132,7 +145,7 @@ def serve():
         report = workflow.run(
             "tts", VoiceReference("", text).transcript(), Path(folder) / "take.wav",
             references=[reference], max_chunk_chars=24, max_new_tokens=448,
-            segment_ready=lambda part: print("DSS:part", flush=True))
+            segment_ready=lambda part: None)
         if report["status"] != "complete":
             raise RuntimeError("Incomplete Drama 3 audio")
         print("DSS:done", flush=True)

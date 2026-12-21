@@ -2,6 +2,7 @@
 import io
 import re
 import wave
+from contextlib import nullcontext
 
 from ..server import voices
 from ..server.catalog import MODELS
@@ -43,7 +44,7 @@ def validate(data):
     return key, text.strip(), voices.reference(data.get("voice", voices.DEFAULT))
 
 
-def synthesize(data, emit=None, stop=None):
+def synthesize(data, emit=None, stop=None, *, want_wav=True):
     key, text, (path, transcript, _) = validate(data)
     import numpy as np
 
@@ -52,9 +53,10 @@ def synthesize(data, emit=None, stop=None):
             raise Cancelled
 
     audible = False
-    buf = io.BytesIO()
-    with wave.open(buf, "wb") as wav:
-        wav.setparams((1, 2, 24000, 0, "NONE", ""))
+    buf = io.BytesIO() if want_wav else None
+    with (wave.open(buf, "wb") if want_wav else nullcontext()) as wav:
+        if wav is not None:
+            wav.setparams((1, 2, 24000, 0, "NONE", ""))
 
         def deliver(samples, rate):
             nonlocal audible
@@ -64,7 +66,8 @@ def synthesize(data, emit=None, stop=None):
                 raise RuntimeError("Invalid audio")
             audible = audible or np.abs(samples).max() >= .0001
             pcm = (np.clip(samples, -1, 1) * 32767).astype("<i2").tobytes()
-            wav.writeframesraw(pcm)
+            if wav is not None:
+                wav.writeframesraw(pcm)
             if emit is not None:
                 emit(pcm)
 
@@ -88,4 +91,4 @@ def synthesize(data, emit=None, stop=None):
         check()
         if not audible:
             raise RuntimeError("Empty audio")
-    return buf.getvalue(), round(loading, 4), round(elapsed, 4)
+    return (buf.getvalue() if want_wav else None), round(loading, 4), round(elapsed, 4)
