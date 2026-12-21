@@ -1,4 +1,3 @@
-import atexit
 import base64
 import hashlib
 import json
@@ -12,12 +11,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import quote
 
 import psutil
-import pynvml as nv
 
 from ..config import AUTO_RULE, MCP_NAME, MODULE, PORT, PROJECT, SETTINGS
 from ..engines import drama, kitten, music, speech
 from ..engines.speech import SAMPLE, synthesize
-from . import agent_audio, prepare, voices
+from . import agent_audio, prepare, resources, voices
+from .tasks import Job, TaskQueue
 from .catalog import CATALOG, FOLDER, LIBRARY, MODELS
 from .voices import InvalidInput, sample_path
 
@@ -39,7 +38,8 @@ for script in ("app.js", "studio.js", "music.js", "library.js", "agent.js", "str
 
 busy = threading.Lock()
 agent = agent_audio.AgentAudio(SETTINGS / "mcp-connections.json")
-web_job = None
+models_lock = threading.Lock()
+tasks = TaskQueue()
 selection = SETTINGS / "active-model.txt"
 active = None
 
@@ -71,7 +71,8 @@ def select(key):
         prepare.check_location(temp, SETTINGS)
         temp.write_text(key or "", encoding="ascii")
         temp.replace(selection)
-        speech.release()
+        if not tasks.uses():
+            speech.release()
         active = key
 
 
@@ -79,7 +80,8 @@ def scan(key):
     global active
     prepare.scan(key)
     if key == active and prepare.states[key]["status"] != "ready":
-        speech.release()
+        if not tasks.uses():
+            speech.release()
         active = None
 
 
@@ -103,75 +105,12 @@ def library():
     catalog = prepare.catalog_info()
     for key, info in catalog.items():
         info["sample"] = bool(key in MODELS and voices.LEGACY_SAMPLE and has_sample(key, voices.LEGACY_SAMPLE))
-    catalog["yue2"]["warning"] = music_warning()
+    catalog["yue2"]["warning"] = resources.music_warning()
     return {"catalog": catalog, "runtime": {"folder": str(FOLDER), "url": LIBRARY.url,
                                             "bundled": LIBRARY.path.is_file()},
             "state": snapshot(), "autoRule": AUTO_RULE, "mcpName": MCP_NAME,
             "mcp": {"command": sys.executable, "cwd": str(PROJECT), "args": [
                 "-B", "-X", "utf8", str(MODULE / "mcp" / "agent_mcp.py")]}}
-
-
-try:
-    nv.nvmlInit()
-    atexit.register(nv.nvmlShutdown)
-    gpu = nv.nvmlDeviceGetHandleByIndex(0)
-except (nv.NVMLError, OSError):
-    gpu = None
-
-
-def music_warning():
-    if sys.platform != "win32" or sys.maxsize <= 2**32:
-        return "此运行库仅支持 Windows x64。"
-    if gpu is None:
-        return "未检测到 NVIDIA 显卡，请先检查驱动。"
-    try:
-        if nv.nvmlDeviceGetCudaComputeCapability(gpu)[0] < 8:
-            return "当前显卡不支持 YuE2 所需的原生 BF16。"
-        if nv.nvmlDeviceGetMemoryInfo(gpu).total < 7.5 * 2**30:
-            return "当前显存低于建议的 8 GB，生成可能中断。"
-    except nv.NVMLError:
-        return "无法读取显卡规格，请先确认显卡与驱动兼容。"
-    return ""
-
-
-def resources():
-    # Each HTTP request has its own thread. Sample both CPU counters over the same interval.
-    processes = [psutil.Process()]
-    process = music.worker or drama.worker
-    pid = process.pid if process and process.poll() is None else kitten.pid
-    if pid:
-        try:
-            processes.append(psutil.Process(pid))
-        except psutil.Error:
-            pass
-    threads = psutil.cpu_count() or 1
-    for process in processes:
-        try:
-            process.cpu_percent()
-        except psutil.Error:
-            pass
-    cpu = psutil.cpu_percent(interval=.5)
-    load = resident = 0
-    for process in processes:
-        try:
-            load += process.cpu_percent()
-            resident += process.memory_info().rss
-        except psutil.Error:
-            pass  # The selected model can change during this sample.
-    share = round(load / threads, 1)
-    ram = psutil.virtual_memory()
-    result = {"cpu": cpu, "threads": threads, "ram": {"used": ram.total - ram.available, "total": ram.total},
-              "service": {"cpu": share, "ram": resident}, "gpu": None}
-    if gpu is not None:
-        try:
-            # v2 reports driver reservations separately, matching nvidia-smi's memory.used.
-            vram = nv.nvmlDeviceGetMemoryInfo(gpu, version=nv.nvmlMemory_v2)
-            result["gpu"] = {"name": nv.nvmlDeviceGetName(gpu),
-                             "usage": nv.nvmlDeviceGetUtilizationRates(gpu).gpu,
-                             "used": vram.used, "total": vram.total}
-        except nv.NVMLError:
-            pass
-    return result
 
 
 class StudioServer(ThreadingHTTPServer):
@@ -214,73 +153,6 @@ class Studio(BaseHTTPRequestHandler):
     def packet(self, item):
         self.wfile.write(json.dumps(item).encode() + b"\n")
         self.wfile.flush()
-
-    def stream_speech(self, data):
-        global web_job
-        request_id = data.get("id")
-        if not isinstance(request_id, str) or not 1 <= len(request_id) <= 64:
-            raise InvalidInput("缺少本次试听编号。")
-        stop = threading.Event()
-        web_job = request_id, stop
-        started = False
-
-        def send(item):
-            nonlocal started
-            if not started:
-                # HTTP/1.0 closes the stream after the final record. No guessed WAV length.
-                self.start_reply(200, "application/x-ndjson")
-                started = True
-            self.packet(item)
-
-        def emit(pcm):
-            send({"pcm": base64.b64encode(pcm).decode("ascii")})
-
-        try:
-            wav, load, elapsed = synthesize(data, emit, stop)
-            send({"header": base64.b64encode(wav[:44]).decode("ascii"), "load": load, "elapsed": elapsed})
-        except (ConnectionError, speech.Cancelled):
-            if not started:
-                self.reply(409, "试听已停止。")
-        except Exception:
-            if not started:
-                raise
-            try:
-                send({"error": "语音流中断，请重新生成。"})
-            except ConnectionError:
-                pass
-        finally:
-            web_job = None
-
-    def stream_music(self, data):
-        global web_job
-        request_id = data.get("id")
-        if not isinstance(request_id, str) or not 1 <= len(request_id) <= 64:
-            raise InvalidInput("缺少本次生成编号。")
-        request = music.validate(data)
-        stop = threading.Event()
-        web_job = request_id, stop
-
-        def send(item):
-            self.packet({"wav": base64.b64encode(item).decode("ascii")} if isinstance(item, bytes) else item)
-
-        try:
-            self.start_reply(200, "application/x-ndjson")
-            try:
-                send({"stage": "load"})
-                speech.release()
-                music.generate(request, stop, send)
-            except InvalidInput as error:
-                send({"error": str(error)})
-            except speech.Cancelled:
-                send({"error": "已停止生成歌曲。"})
-            except ConnectionError:
-                return
-            except Exception as error:
-                send({"error": f"音乐生成中断（{type(error).__name__}），请检查运行库和磁盘空间。"})
-        except ConnectionError:
-            pass
-        finally:
-            web_job = None
 
     def listen_agent(self):
         try:
@@ -413,7 +285,7 @@ class Studio(BaseHTTPRequestHandler):
             name, mime = FILES[self.path]
             return self.reply(200, (WEB / name).read_bytes(), mime)
         if self.path == "/api/resources":
-            return self.send_json({**resources(), "state": snapshot()})
+            return self.send_json({**resources.usage(), "state": snapshot()})
         if self.path == "/api/models":
             return self.send_json(library())
         if self.path == "/api/example":
@@ -467,10 +339,10 @@ class Studio(BaseHTTPRequestHandler):
         if bridge:
             return self.mcp_call(data, hashlib.sha256(owner.encode("ascii")).hexdigest())
         if self.path == "/api/stop":
-            job = web_job
-            if job and data.get("id") == job[0]:
-                job[1].set()
-            return self.send_json({"stopped": bool(job and job[1].is_set())})
+            job_id = data.get("id")
+            if not isinstance(job_id, str) or not valid_id(job_id):
+                return self.reply(400, "请选择要停止的任务。")
+            return self.send_json({"stopped": tasks.cancel(job_id)})
         if self.path == "/api/agent/listen":
             return self.listen_agent()
         if self.path == "/api/agent/connection":
@@ -534,54 +406,52 @@ class Studio(BaseHTTPRequestHandler):
                 prepare.scan(key)
                 return self.reply(500, "未能清理下载文件，请检查目录权限。")
             return self.send_json(snapshot())
-        if not busy.acquire(blocking=False):
-            return self.reply(409, "当前正在合成或切换模型，请稍后重试。")
         try:
-            if self.path == "/api/rescan":
-                with prepare.downloads:
-                    for model in CATALOG:
-                        if prepare.states[model]["status"] not in prepare.installing:
-                            scan(model)
-            else:
-                if self.path == "/api/speech" and key != active:
-                    return self.reply(409, "当前模型已更改，请确认选择后再生成。")
-                allowed = ("ready", "runtime") if self.path == "/api/delete" else ("ready",)
-                if prepare.states[key]["status"] not in allowed:
-                    return self.reply(409, "请先安装模型或重新扫描本地文件。")
-                scan(key)
-                if prepare.states[key]["status"] not in allowed:
-                    return self.reply(409, "模型文件已更改，请重新扫描。")
-                if self.path == "/api/select":
-                    select(key)
-                elif self.path == "/api/delete":
-                    if data.get("active") != active:
-                        return self.reply(409, "当前模型已更改，请重新确认删除。")
-                    if key == active:
-                        select(None)
-                    elif key == "kitten":
-                        kitten.release()
-                    elif key == "drama3-w4a8":
-                        drama.release()
-                    prepare.remove(key)
-                elif self.path == "/api/music":
-                    return self.stream_music(data)
-                elif data.get("stream") is True:
-                    return self.stream_speech(data)
-                else:
-                    result = synthesize(data)
+            with models_lock:
+                return self.model_call(key, data)
         except InvalidInput as error:
             return self.reply(400, str(error))
         except (OSError, prepare.InstallError) as error:
             return self.reply(500, f"无法访问项目内的模型文件（{type(error).__name__}），请检查文件和权限。")
-        except Exception as error:
-            print("合成失败", type(error).__name__, flush=True)
-            return self.reply(500, f"模型未能生成音频（{type(error).__name__}）。可缩短台词或检查本地模型。")
-        finally:
-            busy.release()
-        if self.path == "/api/speech":
-            self.audio(*result)
+
+    def model_call(self, key, data):
+        if self.path == "/api/rescan":
+            with prepare.downloads:
+                for model in CATALOG:
+                    if prepare.states[model]["status"] not in prepare.installing:
+                        scan(model)
         else:
-            self.send_json(snapshot())
+            if self.path == "/api/speech" and key != active:
+                return self.reply(409, "当前模型已更改，请确认选择后再生成。")
+            allowed = ("ready", "runtime") if self.path == "/api/delete" else ("ready",)
+            if prepare.states[key]["status"] not in allowed:
+                return self.reply(409, "请先安装模型或重新扫描本地文件。")
+            scan(key)
+            if prepare.states[key]["status"] not in allowed:
+                return self.reply(409, "模型文件已更改，请重新扫描。")
+            if self.path == "/api/select":
+                select(key)
+            elif self.path == "/api/delete":
+                if tasks.uses(key):
+                    return self.reply(409, "有任务正在使用这个模型，请等待完成或先取消对应任务。")
+                if data.get("active") != active:
+                    return self.reply(409, "当前模型已更改，请重新确认删除。")
+                if key == active:
+                    select(None)
+                elif key == "kitten":
+                    kitten.release()
+                elif key == "drama3-w4a8":
+                    drama.release()
+                prepare.remove(key)
+            elif self.path == "/api/music":
+                job = Job({"model": key, **music.validate(data)}, "song")
+                return self.send_json({"id": tasks.submit(job).id})
+            else:
+                request = {"model": key, "voice": data.get("voice", voices.DEFAULT),
+                           "text": data.get("text"), "stream": data.get("stream") is True}
+                speech.validate(request)
+                return self.send_json({"id": tasks.submit(Job(request, "preview")).id})
+        self.send_json(snapshot())
 
 
 def main():
@@ -611,6 +481,7 @@ def main():
         finally:
             agent.cancel()
             prepare.stop()
+            tasks.close()
             music.release()
             speech.release()
 

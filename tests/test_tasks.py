@@ -1,0 +1,137 @@
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from modules.voice import config
+from modules.voice.server import resources, tasks
+from modules.voice.server.resources import GiB, Capacity, Budget
+from modules.voice.server.tasks import Job, TaskQueue
+
+
+def voice(text, mode="speak"):
+    return Job({"model": "breeze-q4", "voice": "test", "text": text}, mode)
+
+
+class TasksTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.cache = Path(folder.name)
+        self.enterContext(patch.object(config, "CACHE", self.cache))
+        self.queue = TaskQueue()
+        self.addCleanup(self.queue.close)
+
+    def test_fifo_and_playback(self):
+        started = []
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+
+        def generate(data, emit, stop, *, want_wav):
+            started.append(data["text"])
+            emit(b"ab")
+            gate.wait(3)
+            return None, .1, .2
+
+        self.enterContext(patch.object(tasks.speech, "synthesize", generate))
+        first = self.queue.submit(voice("first"))
+        second = self.queue.submit(voice("second"))
+        self.assertTrue(self.queue.uses("breeze-q4"))
+        with self.queue.changed:
+            self.assertTrue(self.queue.changed.wait_for(lambda: first.pcm, 2))
+        self.assertEqual(started, ["first"])
+        self.queue.playback(first.id, "paused", 1)
+        gate.set()
+        self.assertTrue(second.done.wait(2))
+        self.assertEqual(started, ["first", "second"])
+        self.assertEqual(first.status, "paused")
+        self.assertIs(self.queue.head(), first)
+        self.assertNotIn("second", str(self.queue.snapshot()))
+        self.queue.playback(first.id, "ended", 1)
+        self.assertIs(self.queue.head(), second)
+        self.assertFalse(first.pcm)
+        self.assertFalse(list(self.cache.iterdir()))
+
+    def test_vram_admission(self):
+        budget = Budget()
+        song = Job({"model": "yue2"}, "song")
+        other = voice("next")
+        start = Capacity("gpu", 15 * GiB, 32 * GiB)
+        low = Capacity("gpu", 10 * GiB, 24 * GiB)
+        high = Capacity("gpu", 12 * GiB, 24 * GiB)
+        budget.begin(song, start)
+        self.assertFalse(budget.allows(song, other, high))
+        budget.sample(song, Capacity("gpu", 6 * GiB, 21 * GiB))
+        budget.finish(song)
+        budget.begin(other, start)
+        budget.sample(other, Capacity("gpu", 11 * GiB, 28 * GiB))
+        budget.finish(other)
+        budget.begin(song, Capacity("gpu", 12 * GiB, 28 * GiB))
+        self.assertFalse(budget.allows(song, other, low))  # 7 GiB still to come during decode
+        self.assertFalse(budget.allows(song, other, Capacity(None, 0, 32 * GiB)))
+        self.assertFalse(budget.allows(song, other, Capacity("gpu2", 19 * GiB, 32 * GiB)))
+        budget.begin(song, Capacity("gpu", 16 * GiB, 32 * GiB))
+        self.assertTrue(budget.allows(song, other, high))
+        self.assertFalse(budget.allows(song, other, Capacity("gpu", 12 * GiB, GiB)))
+        self.assertTrue(budget.allows(song, Job({"model": "kitten"}, "preview"), high))
+        budget.block(song.model, other.model)
+        self.assertFalse(budget.allows(song, other, high))
+        budget.blocked.clear()
+        self.queue.budget = budget
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+
+        def generate(request, stop, send, destination):
+            gate.wait(3)
+            destination.write_bytes(b"stereo")
+            send({"score": "C", "load": 1, "elapsed": 2})
+
+        self.enterContext(patch.object(resources, "capacity", return_value=start))
+        self.enterContext(patch.object(tasks.music, "generate", generate))
+        self.enterContext(patch.object(tasks.speech, "synthesize", return_value=(None, .1, .2)))
+        self.queue.submit(song)
+        self.queue.submit(other)
+        self.assertTrue(other.done.wait(2))
+        self.assertFalse(song.done.is_set())
+        gate.set()
+        self.assertTrue(song.done.wait(2))
+        self.assertEqual((song.path.read_bytes(), song.score), (b"stereo", "C"))
+
+    def test_cancel_one(self):
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        self.enterContext(patch.object(resources, "capacity", return_value=Capacity(None, 0, 32 * GiB)))
+        self.enterContext(patch.object(tasks.speech, "synthesize", return_value=(None, .1, .2)))
+
+        def generate(request, stop, send, **kwargs):
+            gate.wait(3)
+            raise tasks.InvalidInput("音乐失败")
+
+        self.enterContext(patch.object(tasks.music, "generate", generate))
+        music = self.queue.submit(Job({"model": "yue2"}, "song"))
+        first = self.queue.submit(voice("first"))
+        last = self.queue.submit(voice("last"))
+        self.assertTrue(self.queue.cancel(first.id))
+        self.assertTrue(first.done.wait(2))
+        self.assertFalse(last.done.is_set())
+        self.assertFalse(music.stop.is_set())
+        gate.set()
+        self.assertTrue(last.done.wait(2))
+        self.assertEqual(music.status, "failed")
+        self.assertFalse(last.stop.is_set())
+
+    def test_session_results(self):
+        self.enterContext(patch.object(tasks.speech, "synthesize", side_effect=[(b"a", 1, 2), (b"b", 2, 3)]))
+        first, second = [self.queue.submit(voice("same", "preview")) for _ in range(2)]
+        self.assertTrue(second.done.wait(2))
+        self.assertNotEqual(first.path, second.path)
+        self.assertEqual(first.path.read_bytes(), b"a")
+        self.assertEqual(second.path.read_bytes(), b"b")
+        self.assertEqual(len(self.queue.snapshot()), 2)
+        saved = self.cache / "saved.wav"
+        saved.write_bytes(b"saved")
+        self.queue.close()
+        self.assertFalse(first.path.exists())
+        self.assertFalse(second.path.exists())
+        self.assertEqual(saved.read_bytes(), b"saved")

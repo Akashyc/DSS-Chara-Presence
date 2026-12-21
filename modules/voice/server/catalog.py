@@ -149,18 +149,19 @@ class Model(NamedTuple):
     files: list[Asset]
     experimental: bool = False
     music: bool = False
+    gpu_gib: float = 0
 
 
 def breeze(variant, size, sha, free_vram, advice):
     name = f"breeze-tts-2-{variant.lower()}.gguf"
     return Model("Breeze " + variant, advice, f"8 线程 CPU · 16 GB 内存 · 空闲显存 {free_vram} GB",
-                 [Asset(FOLDER / name, size, sha, BREEZE_URL + name)], "-dd" in variant)
+                 [Asset(FOLDER / name, size, sha, BREEZE_URL + name)], "-dd" in variant, gpu_gib=free_vram)
 
 
 # Free VRAM includes headroom over the upstream weight estimates. These are not hard limits.
 CATALOG = {
     "yue2": Model("YuE2 · 3B", "在音乐室用歌词和曲风生成歌曲。首次另下载约 2.94 GB 运行库，建议预留 22 GB 磁盘空间。",
-                  "Windows x64 · 建议 32 GB 内存 · NVIDIA RTX 30 系或更新，8 GB 显存起", YUE_FILES, music=True),
+                  "Windows x64 · 建议 32 GB 内存 · NVIDIA RTX 30 系或更新，8 GB 显存起", YUE_FILES, music=True, gpu_gib=8),
     "breeze-q8": breeze("Q8_0", 3568844480, "a02bcc4b69b0601032727f8040c4942149b1b73aa0f69022fe5aaa6a8f0ef879",
                         5, "日常对白首选，兼顾音质和速度。"),
     "breeze-q6": breeze("Q6_K", 3069969664, "0eb51de6cbccd54b1c408198797254ac46b3cbd55ca1174c630eaac6d01064d3",
@@ -172,7 +173,7 @@ CATALOG = {
     "kitten": Model("KittenTTS 2", "适合没有独显或希望把显卡留给其他程序的电脑。",
                     "8 线程 CPU · 16 GB 内存 · 无需独显", KITTEN_FILES),
     "drama3-w4a8": Model("Drama 3 W4A8", "角色配音，可在台词中加入 [laughs] 或 [sighs]。首次另装 5.56 GB 运行库。",
-                         "Windows x64 · 32 GB 内存 · NVIDIA RTX 8 GB 显存", DRAMA_FILES, True),
+                         "Windows x64 · 32 GB 内存 · NVIDIA RTX 8 GB 显存", DRAMA_FILES, True, gpu_gib=8),
     "breeze-q8-dd4": breeze("Q8_0-dd4", 3401072320, "5248f348388cb7fd904a8bde3e65383a0fbc562d2fe48d7c375cf17372d3751b",
                             5, "使用 4 位深度解码器，适合对比 Q8_0 的短句速度。"),
     "breeze-q8-dd2": breeze("Q8_0-dd2", 3322429120, "c43155fdd783e459f84c78b88f6cd91e833cf8b54649f289de7825139ee2d1c9",

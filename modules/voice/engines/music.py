@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 import wave
+from contextlib import nullcontext
 
 worker = None
 
@@ -34,7 +35,7 @@ def release():
         process.wait()
 
 
-def generate(request, stop, send):
+def generate(request, stop, send, *, destination=None):
     global worker
     from ..config import CACHE, MUSIC_DIR, YUE_ENV
     from ..server.prepare import check_location
@@ -45,8 +46,9 @@ def generate(request, stop, send):
     check_location(CACHE, CACHE)
     CACHE.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
-    with tempfile.TemporaryDirectory(dir=CACHE, prefix="song-") as folder:
-        target = Path(folder) / "song.wav"
+    with (tempfile.TemporaryDirectory(dir=CACHE, prefix="song-") if destination is None else nullcontext()) as folder:
+        target = destination if destination is not None else Path(folder) / "song.wav"
+        check_location(target, CACHE)
         events = queue.Queue()
         # On Windows the venv launcher would leave its CUDA child running after cancellation.
         worker = subprocess.Popen(
@@ -75,11 +77,12 @@ def generate(request, stop, send):
                     with wave.open(str(target), "rb") as wav:
                         if (wav.getnchannels(), wav.getframerate(), wav.getsampwidth()) != (2, 48000, 2):
                             raise InvalidInput("音乐文件格式异常，请重新生成。")
-                    with target.open("rb") as stream:
-                        while block := stream.read(192 * 1024):
-                            if stop.is_set():
-                                raise Cancelled
-                            send(block)
+                    if destination is None:
+                        with target.open("rb") as stream:
+                            while block := stream.read(192 * 1024):
+                                if stop.is_set():
+                                    raise Cancelled
+                                send(block)
                     send({**item, "elapsed": time.monotonic() - started})
                     return
                 send(item)
