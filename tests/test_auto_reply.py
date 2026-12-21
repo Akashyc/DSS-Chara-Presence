@@ -8,6 +8,10 @@ from modules.voice.server import agent_audio
 
 
 class AutoReplyTest(unittest.TestCase):
+    def setUp(self):
+        # Exercise profile routing and cancellation without starting inference workers.
+        self.enterContext(patch.object(agent_audio.TaskQueue, "_schedule", return_value=None))
+
     @patch.object(agent_audio.voices, "reference", return_value=None)
     def test_manage_one_bridge_across_heartbeats_and_restart(self, _reference):
         with tempfile.TemporaryDirectory() as folder:
@@ -19,13 +23,13 @@ class AutoReplyTest(unittest.TestCase):
             self.assertEqual([c["pid"] for c in studio.info()["clients"]], [101, 102])
             self.assertNotIn("clients", studio.info(other))
             studio.settings({"voice": "demo", "replyMode": "message"})
-            studio.job = agent_audio.Job(other, "message", None)
+            job = studio.begin(other, "reply", "breeze-q4", "早安。")
             studio.manage({"id": first, "action": "disconnect"})
-            self.assertFalse(studio.job.stop.is_set())
+            self.assertFalse(job.stop.is_set())
             self.assertFalse(studio.connection(first, True))
             self.assertEqual(studio.info()["autoClientCount"], 1)
             self.assertTrue(studio.info()["clients"][0]["disconnected"])
-            self.assertIsNone(studio.begin(first, "auto", "breeze-q4", "早安。", "chat")[0])
+            self.assertIsNone(studio.begin(first, "auto", "breeze-q4", "早安。", "chat"))
             with self.assertRaises(agent_audio.voices.InvalidInput):
                 studio.begin(first, "reply", "breeze-q4", "早安。")
             studio.manage({"id": first, "action": "resume"})
@@ -34,7 +38,7 @@ class AutoReplyTest(unittest.TestCase):
             with self.assertRaises(agent_audio.voices.InvalidInput):
                 studio.manage({"id": other, "action": "delete"})
             studio.manage({"id": other, "action": "delete", "confirm": True})
-            self.assertTrue(studio.job.stop.is_set())
+            self.assertTrue(job.stop.is_set())
             self.assertFalse(studio.connection(other, True))
             self.assertEqual([c["id"] for c in studio.info()["clients"]], [first])
             self.assertNotIn("Codex", path.read_text())
@@ -44,7 +48,7 @@ class AutoReplyTest(unittest.TestCase):
             self.assertEqual(studio.info()["clientCount"], 1)
 
     @patch.object(agent_audio.voices, "reference", return_value=None)
-    def test_profiles_persist_without_authorization_and_isolate_shared_chats(self, _reference):
+    def test_saved_profiles_ready(self, _reference):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder).resolve() / "mcp-connections.json"
             studio = agent_audio.AgentAudio(path)
@@ -53,16 +57,13 @@ class AutoReplyTest(unittest.TestCase):
             dsh = {"host": "DeepSeek Harness", "voice": "two", "model": "breeze-q6", "replyMode": "both",
                    "autoReply": {"mode": "probability", "value": 100}}
             studio.settings(codex)
-            studio.settings({**dsh, "authorize": True})
-            self.assertTrue(studio.info()["authorized"])
+            studio.settings(dsh)
+            self.assertNotIn("authorized", studio.info())
             studio = agent_audio.AgentAudio(path)
             studio.connection("a", True, True, lambda: ("Codex", 101), 2)
             studio.connection("b", True, True, lambda: ("DeepSeek Harness", 102))
-            self.assertFalse(studio.info()["authorized"])
-            self.assertIsNone(studio.info("a")["voice"])
+            self.assertEqual(studio.info("a")["voice"], "one")
             self.assertNotIn("profiles", studio.info("a"))
-            self.assertIsNone(studio.begin("a", "auto", "kitten", "早安。", "chat")[0])
-            studio.settings({**codex, "authorize": True})
             for key in ("voice", "model", "replyMode", "autoReply"):
                 self.assertEqual(studio.info("a")[key], codex[key])
                 self.assertEqual(studio.info("b")[key], dsh[key])
@@ -70,24 +71,23 @@ class AutoReplyTest(unittest.TestCase):
             def auto(scope):
                 return studio.begin("a", "auto", "kitten", "早安。", "chat", scope)
 
-            self.assertIsNone(auto("first")[0])
-            self.assertIsNone(auto("second")[0])
-            job, request = auto("first")
-            self.assertEqual((request["voice"], request["model"]), ("one", "breeze-q4"))
+            self.assertIsNone(auto("first"))
+            self.assertIsNone(auto("second"))
+            job = auto("first")
+            self.assertEqual((job.data["voice"], job.data["model"]), ("one", "breeze-q4"))
             studio.settings({**dsh, "voice": "three"})
             studio.cancel("a", "second", release=True)
             self.assertFalse(job.stop.is_set())
             self.assertEqual(studio.info("a", "second")["status"], "idle")
             studio.cancel("a", "first")
             self.assertTrue(job.stop.is_set())
-            self.assertIsNone(auto("second")[0])
-            studio.connect()
-            job, request = studio.begin("b", "reply", None, "早安。")
-            self.assertEqual((job.mode, request["model"], request["voice"]), ("both", "breeze-q6", "three"))
-            studio.settings({"voice": None})
-            self.assertTrue(job.stop.is_set())
-            self.assertEqual(studio.info()["profiles"]["DeepSeek Harness"]["voice"], "three")
-            self.assertFalse(studio.info()["authorized"])
+            self.assertIsNone(auto("second"))
+            job = studio.begin("b", "reply", None, "早安。")
+            self.assertEqual((job.mode, job.data["model"], job.data["voice"]), ("both", "breeze-q6", "three"))
+            studio.settings(dsh)
+            self.assertFalse(job.stop.is_set())
+            self.assertEqual(job.voice, "three")
+            self.assertEqual(studio.info()["profiles"]["DeepSeek Harness"]["voice"], "two")
 
     @patch.object(agent_audio.voices, "reference", return_value=None)
     def test_frequency_and_explicit_requests(self, _reference):
@@ -99,7 +99,7 @@ class AutoReplyTest(unittest.TestCase):
 
         def speaks(owner="a", scene="chat", action="auto"):
             studio.connection(owner, True, True)
-            job, _ = studio.begin(owner, action, "breeze-q4", "早上好。", scene)
+            job = studio.begin(owner, action, "breeze-q4", "早上好。", scene)
             return job is not None
 
         self.assertFalse(speaks())
@@ -120,5 +120,5 @@ class AutoReplyTest(unittest.TestCase):
         configure("off", 0)
         self.assertFalse(speaks())
         self.assertTrue(speaks(action="reply"))
-        studio.settings({"voice": None})
-        self.assertFalse(speaks())
+        studio.connection("a", False)
+        self.assertEqual(studio.info()["clientCount"], 1)

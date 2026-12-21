@@ -1,22 +1,21 @@
-"""Route each Agent reply to the authorized studio player, WAV output, or both."""
+"""Route each Agent reply to the studio player, WAV output, or both."""
 import json
-import queue
 import random
 import re
 import threading
 import time
-import uuid
 from dataclasses import dataclass, field
 
 from ..engines import speech
 from . import voices
 from .catalog import MODELS
+from .tasks import Job, TaskQueue
 
 FREQUENCIES = {"off": (0, 0), "interval": (1, 100), "probability": (0, 100), "content": (1, 3)}
 SCENES = ("chat", "answer", "report")
 CLIENT_TTL = 12
 HOSTS = ("Codex", "DeepSeek Harness")
-DEFAULTS = {"voice": voices.DEFAULT, "model": None, "replyMode": "speak",
+DEFAULTS = {"voice": None, "model": None, "replyMode": "speak",
             "autoReply": {"mode": "content", "value": 2}}
 
 
@@ -59,33 +58,14 @@ class Client:
     since: float = field(default_factory=time.time)
     sessions: int | None = None
     counts: dict = field(default_factory=dict)
-
-
-@dataclass
-class Job:
-    owner: str
-    mode: str
-    player: queue.SimpleQueue | None
-    host: str = ""
-    scope: str = ""
-    id: str = field(default_factory=lambda: uuid.uuid4().hex)
-    stop: threading.Event = field(default_factory=threading.Event)
-    drained: threading.Event = field(default_factory=threading.Event)
-    status: str = "accepted"
-
-    def cancel(self, failed=False):
-        if not self.stop.is_set() and self.status in ("accepted", "generating", "playing", "paused"):
-            self.status = "failed" if failed else "stopping"
-            self.stop.set()
-            if self.player:
-                self.player.put({"stop": self.id, "failed": failed})
-            self.drained.set()
+    sources: dict = field(default_factory=dict)
 
 
 class AgentAudio:
-    def __init__(self, restrictions_path=None):
+    def __init__(self, restrictions_path=None, tasks=None):
         self.lock = threading.Lock()
-        self.authorized = False
+        self.tasks = tasks or TaskQueue()
+        self.sequences = {}
         self.profiles = {"*": DEFAULTS}
         self.profiles_path = restrictions_path and restrictions_path.with_name("agent-profiles.json")
         if self.profiles_path and self.profiles_path.exists():
@@ -99,8 +79,6 @@ class AgentAudio:
                     raise ValueError("请检查宿主名称。")
                 validate_profile(profile)
             self.profiles = profiles
-        self.job = None
-        self.player = None
         self.clients = {}
         self.restrictions_path = restrictions_path
         self.restrictions = {}
@@ -117,6 +95,7 @@ class AgentAudio:
     def connection(self, owner, active, supports_auto=False, identify=None, sessions=None):
         with self.lock:
             if not active:
+                self._revoke(owner)
                 self.clients.pop(owner, None)
                 return True
             if self.restrictions.get(owner) == "delete":
@@ -126,6 +105,8 @@ class AgentAudio:
             if client and client.seen >= now - CLIENT_TTL:
                 client.seen = now
             else:
+                if client:
+                    self._revoke(owner)
                 host, pid = identify() if identify else ("未知宿主", None)
                 client = self.clients[owner] = Client(now, supports_auto, host, pid)
             client.sessions = sessions
@@ -152,8 +133,15 @@ class AgentAudio:
             client.counts.clear()
             if action == "delete":
                 del self.clients[owner]
-            if action != "resume" and self.job and self.job.owner == owner:
-                self.job.cancel()
+            if action != "resume":
+                self._revoke(owner)
+
+    def _revoke(self, owner, scope=None):
+        with self.tasks.changed:
+            self.tasks.cancel(owner=owner, scope=scope)
+            for job in self.tasks.jobs.values():
+                if job.owner == owner and (scope is None or scope == job.scope):
+                    job.revoked = True
 
     def _hosts(self):
         return list(dict.fromkeys([*HOSTS, *(c.host for c in self.clients.values()), *self.profiles]))
@@ -163,16 +151,6 @@ class AgentAudio:
 
     def settings(self, data):
         with self.lock:
-            if "voice" in data and data["voice"] is None:
-                self.authorized = False
-                if self.job:
-                    self.job.cancel()
-                if self.player:
-                    self.player.put(None)
-                    self.player = None
-                for client in self.clients.values():
-                    client.counts.clear()
-                return
             if not data:
                 return
             host = data.get("host", "*")
@@ -184,8 +162,6 @@ class AgentAudio:
             voices.reference(profile["voice"])
             if self.profiles.get(host) != profile:
                 updated = {**self.profiles, host: profile}
-                if not updated["*"]["voice"]:
-                    updated["*"] = {**updated["*"], "voice": profile["voice"]}
                 save_settings(self.profiles_path, updated)
                 self.profiles = updated
 
@@ -196,73 +172,55 @@ class AgentAudio:
                     for client in self.clients.values():
                         if affected(client.host):
                             client.counts.clear()
-                if self.job and affected(self.job.host) and any(old[k] != profile[k] for k in ("voice", "model")):
-                    self.job.cancel()
-            # Old pages grant with a voice alone. A host-specific save never implies consent.
-            if data.get("authorize") is True or ("host" not in data and "voice" in data):
-                self.authorized = True
-
-    def connect(self):
-        with self.lock:
-            if not self.authorized:
-                raise voices.InvalidInput("请先在「Agent 连接」中允许本次使用。")
-            if self.player:
-                if self.job and self.job.status in ("accepted", "generating", "playing", "paused"):
-                    raise voices.InvalidInput("请先停止当前播放，再切换播放页面。")
-                self.player.put(None)
-            self.player = queue.SimpleQueue()
-            return self.player
-
-    def disconnect(self, player):
-        with self.lock:
-            if self.player is player:
-                self.player = None
-                if self.job and self.job.player is player:
-                    self.job.cancel()
-
-    def playback(self, job_id, state):
-        with self.lock:
-            job = self.job
-            if not job or job.id != job_id or not job.player or job.stop.is_set() or job.drained.is_set():
-                return
-            if state in ("playing", "paused"):
-                job.status = state
-            elif state == "ended":
-                job.drained.set()
-            elif state == "failed":
-                job.cancel(failed=True)
 
     def info(self, owner=None, scope=""):
-        with self.lock:
+        with self.lock, self.tasks.changed:
             cutoff = time.monotonic() - CLIENT_TTL
-            self.clients = {key: client for key, client in self.clients.items() if client.seen >= cutoff}
-            job = self.job
-            if job and owner is not None and (owner, scope) != (job.owner, job.scope):
-                job = None
+            for key, client in list(self.clients.items()):
+                if client.seen < cutoff:
+                    self._revoke(key)
+                    del self.clients[key]
             connected = self.clients.keys() - self.restrictions.keys()
             profile = self._profile(self.clients[owner].host if owner in connected else "*")
-            result = {**profile, "authorized": self.authorized, "voice": profile["voice"] if self.authorized else None,
-                      "connected": self.player is not None, "clientCount": len(connected),
+            jobs = [job for job in self.tasks.jobs.values() if job.owner and not job.revoked
+                    and (owner is None or (owner, scope) == (job.owner, job.scope))]
+            job = jobs[-1] if jobs else None
+            result = {**profile, "connected": self.tasks.enabled and not self.tasks.closed,
+                      "clientCount": len(connected),
                       "autoClientCount": sum(self.clients[key].supports_auto for key in connected),
                       "status": job.status if job else "idle", "mode": job.mode if job else None}
             if owner is None:
                 result.update(hosts=self._hosts(), profiles=self.profiles, jobHost=job.host if job else None)
+                active = {j.owner for j in jobs if j.active}
                 result["clients"] = [
                     {"id": key, "host": c.host, "pid": c.pid, "since": c.since, "sessions": c.sessions,
-                     "disconnected": key not in connected, "supportsAuto": c.supports_auto,
-                     "active": bool(job and job.owner == key and job.status in ("accepted", "generating", "playing", "paused"))}
+                     "disconnected": key not in connected, "supportsAuto": c.supports_auto, "active": key in active}
                     for key, c in self.clients.items()]
             elif owner in connected:
                 result["connection"] = {"host": self.clients[owner].host, "pid": self.clients[owner].pid,
                                         "id": owner[:8]}
+                files = [j for j in jobs if j.mode != "speak" and not j.legacy]
+                result["fileTasks"] = [{"task_id": j.id, "status": j.status, "ready": bool(j.path)}
+                                       for i, j in enumerate(files) if j.active or i >= len(files) - 20]
             return result
 
-    def cancel(self, owner=None, scope="", release=False):
+    def cancel(self, owner, scope="", release=False, task_id=None):
         with self.lock:
-            if release and owner in self.clients:
-                self.clients[owner].counts.pop(scope, None)
-            if self.job and (owner is None or (self.job.owner, self.job.scope) == (owner, scope)):
-                self.job.cancel()
+            if release:
+                if owner in self.clients:
+                    self.clients[owner].counts.pop(scope, None)
+                    self.clients[owner].sources.pop(scope, None)
+                self._revoke(owner, scope)
+            else:
+                return self.tasks.cancel(task_id, owner=owner, scope=scope)
+
+    def result(self, owner, scope, task_id, legacy=False):
+        with self.lock, self.tasks.changed:
+            job = self.tasks.jobs.get(task_id)
+            if (owner in self.clients and owner not in self.restrictions and job and not job.revoked
+                    and (owner, scope) == (job.owner, job.scope) and job.mode != "speak"
+                    and job.legacy == legacy):
+                return job
 
     def _should_speak(self, client, scope, scene, auto):
         if scene not in SCENES:
@@ -277,34 +235,36 @@ class AgentAudio:
             return client.counts[scope] == 0
         return False
 
-    def begin(self, owner, action, model, text, scene=None, scope=""):
+    def begin(self, owner, action, model, text, scene=None, scope="", *, legacy=False, check_model=None):
         with self.lock:
             # Management may have revoked this bridge since the HTTP request arrived.
             if owner not in self.clients or owner in self.restrictions:
                 if action == "auto":
-                    return None, None
+                    return None
                 raise voices.InvalidInput("此 MCP 连接已停用，请在「Agent 连接」中查看。")
             client = self.clients[owner]
             profile = self._profile(client.host)
             voice, mode, auto = profile["voice"], profile["replyMode"], profile["autoReply"]
             model = profile["model"] or model
-            if action == "auto" and (not self.authorized or not voice or not model or auto["mode"] == "off"
-                                     or (mode != "message" and not self.player)):
-                return None, None
-            if not self.authorized:
-                raise voices.InvalidInput("请先在「Agent 连接」中允许本次使用。")
+            if action == "auto" and (not voice or not model or auto["mode"] == "off" or not self.tasks.enabled):
+                return None
+            if not voice:
+                raise voices.InvalidInput("请在「Agent 连接」中选择并保存宿主或通用音色。")
             if not model:
                 raise voices.InvalidInput("请先在「Agent 连接」或模型库选择已安装的模型。")
             if action == "speak" and mode != "speak":
                 raise voices.InvalidInput("请重新连接 DSS 语音 MCP 以使用新版回复方式。")
-            # Some hosts use the voice-message tool for ordinary speech. Honor playback-only consent.
+            # Some hosts use the voice-message tool for ordinary speech. Honor the configured delivery mode.
             if action == "file" and mode != "speak":
                 mode = "message"
-            if mode != "message" and not self.player:
-                raise voices.InvalidInput("请打开众生绘卷语音页面，点「在此页播放」连接播放器。")
             data = {"model": model, "voice": voice, "text": text}
             speech.validate(data)
             if action == "auto" and not self._should_speak(client, scope, scene, auto):
-                return None, None
-            self.job = Job(owner, mode, self.player if mode != "message" else None, client.host, scope)
-            return self.job, data
+                return None
+            if check_model:
+                check_model(model)
+            if scope not in client.sources:
+                self.sequences[client.host] = self.sequences.get(client.host, 0) + 1
+                client.sources[scope] = self.sequences[client.host]
+            return self.tasks.submit(Job(data, mode, owner, scope, client.host,
+                                         legacy=legacy, source=client.sources[scope]))

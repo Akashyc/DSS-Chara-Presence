@@ -16,23 +16,29 @@ from mcp_types import CallToolResult, EmptyResult, RequestParams, TextContent
 # The host launches this file by absolute path from its own working directory.
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-from modules.voice.config import AUTO_RULE, OUTPUT, PORT
+from modules.voice.config import AUTO_RULE, OUTPUT, PORT, agent_file
 
 bridge = uuid.uuid4().hex
 leases = set()
 
 
-def audio_result(data):
+def audio_result(data, task_id=None):
     if (len(data) <= 44 or data[:4] != b"RIFF" or data[8:12] != b"WAVE"
             or int.from_bytes(data[40:44], "little") != len(data) - 44):
         raise ValueError("本机没有返回有效的 WAV 音频。")
     if OUTPUT.resolve() != OUTPUT:
         raise ValueError("请使用项目内的语音输出目录。")
     try:
-        OUTPUT.mkdir(parents=True, exist_ok=True)
-        path = OUTPUT / f"DSS-{datetime.now():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:10]}.wav"
-        with path.open("xb") as stream:
-            stream.write(data)
+        if task_id is not None:
+            path = agent_file(task_id)
+            if path.resolve() != path or not path.is_file():
+                raise ValueError("语音文件已经移动，请检查语音室输出目录。")
+        else:
+            # A previous studio version sends raw audio and leaves saving to the bridge.
+            OUTPUT.mkdir(parents=True, exist_ok=True)
+            path = OUTPUT / f"DSS-{datetime.now():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:10]}.wav"
+            with path.open("xb") as stream:
+                stream.write(data)
     except OSError as error:
         raise RuntimeError("WAV 保存失败，请检查项目输出目录和剩余空间。") from error
     return CallToolResult(content=[
@@ -41,11 +47,12 @@ def audio_result(data):
     ])
 
 
-def call(action, scope="", text=None, scene=None):
+def call(action, scope="", text=None, scene=None, task_id=None):
     timeout = 1 if action in ("heartbeat", "disconnect", "release") else 300 if text is not None else 10
     connection = http.client.HTTPConnection("127.0.0.1", PORT, timeout=timeout)
     try:
         body = json.dumps({"action": action, "text": text, "scene": scene, "supportsAuto": True,
+                           "supportsResults": True, "task_id": task_id,
                            "scope": scope, "sessions": len(leases)},
                           ensure_ascii=False).encode()
         connection.request("POST", "/api/mcp", body, {
@@ -55,10 +62,10 @@ def call(action, scope="", text=None, scene=None):
         data = response.read()
         if response.status != 200:
             raise ValueError(data[:512].decode("utf-8", errors="replace"))
-        if action in ("auto", "reply", "file") and response.getheader("Content-Type") == "audio/wav":
-            return audio_result(data)
+        if action in ("auto", "reply", "file", "result") and response.getheader("Content-Type") == "audio/wav":
+            return audio_result(data, response.getheader("X-DSS-Task"))
         result = json.loads(data)
-        if action in ("auto", "reply", "file"):
+        if action in ("auto", "reply", "file", "result"):
             message = result.get("message") or data.decode()
             return CallToolResult(content=[TextContent(type="text", text=message)], structured_content=result)
         return result
@@ -133,7 +140,7 @@ mcp = MCPServer("DSS 本地语音", log_level="WARNING", lifespan=lifespan, exte
 
 @mcp.tool()
 async def avatar_capabilities(ctx: Context) -> dict:
-    """查看连接、模型、授权音色、回复方式、自动语音频率和最近任务。无需每轮查询。"""
+    """查看连接、配置音色、模型、回复方式、自动频率及本会话在途和最近的文件任务号。无需每轮查询。"""
     return await asyncio.to_thread(call, "status", session(ctx))
 
 
@@ -151,14 +158,20 @@ async def avatar_perform(ctx: Context, text: str) -> CallToolResult:
 
 @mcp.tool(structured_output=False)
 async def avatar_voice_message(ctx: Context, text: str) -> CallToolResult:
-    """仅用于单独发送 WAV。允许文件时只返回文件。仅播放模式下会按用户设置在本页朗读，收到回执后不要重发。"""
+    """仅用于单独发送 WAV。仅播放模式下按用户设置在本页朗读。已入队不要重发。"""
     return await asyncio.to_thread(call, "file", session(ctx), text)
 
 
+@mcp.tool(structured_output=False)
+async def avatar_voice_result(ctx: Context, task_id: str) -> CallToolResult:
+    """按任务号查看本会话的文件状态，完成时取回同一份 WAV。不会再次合成，请勿循环调用。"""
+    return await asyncio.to_thread(call, "result", session(ctx), task_id=task_id)
+
+
 @mcp.tool()
-async def avatar_stop(ctx: Context) -> dict:
-    """停止本会话发起的语音。未区分会话的宿主按连接停止，不影响其他连接或网页试听。"""
-    return await asyncio.to_thread(call, "stop", session(ctx))
+async def avatar_stop(ctx: Context, task_id: str | None = None) -> dict:
+    """停止本会话语音，可指定任务号只停一项。未区分会话的宿主按连接停止。"""
+    return await asyncio.to_thread(call, "stop", session(ctx), task_id=task_id)
 
 
 if __name__ == "__main__":

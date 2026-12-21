@@ -1,4 +1,5 @@
 """One local queue for speech and music. Generation and playback finish independently."""
+import io
 import os
 import tempfile
 import threading
@@ -34,6 +35,11 @@ class Job:
     load: float = 0
     elapsed: float = 0
     peer: str = ""
+    source: int = 0
+    legacy: bool = False
+    revoked: bool = False
+    memory: bytes | None = None
+    stamp: os.stat_result | None = None
 
     def __post_init__(self):
         self.data = self.data.copy()
@@ -57,8 +63,46 @@ class Job:
         return {"id": self.id, "host": self.host, "mode": self.mode, "model": self.model,
                 "voice": self.voice, "status": self.status, "generating": self.state == "generating",
                 "active": self.active, "play": self.play, "wait": self.wait, "progress": self.progress,
-                "error": self.error, "download": self.path is not None, "score": bool(self.score),
+                "error": self.error, "download": self.path is not None or self.memory is not None,
+                "source": self.source, "unconfirmed": self.memory is not None, "score": bool(self.score),
                 "load": self.load, "elapsed": self.elapsed}
+
+    def audio(self):
+        if self.memory is not None:
+            return io.BytesIO(self.memory)
+        if not self.path or self.path.resolve() != self.path or not self.stamp:
+            raise FileNotFoundError
+        stream = self.path.open("rb")
+        current = os.fstat(stream.fileno())
+        if (not os.path.samestat(current, self.stamp) or current.st_nlink != 1
+                or current.st_size != self.stamp.st_size or current.st_mtime_ns != self.stamp.st_mtime_ns):
+            stream.close()
+            raise FileNotFoundError
+        return stream
+
+    def save_agent(self, wav):
+        if self.legacy:
+            self.memory = wav
+            return
+        target = config.agent_file(self.id)
+        prepare.check_location(target, config.OUTPUT)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        part = target.with_suffix(".part")
+        with part.open("xb") as stream:
+            try:
+                stream.write(wav)
+                stream.flush()
+            except OSError:
+                stream.close()
+                part.unlink(missing_ok=True)
+                raise
+        try:
+            if target.exists():
+                raise FileExistsError
+            part.rename(target)
+            self.path = target
+        finally:
+            part.unlink(missing_ok=True)
 
 
 class Results:
@@ -248,13 +292,18 @@ class TaskQueue:
             else:
                 wav, job.load, job.elapsed = speech.synthesize(
                     job.data, emit if job.play else None, job.stop, want_wav=job.mode != "speak")
-                if wav is not None and not job.stop.is_set():
+                if job.mode == "preview" and not job.stop.is_set():
                     path = self.results.create(job)
                     path.write_bytes(wav)
             with self.changed:
                 if job.stop.is_set():
                     raise speech.Cancelled
-                job.path = path
+                if job.mode in ("message", "both"):
+                    job.save_agent(wav)
+                else:
+                    job.path = path
+                if job.path:
+                    job.stamp = job.path.stat()
                 job.state = "finished"
         except speech.Cancelled:
             job.stop.set()

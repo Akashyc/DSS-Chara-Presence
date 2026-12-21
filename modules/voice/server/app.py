@@ -1,10 +1,9 @@
-import base64
 import hashlib
 import json
 import os
-import queue
 import sys
 import threading
+import time
 import urllib.request
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -14,7 +13,7 @@ import psutil
 
 from ..config import AUTO_RULE, MCP_NAME, MODULE, PORT, PROJECT, SETTINGS
 from ..engines import drama, kitten, music, speech
-from ..engines.speech import SAMPLE, synthesize
+from ..engines.speech import SAMPLE
 from . import agent_audio, prepare, resources, voices
 from .tasks import Job, TaskQueue
 from .catalog import CATALOG, FOLDER, LIBRARY, MODELS
@@ -36,16 +35,16 @@ FILES = {"/": ("index.html", "text/html; charset=utf-8"),
 for script in ("app.js", "studio.js", "music.js", "library.js", "agent.js", "stream.js", "shared.js"):
     FILES["/" + script] = (script, "text/javascript")
 
-busy = threading.Lock()
-agent = agent_audio.AgentAudio(SETTINGS / "mcp-connections.json")
+FILE_WAIT = 240
 models_lock = threading.Lock()
 tasks = TaskQueue()
+agent = agent_audio.AgentAudio(SETTINGS / "mcp-connections.json", tasks)
 selection = SETTINGS / "active-model.txt"
 active = None
 
 
 def valid_id(value):
-    return len(value) == 32 and all(ch in "0123456789abcdef" for ch in value)
+    return isinstance(value, str) and len(value) == 32 and all(ch in "0123456789abcdef" for ch in value)
 
 
 def initialize():
@@ -61,7 +60,7 @@ def initialize():
 
 
 def snapshot():
-    return {"active": active, "models": prepare.states.copy(), "busy": busy.locked(), "agent": agent.info()}
+    return {"active": active, "models": prepare.states.copy(), "agent": agent.info()}
 
 
 def select(key):
@@ -83,6 +82,14 @@ def scan(key):
         if not tasks.uses():
             speech.release()
         active = None
+
+
+def check_speech_model(key):
+    if prepare.states.get(key, {}).get("status") in prepare.installing:
+        raise InvalidInput("宿主所选模型正在安装，请稍后重试。")
+    scan(key)
+    if prepare.states[key]["status"] != "ready":
+        raise InvalidInput("宿主所选模型不可用，请在「Agent 连接」重新选择或到模型库安装。")
 
 
 def has_sample(key, voice):
@@ -154,27 +161,6 @@ class Studio(BaseHTTPRequestHandler):
         self.wfile.write(json.dumps(item).encode() + b"\n")
         self.wfile.flush()
 
-    def listen_agent(self):
-        try:
-            player = agent.connect()
-        except InvalidInput as error:
-            return self.reply(409, str(error))
-        try:
-            self.start_reply(200, "application/x-ndjson")
-            self.packet({"ready": True})
-            while True:
-                try:
-                    item = player.get(timeout=2)
-                except queue.Empty:
-                    item = {}  # Detect a closed tab even while the Agent is idle.
-                if item is None:
-                    return
-                self.packet({"pcm": base64.b64encode(item).decode("ascii")} if isinstance(item, bytes) else item)
-        except ConnectionError:
-            pass
-        finally:
-            agent.disconnect(player)
-
     def skip_auto(self):
         return self.send_json({"success": True, "status": "skipped",
                                "message": "本轮只发文字，无需说明或再次调用语音工具。"})
@@ -197,86 +183,68 @@ class Studio(BaseHTTPRequestHandler):
         return "未知宿主", pid
 
     def mcp_call(self, data, owner):
+        deadline = time.monotonic() + FILE_WAIT
         action = data.get("action")
         scope, sessions = data.get("scope", ""), data.get("sessions")
+        task_id = data.get("task_id")
         if (not isinstance(scope, str) or (scope and not valid_id(scope))
                 or (sessions is not None and (type(sessions) is not int or sessions < 0))
-                or (action == "release" and not scope)):
-            return self.reply(400, "请检查 MCP 会话信息。")
-        # The first tool call can arrive before the initial heartbeat.
-        if action in ("heartbeat", "disconnect", "release", "status", "stop", "auto", "reply", "speak", "file"):
-            allowed = agent.connection(owner, action != "disconnect", data.get("supportsAuto") is True,
-                                       self.identify_bridge, sessions)
-            if not allowed:
-                if action == "auto":
-                    return self.skip_auto()
-                return self.reply(403, "此连接已停用。请在「Agent 连接」中恢复，已删除的连接需在宿主重连 MCP。")
+                or (action == "release" and not scope)
+                or ((action == "result" or task_id is not None) and not valid_id(task_id))):
+            return self.reply(400, "请检查 MCP 会话信息和任务编号。")
+        if action == "message":
+            return self.reply(409, "已改用本地 WAV 文件。请重新连接 DSS 语音 MCP。")
+        if action not in ("heartbeat", "disconnect", "release", "status", "stop", "result",
+                          "auto", "reply", "speak", "file"):
+            return self.reply(400, "不支持的语音操作。")
+        allowed = agent.connection(owner, action != "disconnect", data.get("supportsAuto") is True,
+                                   self.identify_bridge, sessions)
+        if not allowed:
+            if action == "auto":
+                return self.skip_auto()
+            return self.reply(403, "此连接已停用。请在「Agent 连接」中恢复，已删除的连接需在宿主重连 MCP。")
         if action in ("heartbeat", "disconnect"):
             return self.send_json({"ok": True})
         if action in ("status", "stop", "release"):
             if action != "status":
-                agent.cancel(owner, scope, release=action == "release")
+                agent.cancel(owner, scope, release=action == "release", task_id=task_id)
             info = agent.info(owner, scope)
-            return self.send_json({**info, "model": info["model"] or active, "busy": busy.locked()})
-        if action == "message":
-            return self.reply(409, "已改用本地 WAV 文件。请重新连接 DSS 语音 MCP。")
-        if action not in ("auto", "reply", "speak", "file"):
-            return self.reply(400, "不支持的语音操作。")
-        if not busy.acquire(blocking=False):
-            if action == "auto":
-                return self.skip_auto()
-            return self.reply(409, "本机正在合成、播放或切换模型，请稍后重试。")
-        sent = False
-        job = None
+            return self.send_json({**info, "model": info["model"] or active})
+        if action == "result":
+            return self.file_reply(owner, scope, task_id)
+
+        legacy = data.get("supportsResults") is not True
         try:
-            job, request = agent.begin(owner, action, active, data.get("text"), data.get("scene"), scope)
-            if job is None:
-                return self.skip_auto()
-            model = request["model"]
-            if prepare.states.get(model, {}).get("status") in prepare.installing:
-                raise InvalidInput("宿主所选模型正在安装，请稍后重试。")
-            scan(model)
-            if prepare.states[model]["status"] != "ready":
-                raise InvalidInput("宿主所选模型不可用，请在「Agent 连接」重新选择或到模型库安装。")
-            if job.stop.is_set():
-                raise speech.Cancelled
-            if job.player:
-                job.player.put({"begin": job.id, "model": model, "voice": request["voice"], "host": job.host})
-            # The request thread keeps the lock until the browser drains its last buffer.
-            if job.mode == "speak":
-                self.send_json({"success": True, "status": "accepted", "mode": job.mode,
-                                "message": "本页播放器已接收语音回复，将边生成边播放。当前仅在本页播放，无需返回 WAV 文件。"})
-                sent = True
-            job.status = "generating"
-            wav, _, _ = synthesize(request, job.player.put if job.player else None, job.stop,
-                                   want_wav=job.mode != "speak")
-            if job.stop.is_set():
-                raise speech.Cancelled
-            if job.player:
-                job.player.put({"end": job.id})
-            if not sent:
-                self.reply(200, wav, "audio/wav")
-                sent = True
-            if job.player and not job.drained.wait(300):
-                job.cancel(failed=True)
-            if job.status != "failed":
-                job.status = "stopped" if job.stop.is_set() else "finished"
-        except speech.Cancelled:
-            if job.status != "failed":
-                job.status = "stopped"
-            if not sent:
-                self.reply(409, "本次语音已停止。")
-        except Exception as error:
-            if job:
-                job.cancel(failed=True)
-            if not sent:
-                if isinstance(error, InvalidInput):
-                    if action == "auto":
-                        return self.skip_auto()
-                    return self.reply(400, str(error))
-                return self.reply(500, "生成失败，请在「Agent 连接」检查状态。")
-        finally:
-            busy.release()
+            with models_lock:
+                job = agent.begin(owner, action, active, data.get("text"), data.get("scene"), scope,
+                                  legacy=legacy, check_model=check_speech_model)
+        except InvalidInput as error:
+            return self.skip_auto() if action == "auto" else self.reply(400, str(error))
+        if not job:
+            return self.skip_auto()
+        if job.mode == "speak":
+            return self.send_json({"success": True, "status": "accepted", "mode": job.mode, "task_id": job.id,
+                                   "message": "已加入本页播放队列，仅播放，不返回 WAV，无需重发。"})
+        job.done.wait(max(0, deadline - time.monotonic()))
+        return self.file_reply(owner, scope, job.id, legacy)
+
+    def file_reply(self, owner, scope, task_id, legacy=False):
+        job = agent.result(owner, scope, task_id, legacy)
+        if not job:
+            return self.reply(404, "当前会话没有该文件任务。")
+        if not job.done.is_set():
+            how = ("请在语音室下载，重连新版 MCP 后可用任务号取件。" if legacy else
+                   "稍后在原会话用 avatar_voice_result(task_id) 取回，无需再次生成。")
+            return self.send_json({"success": True, "status": job.status, "task_id": job.id,
+                                   "message": f"语音任务 {job.id} 尚未完成。{how}"})
+        if not job.path and job.memory is None:
+            return self.reply(409, job.error or "本次语音已停止。")
+        try:
+            with job.audio() as stream:
+                wav = stream.read()
+        except OSError:
+            return self.reply(404, "这份 WAV 已被移动或修改，请检查语音输出目录。")
+        return self.reply(200, wav, "audio/wav", **({} if legacy else {"X-DSS-Task": job.id}))
 
     def do_GET(self):
         if self.headers.get("Host") != HOST:
@@ -322,7 +290,7 @@ class Studio(BaseHTTPRequestHandler):
         if self.path not in ("/api/speech", "/api/music", "/api/select", "/api/download", "/api/rescan",
                              "/api/pause", "/api/cancel", "/api/delete", "/api/voices",
                              "/api/proxy", "/api/probe", "/api/stop", "/api/mcp", "/api/agent",
-                             "/api/agent/listen", "/api/agent/connection"):
+                             "/api/agent/connection"):
             return self.reply(404, "没有这个接口。")
         if self.headers.get_content_type() != "application/json":
             return self.reply(415, "请求格式有误。")
@@ -343,8 +311,6 @@ class Studio(BaseHTTPRequestHandler):
             if not isinstance(job_id, str) or not valid_id(job_id):
                 return self.reply(400, "请选择要停止的任务。")
             return self.send_json({"stopped": tasks.cancel(job_id)})
-        if self.path == "/api/agent/listen":
-            return self.listen_agent()
         if self.path == "/api/agent/connection":
             try:
                 agent.manage(data)
@@ -355,17 +321,11 @@ class Studio(BaseHTTPRequestHandler):
             return self.send_json(snapshot())
         if self.path == "/api/agent":
             try:
-                if data.get("stop") is True:
-                    agent.cancel()
-                elif "playback" in data:
-                    agent.playback(data.get("id"), data["playback"])
-                    return self.send_json({"ok": True})
-                else:
-                    model = data.get("model")
-                    if model is not None and (not isinstance(model, str) or model not in MODELS or
-                                              prepare.states.get(model, {}).get("status") != "ready"):
-                        raise InvalidInput("请先在模型库安装这个模型。")
-                    agent.settings(data)
+                model = data.get("model")
+                if model is not None and (not isinstance(model, str) or model not in MODELS or
+                                          prepare.states.get(model, {}).get("status") != "ready"):
+                    raise InvalidInput("请先在模型库安装这个模型。")
+                agent.settings(data)
             except InvalidInput as error:
                 return self.reply(400, str(error))
             except OSError:
@@ -479,7 +439,6 @@ def main():
         except KeyboardInterrupt:
             pass
         finally:
-            agent.cancel()
             prepare.stop()
             tasks.close()
             music.release()
