@@ -3,11 +3,13 @@ import { speechPackets } from "./stream.js";
 import { createAgent } from "./agent.js";
 import { createStudio } from "./studio.js";
 import { createLibrary } from "./library.js";
+import { createTasks } from "./tasks.js";
 
-const app = {connected: false, running: false, managing: false, revision: 0, applyState};
+const app = {connected: false, managing: false, revision: 0, applyState};
 app.studio = createStudio(app);
 app.agent = createAgent(app);
 app.library = createLibrary(app);
+app.tasks = createTasks(app);
 
 function showView() {
   const links = [...document.querySelectorAll("nav a:not([hidden])")];
@@ -71,7 +73,6 @@ async function monitor() {
       const {cpu, threads, ram, gpu, service, state: next} = await response.json();
       setOnline(true);
       if (app.catalog && !app.managing && current === app.revision) {
-        if (app.running) next.busy = false;
         if (JSON.stringify(next) !== JSON.stringify(app.state)) applyState(next);
       }
       meter("#cpu", cpu, threads + " 个逻辑处理器");

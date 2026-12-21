@@ -3,6 +3,7 @@ import io
 import os
 import tempfile
 import threading
+import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -40,6 +41,8 @@ class Job:
     revoked: bool = False
     memory: bytes | None = None
     stamp: os.stat_result | None = None
+    truncated: bool = False
+    submitted: float = field(default_factory=time.monotonic)
 
     def __post_init__(self):
         self.data = self.data.copy()
@@ -65,7 +68,7 @@ class Job:
                 "active": self.active, "play": self.play, "wait": self.wait, "progress": self.progress,
                 "error": self.error, "download": self.path is not None or self.memory is not None,
                 "source": self.source, "unconfirmed": self.memory is not None, "score": bool(self.score),
-                "load": self.load, "elapsed": self.elapsed}
+                "load": self.load, "elapsed": self.elapsed, "truncated": self.truncated}
 
     def audio(self):
         if self.memory is not None:
@@ -266,6 +269,7 @@ class TaskQueue:
                 job.pcm.extend(item)
             elif "score" in item:
                 job.score = item["score"]
+                job.truncated = item.get("truncated", False)
                 job.load, job.elapsed = item["load"], item["elapsed"]
             elif item:
                 job.progress = item

@@ -1,137 +1,16 @@
-import { $, post, sendSettings, voices, agentVoice } from "./shared.js";
-import { LiveAudio, clock, draw, packetBytes, speechPackets } from "./stream.js";
+import { $, sendSettings, voices, agentVoice } from "./shared.js";
 
 export function createAgent(app) {
   let mcpConfig, mcpName, autoRule;
-  const deck = $("#agentPlayer"), agentPause = $("#agentPause"), listenHere = $("#listenHere");
-  let speaker, agentLive, lastClip, agentTimer;
-  let speakerMessage = "";
   const host = $("#agentHost"), model = $("#profileModel");
   const drafts = new Map();
   const hostName = key => key === "*" ? "通用设置" : key;
   const voiceName = key => voices.get(key)?.name || key || "未选择音色";
-  const needsPlayer = info => Object.values(info.profiles).some(p => p.voice && p.replyMode !== "message");
 
   function profile(info, key = host.value) {
     return Object.hasOwn(info.profiles, key) ? info.profiles[key] : info.profiles["*"];
   }
 
-  function renderSpeaker() {
-    const info = app.state.agent;
-    if (lastClip && (!info.authorized || lastClip.voice !== profile(info, lastClip.host).voice)) lastClip = null;
-    const clip = agentLive || lastClip;
-    deck.hidden = !info.authorized || (!needsPlayer(info) && !clip);
-    $("#fileState").hidden = !deck.hidden;
-    $("#receiver").textContent = !app.connected ? "—" : !info.authorized ? "待授权" : deck.hidden ? "仅返回文件" :
-      speaker?.ready ? "本页接收" : speaker ? "正在连接" : info.connected ? "其他页面接收" : "未连接";
-    const source = clip?.host || (info.mode === "message" && info.jobHost) || host.value;
-    const label = hostName(source) + " · " + voiceName(clip?.voice || profile(info, source).voice);
-    if (deck.hidden) {
-      $("#fileState").textContent = label + (info.mode === "message" ? " · " + agentStates[info.status] : "");
-      return;
-    }
-    $("#agentLabel").textContent = clip ? label : "Agent 播放器";
-    listenHere.hidden = !!speaker;
-    listenHere.disabled = info.connected && !!info.mode && ["playing", "generating", "paused"].includes(info.status);
-    const waiting = agentLive && !clip.complete && clip.first && clip.played >= clip.duration;
-    const message = !speaker ? speakerMessage || (info.connected ? "正在其他页面接收" : "播放器未连接")
-      : !speaker.ready ? "正在连接" : !agentLive ? speakerMessage || (lastClip ? "播放完毕" : "等待回复")
-      : !clip.first ? "正在合成" : clip.paused ? "已暂停" : waiting ? "等待下一段"
-      : clip.complete ? "播放中" : "边生成边播";
-    const status = $("#agentProgress");
-    if (status.textContent !== message) status.textContent = message;
-    agentPause.hidden = !speaker || !clip?.first;
-    agentPause.textContent = !agentLive ? "重播" : clip.paused ? "继续" : "暂停";
-    $("#agentTime").textContent = clip?.duration ? clock(clip.played) + " / " + clock(clip.duration) : "";
-    draw({canvas: deck.querySelector("canvas"), pcm: clip?.pcm}, clip?.played / clip?.duration || 0);
-  }
-
-  function reportPlayer(clip, playback) {
-    if (!clip.replay) post("agent", {id: clip.id, playback}).catch(() => {});
-  }
-
-  function closeClip(finished = false) {
-    const clip = agentLive;
-    if (!clip) return;
-    clearInterval(agentTimer);
-    agentLive = null;
-    if (finished) {
-      lastClip = clip;
-      reportPlayer(clip, "ended");
-    }
-    clip.close();
-    renderSpeaker();
-  }
-
-  function startClip(id, key, voiceId, source, replay = false) {
-    closeClip();
-    if (!replay) lastClip = null;
-    speakerMessage = "";
-    app.studio.pause();
-    const context = speaker.context;
-    const clip = agentLive = new LiveAudio({key}, context);
-    Object.assign(clip, {id, voice: voiceId, host: source, replay, started: performance.now()});
-    if (context.state === "suspended") context.resume();
-    clip.drained.then(() => { if (clip === agentLive) closeClip(true); });
-    agentTimer = setInterval(renderSpeaker, 150);
-    renderSpeaker();
-    return clip;
-  }
-
-  agentPause.onclick = async () => {
-    if (!speaker) return;
-    if (!agentLive && lastClip) {
-      const clip = startClip("", lastClip.track.key, lastClip.voice, lastClip.host, true);
-      clip.queue(lastClip.pcm, clip.started, true);
-      clip.finish(clip.started);
-    } else if (agentLive) {
-      const clip = agentLive;
-      if (clip.paused) await clip.context.resume();
-      else await clip.context.suspend();
-      if (clip === agentLive) reportPlayer(clip, clip.paused ? "paused" : "playing");
-    }
-    renderSpeaker();
-  };
-
-  async function listenToAgent(context) {
-    const controller = new AbortController();
-    speaker = {context, controller, ready: false};
-    speakerMessage = "";
-    renderSpeaker();
-    try {
-      const response = await post("agent/listen", {}, controller.signal);
-      for await (const packet of speechPackets(response)) {
-        if (packet.ready) {
-          speaker.ready = true;
-          renderSpeaker();
-        } else if (packet.begin) {
-          startClip(packet.begin, packet.model, packet.voice, packet.host);
-        } else if (agentLive && !agentLive.replay) {
-          const clip = agentLive, first = clip.first;
-          if (packet.pcm) clip.queue(new Int16Array(packetBytes(packet.pcm).buffer), clip.started);
-          if (packet.end === clip.id) clip.finish(clip.started);
-          if (packet.stop === clip.id) {
-            speakerMessage = packet.failed ? "合成失败" : "已停止";
-            closeClip();
-          }
-          if (!first && clip.first) reportPlayer(clip, "playing");
-        }
-      }
-    } catch (error) {
-      if (agentLive) reportPlayer(agentLive, "failed");
-      if (!controller.signal.aborted) speakerMessage = error instanceof TypeError ? "播放连接中断" : error.message;
-    } finally {
-      controller.abort();
-      closeClip();
-      speaker = null;
-      lastClip = null;
-      context.close();
-      renderSpeaker();
-    }
-  }
-
-  listenHere.onclick = () => controlAgent({});
-  window.addEventListener("pagehide", () => speaker?.controller.abort());
   const quickReply = $("#quickReply"), replyModes = $("#replyModes");
   const returnAudio = $("#returnAudio");
   const autoMode = $("#autoMode");
@@ -168,9 +47,6 @@ export function createAgent(app) {
     if (replyModes.querySelector(":checked").value === "message") return "message";
     return returnAudio.checked ? "both" : "speak";
   }
-
-  const agentStates = {paused: "已暂停", accepted: "已接收", generating: "合成中", playing: "朗读中", stopping: "正在停止",
-    stopped: "已停止", finished: "已完成", failed: "失败，请检查模型或本机音频输出"};
 
   const clientsDialog = $("#clientsDialog"), clientList = $("#clientList"), clientNotice = $("#clientNotice");
   let managingClient = false;
@@ -259,7 +135,7 @@ export function createAgent(app) {
   function renderAgent() {
     const info = app.state.agent;
     if (!info) return;
-    const enabled = info.authorized, current = profile(info);
+    const current = profile(info);
     const mcp = $("#mcpStatus"), clients = info.clients || [];
     $("#manageClients").disabled = !app.connected || !info.clients;
     mcp.textContent = !app.connected ? "服务中断" : !info.clients ? "请重启服务" :
@@ -273,18 +149,14 @@ export function createAgent(app) {
       [...hosts].map(([name, count]) => count > 1 ? name + " × " + count : name).join("、") : "";
     if (clientsDialog.open) renderClients(clients);
     const active = current.model || app.state.active;
-    $("#agentGrant").textContent = !app.connected ? "—" : enabled ? "已授权 · 全部宿主" : "未授权";
+    $("#receiver").textContent = app.connected && info.connected ? "本页接收" : "未连接";
     $("#profileVoice").textContent = hostName(host.value) + " · " + voiceName(current.voice);
     $("#agentModel").textContent = active ? app.catalog[active].name +
       (app.state.models[active]?.status === "ready" ? "" : "（未安装）") : "选择模型";
-    $("#agentStatus").textContent = app.connected ? (info.jobHost ? info.jobHost + " · " : "") +
-      (agentStates[info.status] || "暂无任务") : "—";
-    $("#agentTransport").hidden = !enabled;
     $("#noVoices").hidden = !!voices.size;
     host.disabled = model.disabled = !app.connected;
     agentVoice.disabled = !voices.size || !app.connected;
-    const busy = ["accepted", "generating", "playing", "paused", "stopping"].includes(info.status);
-    quickReply.hidden = !enabled;
+    quickReply.hidden = $("#quickHost").hidden = !current.voice;
     $("#quickHost").textContent = hostName(host.value);
     quickReply.value = current.replyMode;
     quickReply.title = "更改 " + hostName(host.value) + " 的回复方式";
@@ -292,12 +164,6 @@ export function createAgent(app) {
     const mode = selectedMode();
     $("#returnOption").hidden = $("#playHint").hidden = mode === "message";
     $("#fileHint").hidden = mode === "speak";
-    $("#stopAgent").hidden = !busy;
-    $("#stopAgent").disabled = info.status === "stopping";
-    $("#stopAgent").lastChild.textContent = info.mode === "message" ? "停止生成" : "停止朗读";
-    $("#disableAgent").hidden = !enabled;
-    $("#enableAgent").hidden = enabled;
-    $("#saveProfile").className = enabled ? "primary" : "outline";
     const auto = selectedAuto();
     const outdated = info.clientCount - info.autoClientCount;
     const reminder = $("#autoReconnect");
@@ -305,21 +171,17 @@ export function createAgent(app) {
     if (!reminder.hidden) reminder.textContent = `${outdated} 个连接还没有自动语音工具，请在对应的 Agent 中重新连接 MCP。`;
     const issue = voices.size && !voices.has(agentVoice.value) ? "原音色不可用，请重新选择音色。" :
       model.value && app.state.models[model.value]?.status !== "ready" ? "这个模型尚未安装，请重新选择或到模型库安装。" : "";
-    $("#profileIssue").hidden = !issue;
-    $("#profileIssue").textContent = issue;
+    const hint = issue || (!model.value && !app.state.active ? "跟随语音室时，请先选择试听模型。" : "");
+    $("#profileIssue").hidden = !hint;
+    $("#profileIssue").textContent = hint;
     const dirty = drafts.has(host.value);
     const inherited = !Object.hasOwn(info.profiles, host.value);
     const status = $("#profileStatus");
-    status.textContent = dirty ? "有未保存的更改" : inherited ? "沿用通用设置" : "已保存";
+    status.textContent = dirty ? "有未保存的更改" : !current.voice ? "待配置" : inherited ? "沿用通用设置" : "已保存";
     status.classList.toggle("pending", dirty);
     const unavailable = !app.connected || !agentVoice.value || !!issue;
-    $("#saveProfile").disabled = unavailable || (!dirty && !inherited);
-    $("#enableAgent").disabled = unavailable;
+    $("#saveProfile").disabled = unavailable || (!!current.voice && !dirty && !inherited);
     quickReply.disabled = unavailable || dirty;
-    renderSpeaker();
-    if (busy && info.mode !== "message") {
-      app.studio.pause();
-    }
   }
 
   function showAgentConfig() {
@@ -390,43 +252,25 @@ export function createAgent(app) {
   async function controlAgent(data) {
     const revisionNow = ++app.revision;
     $("#agentError").textContent = "";
-    let context;
     try {
-      if (!speaker && !data.stop && data.voice !== null && (app.state.agent.authorized || data.authorize) &&
-          (data.replyMode !== "message" || needsPlayer(app.state.agent))) {
-        context = new AudioContext({latencyHint: "interactive"});
-        await context.resume();
-      }
       const next = await sendSettings("agent", data);
       if (data.host && data.voice) drafts.delete(data.host);
-      if (revisionNow === app.revision) {
-        app.applyState(next);
-        if (context && next.agent.authorized && needsPlayer(next.agent) && !speaker) {
-          listenToAgent(context);
-          context = null;
-        }
-      }
+      if (revisionNow === app.revision) app.applyState(next);
     } catch (error) {
       quickReply.value = profile(app.state.agent).replyMode;
       $("#agentError").textContent = error instanceof TypeError ? "本机连接中断，请检查启动窗口。" : error.message;
-    } finally {
-      if (context) context.close();
     }
   }
-  function saveProfile(authorize) {
+  $("#saveProfile").onclick = () => {
     const input = frequency[autoMode.value];
     if (input && !input.reportValidity()) return;
-    controlAgent({host: host.value, ...readEditor(), authorize});
-  }
-  $("#saveProfile").onclick = () => saveProfile(false);
-  $("#enableAgent").onclick = () => saveProfile(true);
+    controlAgent({host: host.value, ...readEditor()});
+  };
   quickReply.onchange = async () => {
     quickReply.disabled = true;
     try { await controlAgent({host: host.value, replyMode: quickReply.value}); }
     finally { renderAgent(); }
   };
-  $("#disableAgent").onclick = () => controlAgent({voice: null});
-  $("#stopAgent").onclick = () => controlAgent({stop: true});
   $("#copyAgent").onclick = async () => {
     try {
       await navigator.clipboard.writeText($("#agentConfig").textContent);
@@ -450,7 +294,6 @@ export function createAgent(app) {
         Object.keys(next.models).some(key => next.models[key].status !== previous.models[key]?.status)) {
       fillEditor(next);
     }
-    if (!info.authorized) speaker?.controller.abort();
   }
 
   function configure(config, name, rule) {
@@ -462,9 +305,5 @@ export function createAgent(app) {
     showAgentConfig();
   }
 
-  function stopReplay() {
-    if (agentLive?.replay) closeClip();
-  }
-
-  return {configure, onState, stopReplay, render: renderAgent, get playing() { return !!agentLive; }};
+  return {configure, onState, render: renderAgent};
 }

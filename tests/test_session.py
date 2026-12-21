@@ -1,3 +1,4 @@
+import base64
 import tempfile
 import unittest
 from pathlib import Path
@@ -29,6 +30,10 @@ class SessionTest(unittest.TestCase):
     def test_reload_grace(self, clock):
         clock.return_value = 10
         self.page.attach(self.a)
+        job = tasks.Job({"model": "kitten"}, "speak")
+        self.queue.jobs[job.id] = job
+        job.pcm.extend(b"abcd")
+        self.queue.playback(job.id, "paused", 1)
         self.page.detach(self.a)
         self.assertFalse(self.queue.enabled)
         with self.assertRaises(tasks.InvalidInput):
@@ -36,6 +41,9 @@ class SessionTest(unittest.TestCase):
         self.assertFalse(self.page.attach(self.b))
         clock.return_value = 14.99
         self.assertTrue(self.page.attach(self.b, self.a))
+        packet = next(self.page.events(self.b))
+        self.assertEqual(packet["offset"], 1)
+        self.assertEqual(base64.b64decode(packet["pcm"]), b"abcd")
         self.page.detach(self.a)
         clock.return_value = 16
         self.assertFalse(self.page.expire())

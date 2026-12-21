@@ -100,10 +100,8 @@ nav a[aria-current] { border-color: currentColor }
 }
 #quickHost { margin-left: auto; max-width: 28%; overflow-wrap: anywhere; font-size: 13px }
 #quickReply { font-size: 13px; border-color: #afcec8 }
-#stopAgent { gap: 3px; min-height: 36px; color: #a63c22; white-space: nowrap }
 #agentPlayer { --accent: #16766d; --wave: #69b7ae; display: flex; gap: 14px; align-items: center; flex: 1; min-width: 0 }
-#fileState, #agentLabel { overflow-wrap: anywhere }
-#agentLabel { max-width: 32% }
+#agentLabel { max-width: 37%; overflow-wrap: anywhere }
 #agentProgress { font-size: 14px; overflow-wrap: anywhere }
 #agentPlayer canvas { flex: 1; width: 0; height: 34px; min-width: 0 }
 #agentTime { font-size: 13px; white-space: nowrap }
@@ -154,8 +152,6 @@ h2 { font-size: 20px; font-weight: 650 }
 .compose-actions { gap: 20px }
 #liveOption { font-size: 14px; font-weight: 500; gap: 7px; color: #e4e8ea; cursor: pointer; white-space: nowrap }
 #stream { width: 16px; height: 16px; margin: 0; accent-color: #ff986f; cursor: pointer }
-#generate.busy { background: #ffcfbb; color: #742e17 }
-#generate.busy:hover { background: #ffd9cb }
 .model-picker, .select-wrap, .model, #libraryTitle, .model-actions, .edition, .transfer {
   display: flex; align-items: center; gap: 12px;
 }
@@ -559,7 +555,6 @@ progress::-webkit-progress-value { background: #228477; border-radius: 4px }
 @media(max-width:430px) {
   .config h2 { flex-basis: 100%; margin-bottom: 4px }
   #clientFormat { margin-left: 0; flex: 1 }
-  #fileState { flex: 1 1 100% }
 }
 @media(max-width:365px) {
   .product { font-size: 12px }
@@ -596,3 +591,103 @@ progress::-webkit-progress-value { background: #228477; border-radius: 4px }
   .folder { flex-wrap: wrap; gap: 0 }
 }
 @media(prefers-reduced-motion:reduce) { * { transition: none !important } }
+
+/* Tasks share the playback strip on every view. */
+#taskZone { position: relative; z-index: 3 }
+body > #offline { max-width: 440px; margin: 22vh auto; padding: 28px; background: white; color: var(--ink); border-radius: 16px; text-align: center }
+#jobOpen {
+  flex: none; min-height: 36px; padding: 0 11px; color: #105d53; border: 1px solid #aecfc7;
+  background: #fff; font-weight: 600; white-space: nowrap;
+}
+#jobOpen[aria-expanded=true] { background: #116d61; color: white; border-color: #116d61 }
+#jobCount { padding: 1px 5px; font-size: 13px; background: #e3f3ef; color: #0e5f53; border-radius: 5px; min-width: 19px }
+#queue { background: #fff; border-radius: 15px; border: 1px solid #dce4e1 }
+#queue:not(.pinned) {
+  position: absolute; right: 0; top: calc(100% + 9px); width: min(505px, 100%);
+  box-shadow: 0 12px 40px #0002, 0 2px 9px #0000000a;
+}
+#queue:not(.pinned)::before {
+  content: ""; position: absolute; width: 11px; height: 11px; top: -7px; right: 59px;
+  background: white; border: solid #dce4e1; border-width: 1px 1px 0 0; transform: rotate(-45deg);
+}
+.taskTop, #taskHeading, .taskFoot, .jobIdentity, .taskItem, .jobActions { display: flex; align-items: center }
+.taskTop { padding: 14px 20px 12px; gap: 12px }
+#taskHeading { font-size: 18px; gap: 8px; white-space: nowrap }
+#taskHeading svg { color: #12746a; width: 20px; height: 20px }
+#taskSummary { color: #62716f; font-size: 13px }
+#pinTask { margin-left: auto; font-weight: 600; color: #0e6a5c; gap: 4px; min-height: 30px; padding: 1px 7px; white-space: nowrap; font-size: 13px }
+#pinTask:hover, #pinTask[aria-pressed=true] { background: #e8f4f1 }
+#pinTask svg { width: 16px; height: 16px }
+#hideQ { width: 28px; height: 28px; color: #576360 }
+#hideQ:hover { background: #f1f6f5 }
+#taskItems, #historyFeed { padding: 0 20px; max-height: min(45vh, 430px); overflow-y: auto; overscroll-behavior: contain }
+#taskItems:not(:has(.taskItem)), #historyFeed:not(:has(.taskItem)) {
+  display: block; padding: 18px; font-size: 14px; text-align: center; color: var(--muted);
+}
+.taskItem { gap: 11px; min-height: 74px; border-top: 1px solid #edf0ef; padding: 10px 0; text-align: left }
+.jobIdentity { gap: 10px; flex: 1; min-width: 0 }
+.jobIcon {
+  width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center;
+  flex-shrink: 0; background: #e2f4ef; color: #0c7869;
+}
+[data-mode=song] .jobIcon { background: #fff1ea; color: #b24d20 }
+[data-mode=preview] .jobIcon { background: #efeff8; color: #5d6399 }
+[data-mode=message] .jobIcon { background: #eaf1fc; color: #3b609e }
+.jobTxt { min-width: 0; font-size: 14px }
+.jobTxt > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.jobTxt small, .jobState small { color: var(--muted); font-size: 12px; margin-top: 2px }
+.jobState { color: #137466; min-width: 83px; font-size: 13px; white-space: nowrap }
+.jobState span::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; margin: 0 7px 2px 0 }
+.waiting .jobState { color: #895d20 }
+.failed .jobState, .jobNote { color: #a63c22 }
+.jobState small { display: block }
+.jobState small:empty { display: none }
+.jobState progress { display: block; width: 80px; height: 5px; margin-top: 4px; accent-color: #147869 }
+.jobActions { gap: 5px }
+.jobActions button { padding: 0 8px; min-height: 30px; font-size: 13px; border: 1px solid #d4ddda; white-space: nowrap; background: white }
+.jobActions button:hover { background: #edf8f5; border-color: #98c6bb }
+.jobActions .jobStop:hover { border-color: #df9479; background: #fff5ef; color: #9f3c16 }
+.jobDownload, .jobScore, #recent, #historyFeed > button { color: #11695e }
+.taskFoot { justify-content: space-between; padding: 11px 20px; font-size: 12px; color: #616d6a; gap: 12px; border-top: 1px solid #e7efec }
+#recent { font-size: 13px; white-space: nowrap; min-height: 28px }
+#recent:hover { text-decoration: underline }
+#historyFeed { background: #f7f9f8; border-radius: 0 0 15px 15px; max-height: min(36vh, 320px) }
+#historyFeed .taskItem { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; min-height: 60px; gap: 5px 12px }
+.jobNote { grid-column: 1/-1; font-size: 13px; overflow-wrap: anywhere }
+#taskError { padding: 0 20px }
+#queue.pinned { margin-top: 12px; box-shadow: 0 1px 4px #00000005 }
+.pinned #taskItems { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); row-gap: 14px; padding: 0 2px; max-height: 255px }
+.pinned #taskItems .taskItem { display: grid; grid-template-columns: 1fr auto; gap: 9px 4px; padding: 0 16px; border: none; align-content: start }
+.pinned #taskItems .taskItem + .taskItem { border-left: 1px solid #e4ebe9 }
+.pinned #taskItems .jobIdentity { grid-column: 1/-1 }
+.pinned #taskHeading { font-size: 16px }
+.pinned .taskFoot { margin-top: 13px; padding-block: 8px }
+.pinned #taskItems .jobState { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 7px; min-width: 0 }
+.pinned .jobState progress { flex-basis: 100% }
+.pinned .jobState small { margin: 0 }
+@media (max-width: 1050px) {
+  .pinned #taskItems { grid-template-columns: repeat(2, minmax(0,1fr)) }
+  .pinned #taskItems .taskItem:nth-child(odd) { border-left: 0 }
+  #agentTransport { flex-wrap: wrap }
+  #agentPlayer { flex-basis: 100% }
+}
+@media (max-width: 650px) {
+  #jobOpen { padding: 0 8px; margin-left: auto }
+  #quickHost { margin-left: 0; max-width: 30%; white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
+  #quickReply { max-width: 39%; padding: 0 3px }
+  #jobOpen svg, #taskSummary, #taskHeading svg { display: none }
+  #taskHeading { font-size: 16px }
+  .taskTop, .taskFoot { padding: 10px 13px; gap: 7px }
+  #taskItems, #historyFeed, .pinned #taskItems { display: block; padding: 0 12px }
+  #queue #taskItems .taskItem, #historyFeed .taskItem {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; min-height: 65px;
+    padding: 9px 0; border: none; border-top: 1px solid #edf0ef; gap: 6px;
+  }
+  #queue #taskItems .jobIdentity, #historyFeed .jobIdentity { grid-column: 1/-1 }
+  .jobState, .pinned #taskItems .jobState { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 8px }
+  .jobState progress { width: 48px }
+  .jobIcon { width: 30px; height: 30px }
+  .jobActions button { min-height: 33px }
+  .jobTxt { font-size: 13px }
+  .pinned .taskFoot { margin-top: 0 }
+}

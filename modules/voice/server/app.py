@@ -33,7 +33,7 @@ if voices.LEGACY_SAMPLE:
 FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/studio.css": ("studio.css", "text/css"), "/font.css": ("font.css", "text/css"),
          "/OFL.txt": ("OFL.txt", "text/plain")}
-for script in ("app.js", "studio.js", "music.js", "library.js", "agent.js", "stream.js", "shared.js"):
+for script in ("app.js", "studio.js", "music.js", "library.js", "agent.js", "stream.js", "shared.js", "tasks.js"):
     FILES["/" + script] = (script, "text/javascript")
 
 FILE_WAIT = 240
@@ -284,7 +284,8 @@ class Studio(BaseHTTPRequestHandler):
         with stream:
             size = stream.seek(0, os.SEEK_END)
             stream.seek(0)
-            self.start_reply(200, "audio/wav", size, **{"X-Load": job.load, "X-Synthesis": job.elapsed})
+            elapsed = job.elapsed - job.load if job.song else job.elapsed
+            self.start_reply(200, "audio/wav", size, **{"X-Load": job.load, "X-Synthesis": elapsed})
             try:
                 shutil.copyfileobj(stream, self.wfile)
             except ConnectionError:

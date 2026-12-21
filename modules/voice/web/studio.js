@@ -1,5 +1,5 @@
-import { $, post, request, sendSettings, voice, voices, notice, addVoice } from "./shared.js";
-import { LiveAudio, canvasSize, clock, draw, previewVolume } from "./stream.js";
+import { $, request, sendSettings, voice, voices, notice, addVoice } from "./shared.js";
+import { canvasSize, clock, draw, previewVolume } from "./stream.js";
 
 export function createStudio(app) {
   const script = $("#script"), generate = $("#generate");
@@ -8,7 +8,7 @@ export function createStudio(app) {
     "周三下午三点半，场景 B 的第 12 个镜头换成 Live2D。"];
   const exampleButtons = [...document.querySelectorAll("#examples button")];
   const tracks = new Map();
-  let live = null, currentTrack = null;
+  let currentTrack = null;
   script.value = examples[0];
 
   // Decorative standing waves in the editor. The playback waveform uses PCM samples.
@@ -37,7 +37,6 @@ export function createStudio(app) {
   new ResizeObserver(ribbon).observe($("#ribbon"));
 
   function showTrack() {
-    if (live) stopLive();
     if (currentTrack) {
       currentTrack.audio.pause();
       currentTrack.el.hidden = true;
@@ -67,6 +66,7 @@ export function createStudio(app) {
     currentTrack = tracks.get(id);
     currentTrack.el.hidden = false;
     notice.textContent = currentTrack.status;
+    sync(app.tasks.jobs);
   }
 
   const preference = "dss.voice.studio";
@@ -164,15 +164,14 @@ export function createStudio(app) {
     save.setAttribute("aria-label", "下载 " + name + " WAV");
     save.download = song ? "DSS-YuE2.wav" : "DSS-" + item.name + "-" + key + ".wav";
     play.onclick = async () => {
-      if (live?.track === track) {
-        const ctx = live.context;
-        if (ctx.state === "running") await ctx.suspend();
-        else if (ctx.state === "suspended") await ctx.resume();
+      const clip = app.tasks.live;
+      if (sameTrack(clip?.job, track)) return app.tasks.togglePlay();
+      if (!audio.paused) return audio.pause();
+      if (clip) {
+        error.textContent = "当前语音结束或停止后可手动播放。";
         return;
       }
-      if (!audio.paused) return audio.pause();
-      app.agent.stopReplay();
-      if (app.agent.playing) return;
+      error.textContent = "";
       if (song) pause();
       else app.music?.pause();
       try { await audio.play(); }
@@ -184,9 +183,9 @@ export function createStudio(app) {
       play.setAttribute("aria-label", (active ? "暂停 " : "播放 ") + name);
       el.classList.toggle("playing", active);
     };
-    audio.onplay = audio.onpause = () => { if (live?.track !== track) track.playing(!audio.paused); };
+    audio.onplay = audio.onpause = () => { if (!sameTrack(app.tasks.live?.job, track)) track.playing(!audio.paused); };
     audio.ontimeupdate = () => {
-      if (live?.track === track) return;
+      if (sameTrack(app.tasks.live?.job, track)) return;
       seek.value = audio.currentTime;
       seek.setAttribute("aria-valuetext", clock(audio.currentTime));
       find(".position").textContent = clock(audio.currentTime);
@@ -202,29 +201,25 @@ export function createStudio(app) {
     app.music?.update();
     const text = script.value.trim();
     $("#counter").textContent = script.value.length + " / 120";
-    $("#clearBtn").disabled = app.running || !script.value;
-    exampleButtons.forEach((button, i) => {
-      button.disabled = app.running;
-      button.setAttribute("aria-pressed", text === examples[i]);
-    });
-    script.disabled = app.running;
-    voice.disabled = app.running || app.managing || !voices.size;
-    $("#clone").disabled = !app.connected || app.running || app.managing;
-    $("#stream").disabled = app.running;
-    generate.disabled = live ? live.stopped : !app.connected || app.running || app.managing || !currentTrack || app.state.busy || !text;
-    generate.classList.toggle("busy", !!live);
-    generate.querySelector("use").setAttribute("href", live ? "#stop" : "#wave");
-    generate.querySelector("span").textContent = live ? (live.complete ? "停止播放" : "停止生成") : app.running ? "合成中…" : "生成语音";
+    $("#clearBtn").disabled = !script.value;
+    exampleButtons.forEach((button, i) => button.setAttribute("aria-pressed", text === examples[i]));
+    voice.disabled = app.managing || !voices.size;
+    $("#clone").disabled = !app.connected || app.managing;
+    generate.disabled = !app.connected || app.managing || !currentTrack || !text;
     for (const {el, lastText} of tracks.values()) {
-      el.querySelector(".caption").textContent = live?.track.el !== el && lastText && lastText !== text ? "上次结果 · " + lastText : "";
+      el.querySelector(".caption").textContent = lastText && lastText !== text ? "上次结果 · " + lastText : "";
     }
   }
 
-  async function display(track, response, text, sample = false) {
+  async function display(track, response, text, sample = false, id) {
     const {el, audio, play, save, seek} = track;
     if (!response.ok) throw new Error((await response.text()).slice(0, 150));
     const buffer = await response.arrayBuffer();
-    if (sample && track.generated) return;
+    if ((sample && track.generated) || (id && track.result !== id)) return;
+    if (!audio.paused) {
+      track.result = null;
+      return;
+    }
     // Both writers use a 44-byte header followed by interleaved PCM16.
     const view = new DataView(buffer);
     const rate = view.getUint32(24, true);
@@ -259,121 +254,91 @@ export function createStudio(app) {
     el.querySelector(".duration").textContent = clock(duration);
     const load = Number(response.headers.get("X-Load"));
     const metrics = el.querySelectorAll("dd");
-    [duration, live?.track === track ? live.first : null, load, elapsed, elapsed / duration].forEach((value, i) => {
+    [duration, track.first?.id && track.first.id === id ? track.first.seconds : null, load, elapsed, elapsed / duration].forEach((value, i) => {
       metrics[i].textContent = value === null ? "—" : value.toFixed(2) + (i < 4 ? " s" : "");
     });
     track.lastText = text;
     track.status = sample ? "本机问候样音" : song ? "歌曲已生成" : "已生成 · 24 kHz";
-    if (track === currentTrack && !app.running) notice.textContent = track.status;
+    if (track === currentTrack) notice.textContent = track.status;
     draw(track);
     update();
   }
 
-  function stopLive() {
-    if (!live || live.stopped) return;
-    if (!live.complete) post("stop", {id: live.id}).catch(() => {});
-    live.close();
+  function sameTrack(job, track) {
+    return track && job?.mode === "preview" && job.model === track.key && job.voice === track.voice;
   }
 
-  function showLive(progress, started) {
-    if (progress.stopped || progress.track !== currentTrack) return;
-    const {track, first, duration, played, paused, complete, pcm} = progress;
-    const waiting = first && played >= duration && !complete;
-    const elapsed = ((performance.now() - started) / 1000).toFixed(1);
-    const stage = !first ? "正在缓冲" : paused ? "已暂停" : waiting ? "等待下一段" : complete ? "播放中" : "边生成边播";
-    const label = stage + (first ? "" : " · " + elapsed + " 秒");
-    if (notice.textContent !== label) notice.textContent = label;
-    track.play.disabled = !first;
-    track.playing(!!first && !paused);
-    track.seek.disabled = true;
-    track.el.querySelector(".position").textContent = clock(played);
-    track.el.querySelector(".duration").textContent = clock(duration);
-    const metrics = track.el.querySelectorAll("dd");
-    if (!complete && duration) metrics[0].textContent = duration.toFixed(2) + " s";
-    if (first) metrics[1].textContent = first.toFixed(2) + " s";
-    draw({canvas: track.canvas, pcm}, played / duration || 0);
-  }
-
-  async function synthesize() {
-    if (live) return stopLive();
-    if (generate.disabled) return;
-    const text = script.value.trim();
+  function showLive(clip, message) {
+    if (!sameTrack(clip.job, currentTrack)) return;
     const track = currentTrack;
-    const {el, key, error, audio, play, seek, save} = track;
-    const started = performance.now();
-    const metrics = [...el.querySelectorAll("dd")];
-    const previous = metrics.map(entry => entry.textContent);
-    const data = {model: key, voice: track.voice, text};
-    let timer, received = false;
-    app.agent.stopReplay();
-    app.music?.pause();
-    app.running = track.generated = true;
-    audio.pause();
-    audio.currentTime = 0;
-    error.textContent = "";
-    el.setAttribute("aria-busy", "true");
-    app.library.render();
-    update();
+    notice.textContent = message;
+    track.play.disabled = false;
+    track.playing(!clip.paused && !!clip.first);
+    track.seek.disabled = true;
+    track.el.querySelector(".position").textContent = clock(clip.played);
+    track.el.querySelector(".duration").textContent = clock(clip.duration);
+    draw({canvas: track.canvas, pcm: clip.pcm}, clip.played / clip.duration || 0);
+    if (clip.first && !clip.replay) track.first = {id: clip.job.id, seconds: clip.first};
+  }
+
+  function endLive(clip) {
+    const track = tracks.get(clip.job.voice + ":" + clip.job.model);
+    if (!track) return;
+    track.playing(false);
+    track.play.disabled = track.seek.disabled = !track.pcm;
+    track.el.querySelector(".position").textContent = clock(track.audio.currentTime);
+    track.el.querySelector(".duration").textContent = clock(track.audio.duration || 0);
+    draw(track);
+    if (track === currentTrack) notice.textContent = track.status;
+  }
+
+  async function restore(track, job) {
+    if (!job || track.result === job.id || !track.audio.paused) return;
+    track.generated = true;
+    track.result = job.id;
     try {
-      if ($("#stream").checked) {
-        live = new LiveAudio(track);
-        await live.context.resume();
-        if (live.stopped) return;
-        update();
-        metrics.forEach(entry => { entry.textContent = "—"; });
-        el.querySelector(".caption").textContent = "";
-        save.removeAttribute("href");
-        save.setAttribute("aria-disabled", "true");
-        showLive(live, started);
-        timer = setInterval(() => showLive(live, started), 120);
-        const response = await post("speech", {...data, stream: true, id: live.id}, live.controller.signal);
-        const wav = await live.consume(response, started);
-        await display(track, wav, text);
-        received = true;
-        showLive(live, started);
-        await live.drained;
-      } else {
-        const tick = () => { notice.textContent = "合成中 · " + Math.floor((performance.now() - started) / 1000) + " 秒"; };
-        tick();
-        timer = setInterval(tick, 1000);
-        await display(track, await post("speech", data), text);
-        received = true;
-      }
+      const response = await request("/api/result/" + job.id);
+      await display(track, response, track.captions?.get(job.id) || "", false, job.id);
+      if (track.result === job.id) track.save.download = "DSS-" + job.model + "-" + job.id.slice(0, 8) + ".wav";
     } catch (err) {
-      if (!live?.stopped) {
-        const reason = err instanceof TypeError ? "本地连接中断，请检查启动窗口。" : err.message;
-        error.textContent = reason + (track.lastText ? " 已保留上次结果。" : "");
-        track.status = "合成失败";
-      }
-    } finally {
-      clearInterval(timer);
-      if (live) {
-        if (live.stopped) track.status = received ? "播放已停止" : "生成已停止";
-        live.close();
-        live = null;
-        track.playing(false);
-        if (!received) {
-          previous.forEach((value, i) => { metrics[i].textContent = value; });
-          if (audio.src) {
-            save.href = audio.src;
-            save.removeAttribute("aria-disabled");
-          }
-        }
-        play.disabled = seek.disabled = !track.pcm;
-        seek.value = 0;
-        el.querySelector(".position").textContent = "0:00";
-        el.querySelector(".duration").textContent = clock(track.pcm ? track.pcm.length / 24000 : 0);
-        draw(track);
-      }
-      el.removeAttribute("aria-busy");
-      app.running = false;
-      if (track === currentTrack) notice.textContent = track.status;
-      app.library.render();
-      update();
+      if (track.result === job.id) track.error.textContent = err.message;
     }
   }
 
-  window.addEventListener("pagehide", stopLive);
+  function sync(jobs) {
+    const track = currentTrack;
+    if (!track || !app.state) return;
+    const latest = jobs.findLast(job => sameTrack(job, track));
+    if (!latest) return;
+    const ready = jobs.findLast(job => job.download && sameTrack(job, track));
+    const live = app.tasks.live;
+    if (!sameTrack(live?.job, track)) restore(track, ready);
+    const previous = ready && latest.id !== ready.id ? " · 已保留上次结果" : "";
+    if (latest.id !== track.latest || latest.status !== track.phase) {
+      track.latest = latest.id;
+      track.phase = latest.status;
+      track.error.textContent = latest.error || "";
+      const message = {queued: "已排队", generating: "正在生成", waiting: "等待播放", stopping: "停止中",
+        stopped: "已停止" + previous, failed: "生成失败" + previous}[latest.status];
+      if (message) notice.textContent = message;
+    }
+    for (const id of track.captions?.keys() || []) {
+      if (id !== ready?.id && !jobs.some(job => job.id === id && job.active)) track.captions.delete(id);
+    }
+  }
+
+  async function synthesize() {
+    if (generate.disabled) return;
+    const track = currentTrack, text = script.value.trim();
+    track.error.textContent = "";
+    try {
+      const {id} = await sendSettings("speech", {model: track.key, voice: track.voice, text, stream: $("#stream").checked});
+      (track.captions ||= new Map()).set(id, text);
+      if (track === currentTrack) notice.textContent = "已加入任务列表";
+    } catch (err) {
+      track.error.textContent = err instanceof TypeError ? "本机连接中断，请检查启动窗口。" : err.message;
+    }
+  }
 
   generate.onclick = synthesize;
   script.oninput = update;
@@ -395,8 +360,7 @@ export function createStudio(app) {
   function pause() {
     currentTrack?.audio.pause();
     app.music?.pause();
-    stopLive();
   }
 
-  return {load, pause, showTrack, update, makeTrack, display};
+  return {load, pause, showTrack, update, makeTrack, sync, restore, showLive, endLive};
 }

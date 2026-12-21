@@ -100,7 +100,7 @@ export function createLibrary(app) {
     const labels = {missing: "一键下载", partial: "补齐文件", queued: "等待下载", downloading: "下载中",
       checking: "校验中", pausing: "正在暂停", paused: "已暂停", cancelling: "正在取消",
       failed: "重试下载", invalid: "校验失败", ready: "切换使用", runtime: "安装依赖"};
-    const blocked = app.running || app.managing || app.state.busy;
+    const blocked = !app.connected || app.managing;
     const ready = [];
     let pending = 0, installedCount = 0;
     for (const [key, row] of rows) {
@@ -126,7 +126,10 @@ export function createLibrary(app) {
       btn.disabled = app.managing || stopping || status === "invalid" || (status === "ready" && !music && (selected || blocked));
       const destructive = row.querySelector(".destructive");
       destructive.hidden = !(pausable || installed || ["paused", "failed"].includes(status));
-      destructive.disabled = app.managing || (installed && blocked);
+      const used = app.tasks.jobs.some(job => job.model === key &&
+        (job.generating || job.status === "queued" || job.status === "stopping"));
+      destructive.disabled = blocked || (installed && used);
+      destructive.title = used ? "任务正在使用这个模型" : "";
       destructive.textContent = installed ? "删除" : "取消下载";
       destructive.setAttribute("aria-label", destructive.textContent + " " + app.catalog[key].name);
       btn.classList.toggle("switch", status === "ready");

@@ -26,27 +26,25 @@ export function packetBytes(value) {
 }
 
 export class LiveAudio {
-  constructor(track, context) {
-    this.track = track;
-    this.id = crypto.randomUUID();
-    this.controller = new AbortController();
-    this.shared = !!context;
-    this.context = context || new AudioContext({latencyHint: "interactive"});
+  constructor(job, context, offset) {
+    this.job = job;
+    this.offset = offset;
+    this.stopped = false;
+    this.context = context;
     this.gain = this.context.createGain();
     this.gain.connect(this.context.destination);
     this.pcm = new Int16Array(0);
     this.next = 0;
-    this.position = 0;
+    this.position = offset / 24000;
     this.first = 0;
     this.drained = new Promise(resolve => { this.resolve = resolve; });
   }
 
   get duration() { return this.pcm.length / 24000; }
   get paused() { return this.context.state === "suspended"; }
-  get stopped() { return this.controller.signal.aborted; }
 
   get played() {
-    if (!this.next) return 0;
+    if (!this.next) return Math.min(this.position, this.duration);
     this.position = Math.max(this.position, this.duration - Math.max(0, this.next - this.context.currentTime));
     return this.position;
   }
@@ -60,8 +58,8 @@ export class LiveAudio {
     const ctx = this.context;
     // Breeze starts with tiny packets. Give it a short lead before scheduling playback.
     if (!this.next) {
-      if (!final && this.track.key !== "kitten" && this.duration < .8) return;
-      pcm = this.pcm;
+      pcm = this.pcm.subarray(this.offset);
+      if (!pcm.length || (!final && this.job.model !== "kitten" && pcm.length < 19200)) return;
       this.gain.gain.value = previewVolume(pcm);
     }
     const buffer = ctx.createBuffer(1, pcm.length, 24000);
@@ -86,28 +84,10 @@ export class LiveAudio {
     if (this.context.currentTime >= this.next) this.resolve();
   }
 
-  async consume(response, started) {
-    let end;
-    for await (const packet of speechPackets(response)) {
-      if (this.stopped) throw new DOMException("已停止", "AbortError");
-      const bytes = packetBytes(packet.pcm ?? packet.header);
-      if (packet.pcm) this.queue(new Int16Array(bytes.buffer), started);
-      else end = {...packet, bytes};
-    }
-    if (!end || end.bytes.length !== 44 || !this.pcm.length ||
-        new DataView(end.bytes.buffer).getUint32(40, true) !== this.pcm.byteLength) {
-      throw new Error("语音流不完整。");
-    }
-    this.finish(started);
-    return new Response(new Blob([end.bytes, this.pcm], {type: "audio/wav"}),
-      {headers: {"X-Load": end.load, "X-Synthesis": end.elapsed}});
-  }
-
   close() {
-    this.controller.abort();
+    this.stopped = true;
     this.resolve();
     this.gain.disconnect();
-    if (!this.shared && this.context.state !== "closed") this.context.close();
   }
 }
 

@@ -1,12 +1,12 @@
-import { $, post, sendSettings } from "./shared.js";
-import { clock, packetBytes, speechPackets } from "./stream.js";
+import { $, request, sendSettings } from "./shared.js";
+import { clock } from "./stream.js";
 
 export function createMusic(app) {
   const lyrics = $("#lyrics"), style = $("#songStyle"), score = $("#score");
   const action = $("#makeSong"), notice = $("#songNotice"), steps = $("#songSteps");
   const track = app.studio.makeTrack("yue2");
   const stages = ["load", "plan", "song", "synthesize", "decode"];
-  let job, lastScore = "", stage, started;
+  let lastScore, active, started, timer;
   track.el.hidden = true;
   track.el.querySelector("dl > div:nth-child(2)").hidden = true;
   const warning = app.catalog.yue2.warning;
@@ -27,15 +27,12 @@ export function createMusic(app) {
     $("#musicState").textContent = ready ? "已就绪" : pending ? "安装中" : "待安装";
     $("#lyricsCount").textContent = lyrics.value.length + " / 2000";
     $("#scoreMode").textContent = score.value.trim() ? "使用指定乐谱" : "自动编曲";
-    lyrics.disabled = style.disabled = score.disabled = $("#songExample").disabled = !!job;
-    $("#clearLyrics").disabled = !!job || !lyrics.value;
-    $("#useScore").disabled = !!job || !lastScore;
-    $("#clearScore").disabled = !!job || !score.value;
-    action.disabled = job ? job.stopping : !app.connected || app.managing ||
-      (ready && (app.running || app.state.busy || !style.value.trim() || !lyrics.value.trim()));
-    action.querySelector("span").textContent = job ? (job.stopping ? "正在停止" : "停止生成") :
-      ready ? "生成歌曲" : pending ? "查看安装进度" : "前往模型库";
-    action.querySelector("use").setAttribute("href", job ? "#stop" : ready ? "#musicNote" : "#layers");
+    $("#clearLyrics").disabled = !lyrics.value;
+    $("#useScore").disabled = !lastScore;
+    $("#clearScore").disabled = !score.value;
+    action.disabled = !app.connected || app.managing || (ready && (!style.value.trim() || !lyrics.value.trim()));
+    action.querySelector("span").textContent = ready ? "生成歌曲" : pending ? "查看安装进度" : "前往模型库";
+    action.querySelector("use").setAttribute("href", ready ? "#musicNote" : "#layers");
   }
 
   function library(event) {
@@ -45,92 +42,72 @@ export function createMusic(app) {
   }
 
   function tick() {
-    const text = job.stopping ? "正在释放资源" : stage;
-    notice.textContent = text + " · " + clock((performance.now() - started) / 1000);
+    const {stage, done, total} = active.progress;
+    const current = stages.indexOf(stage);
+    Array.from(steps.children).forEach((step, i) => {
+      step.className = i < current ? "done" : i === current ? "current" : "";
+    });
+    const label = current < 0 ? "准备中" : steps.children[current].textContent + "中";
+    notice.textContent = label + (total ? " " + Math.round(100 * done / total) + "%" : "") +
+      " · " + clock((performance.now() - started) / 1000);
   }
 
-  async function stop() {
-    if (!job || job.stopping) return;
-    job.stopping = true;
-    const {id, controller} = job;
+  async function sync(jobs) {
+    const songs = jobs.filter(job => job.mode === "song");
+    const latest = songs.at(-1);
+    if (!latest) return;
+    const ready = songs.findLast(job => job.download);
+    const running = songs.find(job => job.generating);
+    if (running?.id !== active?.id) {
+      clearInterval(timer);
+      if (running) {
+        started = performance.now();
+        timer = setInterval(tick, 1000);
+      }
+    }
+    active = running;
+    steps.hidden = !running;
+    if (running) tick();
+    else if (latest.status === "queued") notice.textContent = latest.wait === "memory" ? "等待显存" : "已排队";
+    else if (latest.download) notice.textContent = "已生成 · 用时 " + clock(latest.elapsed);
+    else notice.textContent = (latest.error ? "生成失败" : "已停止") + (ready ? " · 已保留上次结果" : "");
+    $("#songError").textContent = latest.error ||
+      (latest.truncated ? "歌曲达到生成长度上限，可能未唱完。可下载当前片段或缩短歌词重试。" : "");
+    $("#songEmpty").hidden = !!running || !!ready;
+    if (ready) {
+      lastScore = ready.score && ready.id;
+      await app.studio.restore(track, ready);
+      track.el.hidden = !track.audio.src;
+    }
     update();
-    try {
-      const result = await sendSettings("stop", {id}, AbortSignal.timeout(5000));
-      if (!result.stopped) controller.abort();
-    } catch { controller.abort(); }
   }
 
   async function generate(event) {
-    if (job) return stop();
     if (app.state.models.yue2.status !== "ready") return library(event);
-    const id = crypto.randomUUID(), controller = new AbortController();
-    const request = {model: "yue2", id, style: style.value.trim(), lyrics: lyrics.value.trim(), abc: score.value.trim()};
-    app.studio.pause();
-    app.agent.stopReplay();
-    job = {id, controller};
-    started = performance.now();
-    stage = "准备中";
-    app.running = true;
-    app.revision++;
     $("#songError").textContent = "";
-    $("#songEmpty").hidden = true;
-    steps.hidden = false;
-    for (const step of steps.children) step.className = "";
-    app.studio.update();
-    app.library.render();
-    tick();
-    const timer = setInterval(tick, 1000);
     try {
-      const response = await post("music", request, controller.signal);
-      const chunks = [];
-      let result;
-      for await (const packet of speechPackets(response)) {
-        if (packet.stage) {
-          const current = stages.indexOf(packet.stage);
-          Array.from(steps.children).forEach((step, i) => {
-            step.className = i < current ? "done" : i === current ? "current" : "";
-          });
-          stage = steps.children[current].textContent + "中";
-          if (packet.total) stage += " " + Math.round(100 * packet.done / packet.total) + "%";
-          tick();
-        }
-        if (packet.wav) chunks.push(packetBytes(packet.wav));
-        if (packet.elapsed) result = packet;
-      }
-      if (!result || !chunks.length) throw new Error("未收到完整歌曲，请检查本机服务。");
-      const wav = new Response(new Blob(chunks, {type: "audio/wav"}), {headers: {
-        "X-Load": result.load, "X-Synthesis": result.elapsed - result.load
-      }});
-      await app.studio.display(track, wav, request.lyrics);
-      lastScore = result.score;
-      track.el.hidden = false;
-      track.save.download = "DSS-YuE2-" + id.slice(0, 8) + ".wav";
-      notice.textContent = "已生成 · 用时 " + clock(result.elapsed);
-      if (result.truncated) $("#songError").textContent = "已达到生成长度上限，歌曲可能未唱完。可下载当前片段或缩短歌词重试。";
+      await sendSettings("music", {model: "yue2", style: style.value.trim(), lyrics: lyrics.value.trim(), abc: score.value.trim()});
+      if (!active) notice.textContent = "已加入任务列表";
     } catch (error) {
-      notice.textContent = job.stopping ? "已停止生成" : "未能生成";
-      if (!job.stopping) $("#songError").textContent = error instanceof TypeError ? "连接中断，请检查启动窗口。" : error.message;
-      if (track.audio.src) notice.textContent += " · 保留上次结果";
-    } finally {
-      clearInterval(timer);
-      steps.hidden = true;
-      $("#songEmpty").hidden = !track.el.hidden;
-      job = null;
-      app.running = false;
-      app.revision++;
-      app.studio.update();
-      app.library.render();
+      $("#songError").textContent = error instanceof TypeError ? "连接中断，请检查启动窗口。" : error.message;
     }
   }
 
   $("#musicModel").onclick = library;
   $("#songExample").onclick = example;
   $("#clearLyrics").onclick = () => { lyrics.value = ""; update(); lyrics.focus(); };
-  $("#useScore").onclick = () => { score.value = lastScore; update(); score.focus(); };
+  $("#useScore").onclick = async () => {
+    try {
+      const response = await request("/api/score/" + lastScore);
+      if (!response.ok) throw new Error();
+      score.value = await response.text();
+      update();
+      score.focus();
+    } catch { $("#songError").textContent = "未能载入这首歌的乐谱，请在任务记录里下载。"; }
+  };
   $("#clearScore").onclick = () => { score.value = ""; update(); };
   lyrics.oninput = style.oninput = score.oninput = update;
   action.onclick = generate;
-  window.addEventListener("pagehide", stop);
   example();
-  return {update, pause: () => track.audio.pause()};
+  return {update, sync, pause: () => track.audio.pause()};
 }

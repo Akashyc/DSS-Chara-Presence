@@ -67,7 +67,7 @@ class PageSession:
             return False
 
     def events(self, key):
-        """Stream task changes and just the head's PCM. A reload starts at its last acknowledgement."""
+        """Restore the full clip for replay, with the exact sample to resume from."""
         previous = current = None
         while True:
             with self.tasks.changed:
@@ -81,9 +81,9 @@ class PageSession:
                 if job and job.pcm:
                     if current is not job:
                         current = job
-                        cursor = job.offset * 2
+                        cursor = 0
                         ended = False
-                        packet.update(begin=job.id, offset=job.offset)
+                        packet.update(begin=job.id, offset=job.offset, waited=time.monotonic() - job.submitted)
                     if cursor < len(job.pcm):
                         end = min(cursor + 96 * 1024, len(job.pcm))
                         packet.update(id=job.id, pcm=base64.b64encode(job.pcm[cursor:end]).decode("ascii"))
