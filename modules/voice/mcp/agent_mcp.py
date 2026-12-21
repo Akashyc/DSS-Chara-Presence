@@ -11,6 +11,7 @@ from typing import Literal
 from urllib.parse import quote
 
 from mcp.server.mcpserver import Audio, Context, Extension, MCPServer, MethodBinding
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import CallToolResult, EmptyResult, RequestParams, TextContent
 
 # The host launches this file by absolute path from its own working directory.
@@ -60,8 +61,10 @@ def call(action, scope="", text=None, scene=None, task_id=None):
         })
         response = connection.getresponse()
         data = response.read()
+        if 400 <= response.status < 500 and response.getheader("Content-Type", "").startswith("text/plain"):
+            raise ToolError(data[:512].decode("utf-8", errors="replace"))
         if response.status != 200:
-            raise ValueError(data[:512].decode("utf-8", errors="replace"))
+            raise ToolError("本机语音室没有完成请求，请检查启动窗口。")
         if action in ("auto", "reply", "file", "result") and response.getheader("Content-Type") == "audio/wav":
             return audio_result(data, response.getheader("X-DSS-Task"))
         result = json.loads(data)
@@ -96,7 +99,7 @@ class CodexLeases(Extension):
 
     async def release(self, ctx, params):
         leases.discard(params.leaseId)
-        with suppress(RuntimeError, ValueError):
+        with suppress(RuntimeError, ValueError, ToolError):
             await asyncio.to_thread(call, "release", params.leaseId.hex)
         return EmptyResult()
 
@@ -113,7 +116,7 @@ def session(ctx):
 
 async def heartbeat():
     while True:
-        with suppress(RuntimeError, ValueError):
+        with suppress(RuntimeError, ValueError, ToolError):
             await asyncio.to_thread(call, "heartbeat")
         await asyncio.sleep(4)
 
@@ -127,7 +130,7 @@ async def lifespan(_):
         task.cancel()
         with suppress(asyncio.CancelledError):
             await task
-        with suppress(RuntimeError, ValueError):
+        with suppress(RuntimeError, ValueError, ToolError):
             call("disconnect")
 
 

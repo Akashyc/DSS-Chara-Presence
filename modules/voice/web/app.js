@@ -6,10 +6,6 @@ import { createLibrary } from "./library.js";
 import { createTasks } from "./tasks.js";
 
 const app = {connected: false, managing: false, revision: 0, applyState};
-app.studio = createStudio(app);
-app.agent = createAgent(app);
-app.library = createLibrary(app);
-app.tasks = createTasks(app);
 
 function showView() {
   const links = [...document.querySelectorAll("nav a:not([hidden])")];
@@ -97,6 +93,12 @@ async function monitor() {
 }
 
 async function init() {
+  if (!app.tasks) {
+    app.studio = createStudio(app);
+    app.agent = createAgent(app);
+    app.library = createLibrary(app);
+    app.tasks = createTasks(app);
+  }
   $("#offline").hidden = true;
   app.studio.update();
   try {
@@ -148,9 +150,11 @@ async function openStudio() {
       const response = await connectPage(previous);
       if (response.status === 409 && (!previous || performance.now() >= retryUntil)) {
         sessionStorage.removeItem("studioPage");
-        const message = document.createElement("p");
-        message.id = "offline";
+        if (app.tasks) return location.reload();
+        removeEventListener("hashchange", showView);
+        const message = $("#offline");
         message.textContent = await response.text();
+        message.hidden = false;
         document.body.replaceChildren(message);
         return;
       }

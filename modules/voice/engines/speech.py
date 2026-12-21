@@ -77,7 +77,7 @@ def synthesize(data, emit=None, stop=None, *, want_wav=True):
             loading = elapsed = 0
             for phrase in phrases(text) if emit is not None else [text]:
                 check()
-                samples, rate, load, duration = kitten.generate(phrase, path, transcript)
+                samples, rate, load, duration = kitten.generate(phrase, path, transcript, stop)
                 deliver(samples, rate)
                 loading += load
                 elapsed += duration

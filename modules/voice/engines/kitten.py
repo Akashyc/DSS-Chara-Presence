@@ -2,10 +2,10 @@
 import os
 import sys
 import time
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, wait
 from concurrent.futures.process import BrokenProcessPool
 from functools import cache
-from multiprocessing import get_context
+from multiprocessing import active_children, get_context
 
 from ..config import CACHE, KITTEN_ENV, MODELS_DIR, PORTABLE
 from ..server.catalog import HUB, KITTEN
@@ -47,7 +47,7 @@ def infer(text, path, transcript):
     return samples, engine.sample_rate, ready - start, time.perf_counter() - ready
 
 
-def generate(text, path, transcript):
+def generate(text, path, transcript, stop=None):
     # PyTorch can retain several GiB after deleting an engine. Exit the worker on model switch.
     global pool, pid
     start = time.perf_counter()
@@ -56,7 +56,18 @@ def generate(text, path, transcript):
             pool = ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn"))
             pid = pool.submit(os.getpid).result()
         setup = time.perf_counter() - start
-        samples, rate, loading, elapsed = pool.submit(infer, text, path, transcript).result()
+        future = pool.submit(infer, text, path, transcript)
+        while stop is not None and not wait([future], timeout=.1).done:
+            if stop.is_set():
+                from .speech import Cancelled
+                # Python 3.12 cannot cancel an executing Future. End only this pool's child.
+                for child in active_children():
+                    if child.pid == pid:
+                        child.terminate()
+                        break
+                release()
+                raise Cancelled
+        samples, rate, loading, elapsed = future.result()
         return samples, rate, setup + loading, elapsed
     except BrokenProcessPool:
         release()
