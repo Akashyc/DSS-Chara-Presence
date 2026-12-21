@@ -104,6 +104,12 @@ class AutoReplyTest(unittest.TestCase):
 
         self.assertFalse(speaks())
         configure("interval", 2)
+
+        def missing(_):
+            raise agent_audio.voices.InvalidInput("模型已移除")
+
+        with self.assertRaises(agent_audio.voices.InvalidInput):
+            studio.begin("a", "auto", "breeze-q4", "早上好。", "chat", check_model=missing)
         self.assertFalse(speaks("a"))
         self.assertFalse(speaks("b"))
         self.assertTrue(speaks(action="reply"))

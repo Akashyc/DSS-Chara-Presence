@@ -239,7 +239,7 @@ class Studio(BaseHTTPRequestHandler):
         if not job:
             return self.reply(404, "当前会话没有该文件任务。")
         if not job.done.is_set():
-            how = ("请在语音室下载，重连新版 MCP 后可用任务号取件。" if legacy else
+            how = ("请保持连接，生成完成后到语音室「本次记录」下载。本次无法用任务号取件，请勿重发。" if legacy else
                    "稍后在原会话用 avatar_voice_result(task_id) 取回，无需再次生成。")
             return self.send_json({"success": True, "status": job.status, "task_id": job.id,
                                    "message": f"语音任务 {job.id} 尚未完成。{how}"})
@@ -252,12 +252,14 @@ class Studio(BaseHTTPRequestHandler):
             return self.reply(404, "这份 WAV 已被移动或修改，请检查语音输出目录。")
         return self.reply(200, wav, "audio/wav", **({} if legacy else {"X-DSS-Task": job.id}))
 
-    def listen(self, key, previous):
+    def listen(self, key, recovery):
+        if not valid_id(key) or not valid_id(recovery):
+            return self.reply(400, "请重新打开语音室。")
         # A reload can reach us before the original stream observes the closed socket.
-        if page.owns(previous):
-            with tasks.changed:
-                tasks.changed.wait_for(lambda: not page.owns(previous), timeout=1.5)
-        if not valid_id(key) or not page.attach(key, previous):
+        with tasks.changed:
+            if page.recovery == recovery:
+                tasks.changed.wait_for(lambda: not tasks.enabled, timeout=1.5)
+        if not page.attach(key, recovery):
             return self.reply(409, session.DUPLICATE)
         try:
             self.start_reply(200, "application/x-ndjson")
@@ -361,7 +363,7 @@ class Studio(BaseHTTPRequestHandler):
             return self.mcp_call(data, hashlib.sha256(owner.encode("ascii")).hexdigest())
         key = self.headers.get("X-DSS-Page", "")
         if self.path == "/api/page":
-            return self.listen(key, data.get("previous"))
+            return self.listen(key, data.get("recovery"))
         if not page.owns(key):
             return self.reply(403, session.DUPLICATE)
         if self.path == "/api/leave":
@@ -369,7 +371,7 @@ class Studio(BaseHTTPRequestHandler):
             return self.send_json({"ok": True})
         if self.path == "/api/playback":
             try:
-                tasks.playback(data.get("id"), data.get("state"), data.get("offset"))
+                page.playback(key, data)
             except InvalidInput as error:
                 return self.reply(400, str(error))
             return self.send_json({"ok": True})

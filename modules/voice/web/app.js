@@ -143,12 +143,14 @@ addEventListener("pageshow", event => { if (event.persisted) location.reload(); 
 
 async function openStudio() {
   const reload = performance.getEntriesByType("navigation")[0]?.type === "reload";
-  let previous = reload && sessionStorage.getItem("studioPage");
+  // Rotate a copied tab's identity before any network wait. Only a reload keeps it.
+  const recovery = (reload && sessionStorage.getItem("studioPage")) || crypto.randomUUID().replaceAll("-", "");
+  sessionStorage.setItem("studioPage", recovery);
   let retryUntil = performance.now() + 2000;
   while (!leaving) {
     try {
-      const response = await connectPage(previous);
-      if (response.status === 409 && (!previous || performance.now() >= retryUntil)) {
+      const response = await connectPage(recovery);
+      if (response.status === 409 && ((!reload && !app.tasks) || performance.now() >= retryUntil)) {
         sessionStorage.removeItem("studioPage");
         if (app.tasks) return location.reload();
         removeEventListener("hashchange", showView);
@@ -160,7 +162,6 @@ async function openStudio() {
       }
       if (response.ok) {
         attached = true;
-        previous = sessionStorage.getItem("studioPage");
         if (!app.state) await init();
         setOnline(true);
         for await (const packet of speechPackets(response)) app.tasks?.receive(packet);

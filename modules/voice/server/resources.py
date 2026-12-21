@@ -97,6 +97,28 @@ def capacity():
     return Capacity(None, 0, ram)
 
 
+def resident(job):
+    """Breeze uses Vulkan in this process. CUDA models each have a dedicated worker."""
+    if job.song or job.model == "drama3-w4a8":
+        worker = music.worker if job.song else drama.worker
+        if not worker or worker.poll() is not None:
+            return 0, 0
+        pid = worker.pid
+        processes = nv.nvmlDeviceGetComputeRunningProcesses
+    else:
+        pid = os.getpid()
+        processes = nv.nvmlDeviceGetGraphicsRunningProcesses
+    try:
+        ram = psutil.Process(pid).memory_info().rss
+    except psutil.Error:
+        return 0, 0
+    try:
+        used = next((p.usedGpuMemory for p in processes(gpu) if p.pid == pid), 0)
+    except (nv.NVMLError, OSError):
+        used = None
+    return used, ram
+
+
 class Budget:
     """Learn on solo runs only. Never attribute overlapping allocations to one model."""
 
@@ -108,6 +130,7 @@ class Budget:
     def begin(self, job, now):
         self.start = now
         self.high = (0, 0)
+        self.base = resident(job) if now.device and CATALOG[job.model].gpu_gib else (0, 0)
 
     def sample(self, job, now):
         if self.start is None or self.start.device != now.device:
@@ -138,9 +161,13 @@ class Budget:
         new = self.peaks.get((now.device, other.model))
         if not live or not new:
             return False
-        # WDDM can hide per-process VRAM. Count only growth since the solo start,
-        # reserve through decode and keep extra headroom for desktop allocations.
-        gpu_left = max(0, max(live[0], self.high[0]) - max(0, self.start.free - now.free))
-        ram_left = max(0, max(live[1], self.high[1]) - max(0, self.start.ram - now.ram))
+        # Never credit other programs' allocations. WDDM can hide a PID's VRAM
+        # usage, in which case free memory must cover both full peaks.
+        used, ram = resident(running)
+        growth = 0 if used is None or self.base[0] is None else used - self.base[0]
+        credit = max(0, min(growth, self.start.free - now.free))
+        ram_credit = max(0, min(ram - self.base[1], self.start.ram - now.ram))
+        gpu_left = max(0, max(live[0], self.high[0]) - credit)
+        ram_left = max(0, max(live[1], self.high[1]) - ram_credit)
         return (now.free >= new[0] + gpu_left + max(GiB, (new[0] + live[0]) * .1)
                 and now.ram >= new[1] + ram_left + 2 * GiB)

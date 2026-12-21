@@ -59,6 +59,16 @@ class DeliveryTest(unittest.TestCase):
         self.tasks.close()
         self.assertEqual(next(self.output.iterdir()).read_bytes(), self.wav)
 
+    def test_owner_released_during_admission(self):
+        # The bridge was identified, but the model lock was busy when this chat closed.
+        with patch.object(app, "models_lock") as lock:
+            lock.__enter__.side_effect = lambda: self.call("release")
+            code, _, _ = self.call()
+        self.assertEqual(code, 400)
+        self.synth.assert_not_called()
+        self.assertFalse(self.output.exists())
+        self.assertEqual(self.call(scope="c")[1], self.wav)
+
     def test_timeout_boundary(self):
         gate = threading.Event()
         self.addCleanup(gate.set)
@@ -89,3 +99,13 @@ class DeliveryTest(unittest.TestCase):
         self.assertTrue(job.info()["unconfirmed"])
         self.assertEqual(job.audio().read(), data)
         self.assertEqual(self.call("result", task_id=job.id)[0], 404)
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        self.synth.side_effect = lambda *a, **kw: (gate.wait(3) and self.wav, 1, 2)
+        with patch.object(app, "FILE_WAIT", 0):
+            _, pending, _ = self.call(modern=False)
+        self.assertIn("保持连接", pending["message"])
+        self.assertIn("本次记录", pending["message"])
+        gate.set()
+        self.assertTrue(self.tasks.jobs[pending["task_id"]].done.wait(2))
+        self.assertFalse(self.output.exists())

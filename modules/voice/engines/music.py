@@ -71,6 +71,8 @@ def generate(request, stop, send, *, destination=None):
                 if event == b"exit":
                     raise InvalidInput("音乐进程已退出，请检查运行库、可用内存和 NVIDIA 驱动。")
                 item = json.loads(event)
+                if item.get("memory"):
+                    raise MemoryError
                 if "error" in item:
                     raise InvalidInput(item["error"])
                 if "score" in item:
@@ -145,7 +147,7 @@ def render():
             wav.writeframes((audio * (32767 * min(1, .84 / peak))).astype("<i2").tobytes())
         report(score=plan.abc, load=load, truncated=semantic.truncated)
     except (MemoryError, torch.OutOfMemoryError):
-        report(error="可用显存或内存不足，请等其他显卡任务结束后重试。")
+        report(memory=True)
     except ValueError:
         report(error="请检查歌词和乐谱长度，或在模型库重新扫描 YuE2 文件。")
 

@@ -59,6 +59,7 @@ class Client:
     sessions: int | None = None
     counts: dict = field(default_factory=dict)
     sources: dict = field(default_factory=dict)
+    released: set = field(default_factory=set)
 
 
 class AgentAudio:
@@ -208,6 +209,7 @@ class AgentAudio:
         with self.lock:
             if release:
                 if owner in self.clients:
+                    self.clients[owner].released.add(scope)
                     self.clients[owner].counts.pop(scope, None)
                     self.clients[owner].sources.pop(scope, None)
                 self._revoke(owner, scope)
@@ -237,12 +239,12 @@ class AgentAudio:
 
     def begin(self, owner, action, model, text, scene=None, scope="", *, legacy=False, check_model=None):
         with self.lock:
-            # Management may have revoked this bridge since the HTTP request arrived.
-            if owner not in self.clients or owner in self.restrictions:
+            # The bridge or a single chat can be released while waiting for the model lock.
+            client = self.clients.get(owner)
+            if not client or owner in self.restrictions or scope in client.released:
                 if action == "auto":
                     return None
-                raise voices.InvalidInput("此 MCP 连接已停用，请在「Agent 连接」中查看。")
-            client = self.clients[owner]
+                raise voices.InvalidInput("此 MCP 连接已停用或会话已结束，请在宿主重新连接。")
             profile = self._profile(client.host)
             voice, mode, auto = profile["voice"], profile["replyMode"], profile["autoReply"]
             model = profile["model"] or model
@@ -259,12 +261,13 @@ class AgentAudio:
                 mode = "message"
             data = {"model": model, "voice": voice, "text": text}
             speech.validate(data)
-            if action == "auto" and not self._should_speak(client, scope, scene, auto):
-                return None
             if check_model:
                 check_model(model)
-            if scope not in client.sources:
-                self.sequences[client.host] = self.sequences.get(client.host, 0) + 1
-                client.sources[scope] = self.sequences[client.host]
-            return self.tasks.submit(Job(data, mode, owner, scope, client.host,
-                                         legacy=legacy, source=client.sources[scope]))
+            with self.tasks.changed:
+                if action == "auto" and (not self.tasks.enabled or not self._should_speak(client, scope, scene, auto)):
+                    return None
+                if scope not in client.sources:
+                    self.sequences[client.host] = self.sequences.get(client.host, 0) + 1
+                    client.sources[scope] = self.sequences[client.host]
+                return self.tasks.submit(Job(data, mode, owner, scope, client.host,
+                                             legacy=legacy, source=client.sources[scope]))

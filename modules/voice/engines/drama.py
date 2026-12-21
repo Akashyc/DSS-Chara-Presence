@@ -77,7 +77,7 @@ def generate(text, path, transcript, deliver, check):
                 elif event == b"done" and index and ready is not None:
                     return ready - started, time.perf_counter() - ready
                 elif event == b"memory":
-                    raise InvalidInput("Drama 3 可用显存或内存不足，请释放资源后再试。")
+                    raise MemoryError
                 else:
                     raise InvalidInput("Drama 3 未能完成配音，请检查 NVIDIA 驱动、模型和台词标记。")
         except BaseException:

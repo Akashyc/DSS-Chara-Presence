@@ -14,43 +14,63 @@ class SessionTest(unittest.TestCase):
         self.addCleanup(self.queue.close)
         self.page = session.PageSession(self.queue)
         self.a, self.b = "a" * 32, "b" * 32
+        self.recovery = "d" * 32
 
     def test_one_page(self):
         self.assertFalse(self.page.expire())
         self.assertFalse(self.queue.enabled)
-        self.assertTrue(self.page.attach(self.a))
-        self.assertFalse(self.page.attach(self.b))
-        self.assertFalse(self.page.attach(self.b, self.a))
+        self.assertTrue(self.page.attach(self.a, self.recovery))
+        self.assertFalse(self.page.attach(self.b, "e" * 32))
+        self.assertFalse(self.page.attach(self.b, self.recovery))
         self.assertFalse(self.page.owns(self.b))
         self.page.detach(self.b)
         self.assertTrue(self.page.owns(self.a))
         self.assertTrue(self.queue.enabled)
 
+    def test_repeated_reload_before_first_response(self):
+        recovery = "d" * 32
+        self.assertTrue(self.page.attach(self.a, recovery))
+        self.page.detach(self.a)
+        self.assertFalse(self.page.attach(self.b, "e" * 32))
+        self.assertTrue(self.page.attach(self.b, recovery))
+        # This socket dropped before the browser processed the successful response.
+        self.page.detach(self.b)
+        self.assertTrue(self.page.attach("c" * 32, recovery))
+        self.assertFalse(self.page.owns(self.a))
+        self.assertFalse(self.page.owns(self.b))
+        self.assertFalse(self.page.owns(recovery))
+
     @patch.object(session.time, "monotonic")
     def test_reload_grace(self, clock):
         clock.return_value = 10
-        self.page.attach(self.a)
+        self.page.attach(self.a, self.recovery)
         job = tasks.Job({"model": "kitten"}, "speak")
         self.queue.jobs[job.id] = job
         job.pcm.extend(b"abcd")
-        self.queue.playback(job.id, "paused", 1)
+        self.page.playback(self.a, {"id": job.id, "sequence": 2, "state": "paused", "offset": 1})
+        self.page.playback(self.a, {"id": job.id, "sequence": 1, "state": "playing", "offset": 0})
+        self.assertEqual(job.play, "paused")
         self.page.detach(self.a)
         self.assertFalse(self.queue.enabled)
         with self.assertRaises(tasks.InvalidInput):
             self.queue.submit(tasks.Job({"model": "kitten"}, "speak"))
-        self.assertFalse(self.page.attach(self.b))
+        self.assertFalse(self.page.attach(self.b, self.a))
         clock.return_value = 14.99
-        self.assertTrue(self.page.attach(self.b, self.a))
+        self.assertTrue(self.page.attach(self.b, self.recovery))
         packet = next(self.page.events(self.b))
         self.assertEqual(packet["offset"], 1)
         self.assertEqual(base64.b64decode(packet["pcm"]), b"abcd")
+        self.page.playback(self.a, {"id": job.id, "sequence": 3, "state": "playing", "offset": 2})
+        self.assertEqual(job.play, "paused")
+        self.page.playback(self.b, {"id": job.id, "sequence": 1, "state": "playing", "offset": 2})
+        self.assertEqual(job.play, "playing")
         self.page.detach(self.a)
         clock.return_value = 16
         self.assertFalse(self.page.expire())
         self.assertTrue(self.page.owns(self.b))
         self.page.detach(self.b)
         clock.return_value = 21
-        self.assertFalse(self.page.attach(self.a, self.b))
+        self.assertFalse(self.page.attach(self.a, self.recovery))
         self.assertTrue(self.page.expire())
         self.assertFalse(self.page.expire())
 
@@ -58,7 +78,7 @@ class SessionTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.object(config, "OUTPUT", Path(tmp) / "voice"), \
                 patch.object(config, "CACHE", Path(tmp) / "cache"), \
                 patch.object(tasks.speech, "synthesize", return_value=(b"audio", 1, 2)):
-            self.page.attach(self.a)
+            self.page.attach(self.a, self.recovery)
             data = {"model": "breeze-q4", "stream": True}
             work = self.queue.submit(tasks.Job(data, "preview"))
             saved = self.queue.submit(tasks.Job(data, "both"))

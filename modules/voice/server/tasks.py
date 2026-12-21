@@ -321,6 +321,9 @@ class TaskQueue:
                 job.error = "保存结果失败，请检查本机目录、可用磁盘空间和写入权限。"
             elif isinstance(error, MemoryError):
                 job.error = "可用显存或内存不足，请释放资源后重试。"
+                with self.changed:
+                    if job.peer and not job.stop.is_set():
+                        self.budget.block(job.model, job.peer)
             else:
                 job.error = f"生成中断（{type(error).__name__}），请检查本机模型和运行环境。"
             if not job.song:
@@ -329,8 +332,6 @@ class TaskQueue:
             with self.changed:
                 del self.running[job.song]
                 if job.stop.is_set() or job.error:
-                    if job.error and job.peer and not job.stop.is_set():
-                        self.budget.block(job.model, job.peer)
                     if path and not job.path:
                         self.results.remove(path)
                     job.state = "failed" if job.error else "stopped"

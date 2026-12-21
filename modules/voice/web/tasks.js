@@ -12,7 +12,7 @@ export function createTasks(app) {
   const player = $("#agentPlayer"), toggle = $("#agentPause");
   const preference = "dss.voice.pinned";
   let jobs = [], maxHistory = 20, pinned = false;
-  let live = null, last = null, context, timer, pending = [];
+  let live = null, last = null, context, timer, pending = [], sequence = 0;
 
   function show(value, fixed = pinned) {
     pinned = value && fixed;
@@ -175,7 +175,7 @@ export function createTasks(app) {
   function report(clip, state) {
     if (clip.replay) return;
     const frames = state === "ended" ? clip.pcm.length : Math.floor(clip.played * 24000);
-    const data = {id: clip.job.id, state, offset: frames};
+    const data = {id: clip.job.id, state, offset: frames, sequence: ++sequence};
     sendSettings("playback", data).catch(async () => {
       if (state !== "ended" || !jobs.some(j => j.id === data.id && j.play)) return;
       try { await sendSettings("playback", data); }
@@ -202,6 +202,7 @@ export function createTasks(app) {
     const clip = new LiveAudio(job, context, offset);
     live = Object.assign(clip, {replay, manualPause: !replay && job.play === "paused",
       started: performance.now() - waited * 1000});
+    if (job.mode === "preview") app.studio.sync(jobs);
     if (!replay) last = null;
     if (clip.manualPause) context.suspend();
     else if (context.state === "suspended") context.resume().catch(status);

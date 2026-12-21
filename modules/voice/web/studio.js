@@ -212,7 +212,7 @@ export function createStudio(app) {
   }
 
   async function display(track, response, text, sample = false, id) {
-    const {el, audio, play, save, seek} = track;
+    const {el, audio, play, seek} = track;
     if (!response.ok) throw new Error((await response.text()).slice(0, 150));
     const buffer = await response.arrayBuffer();
     if ((sample && track.generated) || (id && track.result !== id)) return;
@@ -245,8 +245,9 @@ export function createStudio(app) {
     // Attenuate louder previews to about -24 dBFS RMS without changing the WAV.
     audio.volume = previewVolume(pcm);
     if (audio.src) URL.revokeObjectURL(audio.src);
-    save.href = audio.src = URL.createObjectURL(new Blob([buffer], {type: "audio/wav"}));
-    save.removeAttribute("aria-disabled");
+    audio.src = URL.createObjectURL(new Blob([buffer], {type: "audio/wav"}));
+    track.rendered = id;
+    syncDownload(track);
     seek.max = duration;
     seek.value = 0;
     play.disabled = seek.disabled = false;
@@ -259,8 +260,11 @@ export function createStudio(app) {
     });
     track.lastText = text;
     track.status = sample ? "本机问候样音" : song ? "歌曲已生成" : "已生成 · 24 kHz";
-    if (track === currentTrack) notice.textContent = track.status;
-    draw(track);
+    if (sameTrack(app.tasks.live?.job, track)) showLive(app.tasks.live, $("#agentProgress").textContent);
+    else {
+      if (track === currentTrack) notice.textContent = track.status;
+      draw(track);
+    }
     update();
   }
 
@@ -268,9 +272,21 @@ export function createStudio(app) {
     return track && job?.mode === "preview" && job.model === track.key && job.voice === track.voice;
   }
 
+  function syncDownload(track) {
+    const {audio, save} = track, job = app.tasks.live?.job;
+    if (audio.src && (!sameTrack(job, track) || track.rendered === job.id)) {
+      if (save.href !== audio.src) save.href = audio.src;
+      save.removeAttribute("aria-disabled");
+    } else if (save.hasAttribute("href")) {
+      save.removeAttribute("href");
+      save.setAttribute("aria-disabled", "true");
+    }
+  }
+
   function showLive(clip, message) {
     if (!sameTrack(clip.job, currentTrack)) return;
     const track = currentTrack;
+    syncDownload(track);
     notice.textContent = message;
     track.play.disabled = false;
     track.playing(!clip.paused && !!clip.first);
@@ -284,6 +300,7 @@ export function createStudio(app) {
   function endLive(clip) {
     const track = tracks.get(clip.job.voice + ":" + clip.job.model);
     if (!track) return;
+    syncDownload(track);
     track.playing(false);
     track.play.disabled = track.seek.disabled = !track.pcm;
     track.el.querySelector(".position").textContent = clock(track.audio.currentTime);
@@ -311,8 +328,8 @@ export function createStudio(app) {
     const latest = jobs.findLast(job => sameTrack(job, track));
     if (!latest) return;
     const ready = jobs.findLast(job => job.download && sameTrack(job, track));
-    const live = app.tasks.live;
-    if (!sameTrack(live?.job, track)) restore(track, ready);
+    const live = app.tasks.live?.job;
+    restore(track, sameTrack(live, track) ? jobs.find(job => job.id === live.id && job.download) : ready);
     const previous = ready && latest.id !== ready.id ? " · 已保留上次结果" : "";
     if (latest.id !== track.latest || latest.status !== track.phase) {
       track.latest = latest.id;

@@ -53,7 +53,8 @@ class TasksTest(unittest.TestCase):
         self.assertFalse(first.pcm)
         self.assertFalse(list(self.cache.iterdir()))
 
-    def test_vram_admission(self):
+    @patch.object(resources, "resident", return_value=(0, 0))
+    def test_vram_admission(self, resident):
         budget = Budget()
         song = Job({"model": "yue2"}, "song")
         other = voice("next")
@@ -72,6 +73,14 @@ class TasksTest(unittest.TestCase):
         self.assertFalse(budget.allows(song, other, Capacity(None, 0, 32 * GiB)))
         self.assertFalse(budget.allows(song, other, Capacity("gpu2", 19 * GiB, 32 * GiB)))
         budget.begin(song, Capacity("gpu", 16 * GiB, 32 * GiB))
+        # The desktop took most of the missing memory. The song still needs its decode budget.
+        resident.return_value = (GiB // 2, GiB)
+        self.assertFalse(budget.allows(song, other, Capacity("gpu", 9 * GiB, 24 * GiB)))
+        self.assertFalse(budget.allows(song, other, Capacity("gpu", 16 * GiB, 10 * GiB)))
+        resident.return_value = (None, 0)  # unavailable per-process VRAM
+        self.assertFalse(budget.allows(song, other, high))
+        self.assertTrue(budget.allows(song, other, start))
+        resident.return_value = (4 * GiB, 8 * GiB)
         self.assertTrue(budget.allows(song, other, high))
         self.assertFalse(budget.allows(song, other, Capacity("gpu", 12 * GiB, GiB)))
         self.assertTrue(budget.allows(song, Job({"model": "kitten"}, "preview"), high))
@@ -97,6 +106,24 @@ class TasksTest(unittest.TestCase):
         gate.set()
         self.assertTrue(song.done.wait(2))
         self.assertEqual((song.path.read_bytes(), song.score), (b"stereo", "C"))
+
+    def test_parallel_failure_only_blocks_on_memory_shortage(self):
+        self.enterContext(patch.object(resources, "capacity", return_value=Capacity(None, 0, 32 * GiB)))
+        self.enterContext(patch.object(tasks.speech, "synthesize", return_value=(None, .1, .2)))
+        for failure in (tasks.InvalidInput("请检查歌词"), MemoryError()):
+            speech = Job({"model": "kitten"}, "speak")
+
+            def generate(*args, **kwargs):
+                if not speech.done.wait(2):
+                    raise AssertionError("speech did not run alongside music")
+                raise failure
+
+            with patch.object(tasks.music, "generate", generate):
+                song = self.queue.submit(Job({"model": "yue2"}, "song"))
+                self.queue.submit(speech)
+                self.assertTrue(song.done.wait(3))
+            self.assertEqual((song.peer, speech.state), ("kitten", "finished"))
+            self.assertEqual(bool(self.queue.budget.blocked), isinstance(failure, MemoryError))
 
     def test_cancel_one(self):
         gate = threading.Event()

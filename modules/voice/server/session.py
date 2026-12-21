@@ -5,6 +5,8 @@ import sys
 import time
 from contextlib import contextmanager
 
+from .voices import InvalidInput
+
 GRACE = 5
 DUPLICATE = "语音室已打开，请返回原页面。"
 
@@ -33,16 +35,19 @@ class PageSession:
         self.tasks = tasks
         self.tasks.enabled = False
         self.key = None
+        self.recovery = None
         self.deadline = None
         self.expired = False
 
-    def attach(self, key, previous=None):
+    def attach(self, key, recovery):
         with self.tasks.changed:
-            if self.expired or self.tasks.closed or self.tasks.enabled:
+            if self.expired or self.tasks.closed or self.tasks.enabled or key == recovery:
                 return False
-            if self.key and (previous != self.key or key == previous or time.monotonic() >= self.deadline):
+            if self.key and (recovery != self.recovery or key == self.key or time.monotonic() >= self.deadline):
                 return False
             self.key = key
+            self.recovery = recovery
+            self.sequence = 0
             self.deadline = None
             self.tasks.enabled = True
             self.tasks.changed.notify_all()
@@ -51,6 +56,17 @@ class PageSession:
     def owns(self, key):
         with self.tasks.changed:
             return bool(key and key == self.key and self.tasks.enabled and not self.tasks.closed)
+
+    def playback(self, key, data):
+        with self.tasks.changed:
+            sequence = data.get("sequence")
+            if type(sequence) is not int or sequence <= 0:
+                raise InvalidInput("播放回执序号无效。")
+            # Older progress requests may arrive after a pause, or even after a reload.
+            if not self.owns(key) or sequence <= self.sequence:
+                return
+            self.tasks.playback(data.get("id"), data.get("state"), data.get("offset"))
+            self.sequence = sequence
 
     def detach(self, key):
         with self.tasks.changed:

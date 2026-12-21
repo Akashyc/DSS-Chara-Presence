@@ -15,11 +15,9 @@ export function request(path, options = {}) {
   return fetch(path, {...options, headers: {...options.headers, "X-DSS-Page": pageKey}});
 }
 
-export async function connectPage(previous) {
+export function connectPage(recovery) {
   pageKey = crypto.randomUUID().replaceAll("-", "");
-  const response = await post("page", {previous});
-  if (response.ok) sessionStorage.setItem("studioPage", pageKey);
-  return response;
+  return post("page", {recovery});
 }
 
 export function leavePage() {
