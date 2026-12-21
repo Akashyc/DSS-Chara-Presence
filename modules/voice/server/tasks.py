@@ -230,6 +230,9 @@ class TaskQueue:
                 if self.enabled:
                     self._dispatch()
                 if not self.running:
+                    if not self.enabled and any(job.state == "queued" for job in self.jobs.values()):
+                        self.changed.wait()
+                        continue
                     self.scheduler = None
                     return
                 self.changed.wait(.15)
@@ -340,8 +343,9 @@ class TaskQueue:
             if self.closed:
                 return
             self.closed = True
+            self.enabled = False
             self.cancel(error="语音室已退出。")
-            running = list(self.running.values())
-        for job in running:
-            job.done.wait()
+            for job in self.running.values():
+                job.done.set()
+            self.changed.wait_for(lambda: not self.running)
         self.results.close()

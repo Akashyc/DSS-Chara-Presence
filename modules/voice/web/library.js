@@ -1,4 +1,4 @@
-import { $, post, sendSettings, notice } from "./shared.js";
+import { $, post, request, sendSettings, notice } from "./shared.js";
 
 export function createLibrary(app) {
   const rows = new Map(), picker = $("#model");
@@ -212,7 +212,7 @@ export function createLibrary(app) {
     proxyStatus.className = "";
     proxyStatus.textContent = address.value = $("#proxyHint").textContent = "";
     try {
-      const response = await fetch("/api/proxy");
+      const response = await request("/api/proxy");
       if (!response.ok) throw new Error(await response.text());
       const settings = await response.json();
       address.value = settings.address;

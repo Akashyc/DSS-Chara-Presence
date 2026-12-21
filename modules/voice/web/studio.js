@@ -1,4 +1,4 @@
-import { $, post, sendSettings, voice, voices, notice, addVoice } from "./shared.js";
+import { $, post, request, sendSettings, voice, voices, notice, addVoice } from "./shared.js";
 import { LiveAudio, canvasSize, clock, draw, previewVolume } from "./stream.js";
 
 export function createStudio(app) {
@@ -57,7 +57,7 @@ export function createStudio(app) {
       const track = makeTrack(key, item);
       tracks.set(id, track);
       if (item.samples?.includes(key)) {
-        fetch("/sample/" + encodeURIComponent(item.id) + "/" + key).then(response => {
+        request("/sample/" + encodeURIComponent(item.id) + "/" + key).then(response => {
           if (!track.generated) return display(track, response, examples[0], true);
         }).catch(() => {
           if (!track.lastText && !track.generated) track.error.textContent = "示例无法读取，可以重新生成。";

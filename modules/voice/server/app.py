@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import shutil
 import sys
 import threading
 import time
@@ -14,7 +15,7 @@ import psutil
 from ..config import AUTO_RULE, MCP_NAME, MODULE, PORT, PROJECT, SETTINGS
 from ..engines import drama, kitten, music, speech
 from ..engines.speech import SAMPLE
-from . import agent_audio, prepare, resources, voices
+from . import agent_audio, prepare, resources, session, voices
 from .tasks import Job, TaskQueue
 from .catalog import CATALOG, FOLDER, LIBRARY, MODELS
 from .voices import InvalidInput, sample_path
@@ -38,6 +39,7 @@ for script in ("app.js", "studio.js", "music.js", "library.js", "agent.js", "str
 FILE_WAIT = 240
 models_lock = threading.Lock()
 tasks = TaskQueue()
+page = session.PageSession(tasks)
 agent = agent_audio.AgentAudio(SETTINGS / "mcp-connections.json", tasks)
 selection = SETTINGS / "active-model.txt"
 active = None
@@ -123,6 +125,10 @@ def library():
 class StudioServer(ThreadingHTTPServer):
     # Windows SO_REUSEADDR can send the player and MCP to different studio processes.
     allow_reuse_address = sys.platform != "win32"
+
+    def service_actions(self):
+        if page.expire():
+            threading.Thread(target=self.shutdown, daemon=True).start()
 
 
 class Studio(BaseHTTPRequestHandler):
@@ -246,12 +252,58 @@ class Studio(BaseHTTPRequestHandler):
             return self.reply(404, "这份 WAV 已被移动或修改，请检查语音输出目录。")
         return self.reply(200, wav, "audio/wav", **({} if legacy else {"X-DSS-Task": job.id}))
 
+    def listen(self, key, previous):
+        # A reload can reach us before the original stream observes the closed socket.
+        if page.owns(previous):
+            with tasks.changed:
+                tasks.changed.wait_for(lambda: not page.owns(previous), timeout=1.5)
+        if not valid_id(key) or not page.attach(key, previous):
+            return self.reply(409, session.DUPLICATE)
+        try:
+            self.start_reply(200, "application/x-ndjson")
+            for packet in page.events(key):
+                self.packet(packet)
+        except ConnectionError:
+            pass
+        finally:
+            page.detach(key)
+
+    def download(self, task_id, score):
+        with tasks.changed:
+            job = tasks.jobs.get(task_id)
+            if not job or not job.done.is_set():
+                return self.reply(404, "未找到这份结果。")
+        if score:
+            if not job.score:
+                return self.reply(404, "这项任务没有可用乐谱。")
+            return self.reply(200, job.score)
+        try:
+            stream = job.audio()
+        except OSError:
+            return self.reply(404, "没有可用的 WAV，或文件已移动。")
+        with stream:
+            size = stream.seek(0, os.SEEK_END)
+            stream.seek(0)
+            self.start_reply(200, "audio/wav", size, **{"X-Load": job.load, "X-Synthesis": job.elapsed})
+            try:
+                shutil.copyfileobj(stream, self.wfile)
+            except ConnectionError:
+                pass
+
     def do_GET(self):
         if self.headers.get("Host") != HOST:
             return self.reply(403, "请从本机打开试听台。")
         if self.path in FILES:
             name, mime = FILES[self.path]
             return self.reply(200, (WEB / name).read_bytes(), mime)
+        if self.path == "/favicon.ico":
+            return self.reply(204, b"")
+        if not page.owns(self.headers.get("X-DSS-Page")):
+            return self.reply(403, session.DUPLICATE)
+        if self.path == "/api/tasks":
+            return self.send_json(tasks.snapshot())
+        if self.path.startswith(("/api/result/", "/api/score/")):
+            return self.download(self.path.split("/", 3)[-1], self.path.startswith("/api/score/"))
         if self.path == "/api/resources":
             return self.send_json({**resources.usage(), "state": snapshot()})
         if self.path == "/api/models":
@@ -290,7 +342,7 @@ class Studio(BaseHTTPRequestHandler):
         if self.path not in ("/api/speech", "/api/music", "/api/select", "/api/download", "/api/rescan",
                              "/api/pause", "/api/cancel", "/api/delete", "/api/voices",
                              "/api/proxy", "/api/probe", "/api/stop", "/api/mcp", "/api/agent",
-                             "/api/agent/connection"):
+                             "/api/page", "/api/leave", "/api/playback", "/api/agent/connection"):
             return self.reply(404, "没有这个接口。")
         if self.headers.get_content_type() != "application/json":
             return self.reply(415, "请求格式有误。")
@@ -306,6 +358,20 @@ class Studio(BaseHTTPRequestHandler):
             return self.reply(400, "请求格式有误。")
         if bridge:
             return self.mcp_call(data, hashlib.sha256(owner.encode("ascii")).hexdigest())
+        key = self.headers.get("X-DSS-Page", "")
+        if self.path == "/api/page":
+            return self.listen(key, data.get("previous"))
+        if not page.owns(key):
+            return self.reply(403, session.DUPLICATE)
+        if self.path == "/api/leave":
+            page.detach(key)
+            return self.send_json({"ok": True})
+        if self.path == "/api/playback":
+            try:
+                tasks.playback(data.get("id"), data.get("state"), data.get("offset"))
+            except InvalidInput as error:
+                return self.reply(400, str(error))
+            return self.send_json({"ok": True})
         if self.path == "/api/stop":
             job_id = data.get("id")
             if not isinstance(job_id, str) or not valid_id(job_id):
@@ -419,14 +485,6 @@ def main():
     try:
         server = StudioServer(ADDRESS, Studio)
     except OSError:
-        if "--open" in sys.argv:
-            try:
-                with urllib.request.urlopen(URL + "/api/models", timeout=2) as response:
-                    if json.loads(response.read(1024 * 1024)).get("mcp") == library()["mcp"]:
-                        webbrowser.open(URL)
-                        sys.exit(0)
-            except (OSError, ValueError):
-                pass
         print(f"端口 {ADDRESS[1]} 不可用。")
         sys.exit(1)
     with server:
@@ -435,10 +493,11 @@ def main():
         if "--open" in sys.argv:
             webbrowser.open(URL)
         try:
-            server.serve_forever()
+            server.serve_forever(poll_interval=.1)
         except KeyboardInterrupt:
             pass
         finally:
+            server.server_close()
             prepare.stop()
             tasks.close()
             music.release()
@@ -446,4 +505,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    with session.single_instance() as first:
+        if first:
+            main()
+        else:
+            print(session.DUPLICATE, flush=True)

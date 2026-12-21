@@ -21,7 +21,7 @@ APP_FILES = (
     "engines/breeze.py", "engines/drama.py", "engines/kitten.py", "engines/speech.py",
     "engines/music.py", "engines/yue2-requirements.txt",
     "server/agent_audio.py", "server/app.py", "server/catalog.py", "server/prepare.py", "server/voices.py",
-    "server/resources.py", "server/tasks.py",
+    "server/resources.py", "server/tasks.py", "server/session.py",
     "web/index.html", "web/app.js", "web/agent.js", "web/library.js", "web/shared.js",
     "web/studio.js", "web/music.js", "web/stream.js", "web/studio.css", "web/font.css", "web/OFL.txt",
 )

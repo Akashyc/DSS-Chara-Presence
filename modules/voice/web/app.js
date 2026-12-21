@@ -1,4 +1,5 @@
-import { $ } from "./shared.js";
+import { $, connectPage, leavePage, request } from "./shared.js";
+import { speechPackets } from "./stream.js";
 import { createAgent } from "./agent.js";
 import { createStudio } from "./studio.js";
 import { createLibrary } from "./library.js";
@@ -65,7 +66,7 @@ async function monitor() {
   if (!document.hidden) {
     try {
       const current = app.revision;
-      const response = await fetch("/api/resources", {signal: AbortSignal.timeout(5000)});
+      const response = await request("/api/resources", {signal: AbortSignal.timeout(5000)});
       if (!response.ok) throw new Error();
       const {cpu, threads, ram, gpu, service, state: next} = await response.json();
       setOnline(true);
@@ -98,7 +99,7 @@ async function init() {
   $("#offline").hidden = true;
   app.studio.update();
   try {
-    const response = await fetch("/api/models");
+    const response = await request("/api/models");
     if (!response.ok) throw new Error();
     const data = await response.json();
     app.catalog = data.catalog;
@@ -114,7 +115,7 @@ async function init() {
       $("#stream").checked = false;
       $("#liveOption").hidden = true;
     }
-    const example = await fetch("/api/example");
+    const example = await request("/api/example");
     if (!example.ok) throw new Error();
     app.studio.load(await example.json());
     app.library.load();
@@ -129,4 +130,49 @@ async function init() {
   }
   app.studio.update();
 }
-init();
+
+let leaving = false, attached = false;
+addEventListener("pagehide", () => {
+  leaving = true;
+  if (attached) leavePage().catch(() => {});
+});
+addEventListener("pageshow", event => { if (event.persisted) location.reload(); });
+
+async function openStudio() {
+  const reload = performance.getEntriesByType("navigation")[0]?.type === "reload";
+  let previous = reload && sessionStorage.getItem("studioPage");
+  let retryUntil = performance.now() + 2000;
+  while (!leaving) {
+    try {
+      const response = await connectPage(previous);
+      if (response.status === 409 && (!previous || performance.now() >= retryUntil)) {
+        sessionStorage.removeItem("studioPage");
+        const message = document.createElement("p");
+        message.id = "offline";
+        message.textContent = await response.text();
+        document.body.replaceChildren(message);
+        return;
+      }
+      if (response.ok) {
+        attached = true;
+        previous = sessionStorage.getItem("studioPage");
+        if (!app.state) await init();
+        setOnline(true);
+        for await (const packet of speechPackets(response)) app.tasks?.receive(packet);
+      }
+    } catch {
+      setOnline(false);
+    }
+    if (attached) {
+      attached = false;
+      app.tasks?.detach();
+      retryUntil = performance.now() + 4500;
+    }
+    if (performance.now() >= retryUntil) {
+      $("#offline").hidden = false;
+      return;
+    }
+    await new Promise(resolve => setTimeout(resolve, 150));
+  }
+}
+openStudio();
