@@ -172,6 +172,46 @@ h2 { font-size: 20px; font-weight: 650 }
 .tools { margin-left: auto }
 #notice, .foot, .hint, #empty, .size, .description span, #installed, #libraryStatus { color: var(--muted); font-size: 13px }
 #output { margin-top: 20px }
+#musicModel {
+  display: flex; align-items: center; gap: 8px; color: #146e64; font-weight: 600; font-size: 14px;
+  text-decoration: none; padding: 7px 12px; border-radius: 9px; background: white; border: 1px solid var(--line);
+}
+#musicModel:hover { border-color: #218477 }
+#musicState { padding-left: 9px; border-left: 1px solid var(--line); font-size: 13px; color: var(--muted); font-weight: 400 }
+.song-editor { display: grid; grid-template-columns: 1.25fr 1fr; gap: 28px }
+.song-editor > div { min-width: 0; display: flex; flex-direction: column }
+.song-style { border-left: 1px solid #444b51; padding-left: 28px }
+.song-editor textarea {
+  width: 100%; background: transparent; color: #fafafa; resize: vertical; border: none; border-radius: 0;
+  margin: 12px 0; padding: 0 6px 6px 0; line-height: 1.65; scrollbar-color: #80888d transparent;
+}
+.song-editor textarea:focus-visible { outline: none; box-shadow: 0 1px #ffa17c }
+.song-editor textarea::placeholder { color: #aeb7be }
+#lyrics { flex: 1 0 auto; font-size: 16px; min-height: 174px }
+.song-editor .tools { gap: 17px }
+.song-editor .tools button { font-size: 13px; min-height: 26px; color: #ffb595 }
+.song-editor .tools button:hover:enabled { text-decoration: underline; text-underline-offset: 4px }
+.song-meta, .song-actions > span, #scoreMode { color: #bbc3c9; font-size: 13px }
+#lyricsCount { white-space: nowrap }
+#scoreEditor { border-block: 1px solid #444b51; margin-bottom: 20px; font-size: 14px }
+#scoreEditor summary { padding: 13px 0; cursor: pointer; font-weight: 600 }
+#scoreEditor summary::marker { color: #ffb595 }
+#scoreMode { float: right; font-weight: 400 }
+#scoreEditor label { margin-top: 7px; color: #e5eaec; font-size: 13px }
+#score { font: 14px/1.5 Consolas, monospace; padding: 10px; background: #161b20; border-radius: 7px; margin: 7px 0 }
+#scoreEditor .tools { justify-content: flex-end; margin-bottom: 10px }
+.song-actions { margin-top: auto; gap: 8px }
+#songOutput { margin-top: 20px }
+#songOutput h2 { font-size: 18px }
+#songNotice, #songEmpty { font-size: 13px; color: var(--muted) }
+#songEmpty { margin: 16px 0 0 }
+#songSteps { display: flex; list-style: none; margin: 20px 0 0; padding: 0; gap: 6px }
+#songSteps li { flex: 1; border-top: 4px solid #e4eaeb; padding-top: 7px; font-size: 13px; color: var(--muted) }
+#songSteps .done { border-color: #299082; color: #146e64 }
+#songSteps .current { border-color: #ef885d; color: #a43e15; font-weight: 650 }
+#songTrack dl { grid-template-columns: repeat(4, 1fr) }
+#songTrack .track { --accent: #10685d; --wave: #40a396 }
+#musicModels a { color: #10685d; text-underline-offset: 3px }
 .card {
   background: white; padding: 24px 26px; border: 1px solid var(--line); border-radius: 17px;
   box-shadow: 0 3px 6px #252d3204, 0 1px 2px #252d3204;
@@ -327,10 +367,10 @@ progress::-webkit-progress-value { background: #228477; border-radius: 4px }
   .foot { margin: 11px 0 23px }
 }
 @media(max-width:1090px) {
+  nav { gap: 14px }
   .wrap { width: 94% }
   .agent-grid { gap: 14px }
   .agent-grid > section { padding: 18px }
-  nav { gap: 20px }
   #output { padding: 18px }
   .player { gap: 10px }
   .monitor { padding: 18px }
@@ -378,6 +418,12 @@ progress::-webkit-progress-value { background: #228477; border-radius: 4px }
   #quickHost { max-width: 48% }
 }
 @media(max-width:760px) {
+  .song-editor { grid-template-columns: minmax(0,1fr); gap: 17px }
+  .song-style { padding: 16px 0 0; border: 0; border-top: 1px solid #444b51 }
+  #lyrics { height: 180px }
+  #songOutput { margin-top: 14px; padding: 16px }
+  #songNotice { text-align: right; max-width: 60% }
+  .song-meta { font-size: 12px }
   .wrap { width: min(92%,620px) }
   #agentPlayer { flex-wrap: wrap }
   #agentPlayer canvas { order: 1; flex-basis: 100%; height: 24px }
@@ -399,7 +445,7 @@ progress::-webkit-progress-value { background: #228477; border-radius: 4px }
   .library-tools button { padding: 0 9px }
   .transfer { flex-wrap: wrap; gap: 6px }
   .composer { padding: 16px }
-  .composer .row:first-of-type { align-items: start; flex-direction: column }
+  .composer > .row:first-of-type { align-items: start; flex-direction: column }
   #examples { width: 100% }
   #examples button { flex: 1; padding: 7px 2px }
   #script { width: 100%; margin: 12px 0; height: 80px }
@@ -490,6 +536,9 @@ progress::-webkit-progress-value { background: #228477; border-radius: 4px }
   .foot { margin: 14px 0 23px }
 }
 @media(max-width:440px) {
+  nav svg { display: none }
+  .song-actions > span { font-size: 12px }
+  .song-actions .primary { padding-inline: 12px }
   .profile-fields { grid-template-columns: 1fr; gap: 0 }
   .profile-fields label + label { margin-top: 6px }
   #profileStatus { flex-basis: 100% }

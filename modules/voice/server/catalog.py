@@ -2,7 +2,7 @@
 from pathlib import Path
 from typing import NamedTuple
 
-from ..config import CACHE, MODELS_DIR, PROJECT
+from ..config import CACHE, MODELS_DIR, MUSIC_DIR, PROJECT
 
 FOLDER = MODELS_DIR / "breeze"
 KITTEN = MODELS_DIR / "kitten-tts-2"
@@ -60,7 +60,7 @@ LIBRARY = Asset(FOLDER / "libbreeze.dll", 59491188,
                 "e1f8e7441d902ae9fa0a9477477e1a14cc3a76da1920bc4a3b620f5e83cda412", ARCHIVE.url)
 
 # Use the resumable model downloader for the installer and large Windows wheels.
-KITTEN_WHEELS = [
+UV_WHEEL, *KITTEN_WHEELS = [
     Asset(CACHE / "wheels" / name, size, sha, "https://files.pythonhosted.org/packages/" + folder + "/" + name)
     for name, size, sha, folder in (
         ("uv-0.13.14-py3-none-win_amd64.whl", 16153375,
@@ -80,6 +80,42 @@ KITTEN_WHEELS = [
          "77/cc/73226dd776f8e9c2975f64f4efc22988fb37e5b185ba5cccd6f2e7196954"),
     )
 ]
+
+# The 0.1.6 release wheel predates the 8 GB low-memory path. Pin the tested revision.
+YUE_REV = "1116bea76032bee5668e5f097294d082fa0b84f0"
+YUE_SOURCE = Asset(CACHE / "yue2" / (YUE_REV + ".zip"), 5772049,
+                   "0f56a66d74a0cd1372fd542f97d273aa5f4a09465ecc0937cbcde4841fd8d7d4",
+                   "https://codeload.github.com/multimodal-art-projection/YuE/zip/" + YUE_REV)
+YUE_TORCH = Asset(CACHE / "wheels/torch-2.10.0+cu128-cp312-cp312-win_amd64.whl", 2867409626,
+                  "fbde8f6a9ec8c76979a0d14df21c10b9e5cab6f0d106a73ca73e2179bc597cae",
+                  "https://download-r2.pytorch.org/whl/cu128/torch-2.10.0%2Bcu128-cp312-cp312-win_amd64.whl")
+
+YUE_NOTICES = [
+    ("LICENSE", 20309, "060985741d20e70613b4c189c7de106cabd3fb2109fbbfb6d705c9d619417dd0"),
+    ("licenses/SnakeBeta-NVIDIA-MIT.txt", 1076, "da9858d516047d82096d01c112a61bd67f26d289039464d668a1d45f91738ecc"),
+    ("licenses/stable-audio-tools-MIT.txt", 1069, "a1fac33b7bcd791b74fb33aeb439f825e7277e239fc119fb7d2ab6f084a0c101"),
+    ("THIRD_PARTY_NOTICES.md", 793, "14d3fd9f6fee86b4260b69b0979735b99ffec8c6b4db254567047a4215cd9af3"),
+]
+
+
+def music_files(folder, revision, files):
+    url = f"https://huggingface.co/m-a-p/{folder}/resolve/{revision}/"
+    return [Asset(MUSIC_DIR / folder / name, size, digest, url + name)
+            for name, size, digest in files + YUE_NOTICES]
+
+
+YUE_FILES = music_files("YuE2-3B", "8f24312f187763b9854adeec87e437e2b03bbff1", [
+    ("config.json", 959, "ad3477bbef890bf98ae196c1e4b44779494a6231c4ab66f32708eabadf265329"),
+    ("generation_config.json", 204, "ccc842772f029049fadf9b288393bcdd9f79271b361c0f1875ec1218e4ba5170"),
+    ("model.safetensors", 7261441640, "1d55c42c1a9875c34f5d736e15078449992b044e807ce2a138e6cf289a1e59e9"),
+    ("qwen.tiktoken", 2561218, "b2b1b8dfb5cc5f024bafc373121c6aba3f66f9a5a0269e243470a1de16a33186"),
+    ("weights_manifest.json", 179, "2296f82c29dcb11aeefde07e216403a32fc86c8f6da2ec15a70102abfd936a93"),
+    ("yue2_generation_config.json", 466, "203830cebde6e3644eb291925362990d198e66c3b6006cd11f1aaa21904bcc61"),
+]) + music_files("YuE2-Vae", "9a63959a7e34304bd31ef7bf9940ba03ee978c51", [
+    ("config.json", 1378, "f0191bb9694009956de44e0c361a6f1334760be4c8f848e599bde242a54a0970"),
+    ("model.safetensors", 530512720, "807ce9d5149fa27c5ad3e6582058469852e908f6c5acc8c8aa338e7ab7751346"),
+    ("weights_manifest.json", 178, "017d64a4d288217a43fcac3866a0e1d55f796fa891d4dfb6de0bd170ab750026"),
+])
 
 # Shared by the installer, manual download links and offline inference.
 KITTEN_FILES = [
@@ -112,6 +148,7 @@ class Model(NamedTuple):
     hardware: str
     files: list[Asset]
     experimental: bool = False
+    music: bool = False
 
 
 def breeze(variant, size, sha, free_vram, advice):
@@ -122,6 +159,8 @@ def breeze(variant, size, sha, free_vram, advice):
 
 # Free VRAM includes headroom over the upstream weight estimates. These are not hard limits.
 CATALOG = {
+    "yue2": Model("YuE2 · 3B", "在音乐室用歌词和曲风生成歌曲。首次另下载约 2.94 GB 运行库，建议预留 22 GB 磁盘空间。",
+                  "Windows x64 · 建议 32 GB 内存 · NVIDIA RTX 30 系或更新，8 GB 显存起", YUE_FILES, music=True),
     "breeze-q8": breeze("Q8_0", 3568844480, "a02bcc4b69b0601032727f8040c4942149b1b73aa0f69022fe5aaa6a8f0ef879",
                         5, "日常对白首选，兼顾音质和速度。"),
     "breeze-q6": breeze("Q6_K", 3069969664, "0eb51de6cbccd54b1c408198797254ac46b3cbd55ca1174c630eaac6d01064d3",
@@ -141,4 +180,4 @@ CATALOG = {
     "breeze-q4-dd2": breeze("Q4_K-dd2", 2460266176, "6d675f8c1ce43bdd368489e9c9f52a725e9ede23e3bbf338ec5c9c31d8169cf0",
                             3.5, "体积最小的实验版，适合低显存短对白测试。"),
 }
-MODELS = {key: model.name for key, model in CATALOG.items()}
+MODELS = {key: model.name for key, model in CATALOG.items() if not model.music}

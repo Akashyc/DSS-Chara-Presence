@@ -9,7 +9,7 @@ app.agent = createAgent(app);
 app.library = createLibrary(app);
 
 function showView() {
-  const links = [...document.querySelectorAll("nav a")];
+  const links = [...document.querySelectorAll("nav a:not([hidden])")];
   const active = links.find(link => link.hash === location.hash) || links[0];
   for (const link of links) {
     if (link === active) link.setAttribute("aria-current", "page");
@@ -103,6 +103,12 @@ async function init() {
     const data = await response.json();
     app.catalog = data.catalog;
     app.runtime = data.runtime;
+    if (data.catalog.yue2) {
+      const {createMusic} = await import("./music.js");
+      app.music = createMusic(app);
+      $('nav a[href="#music"]').hidden = $("#musicModels").hidden = false;
+      showView();
+    }
     app.agent.configure(data.mcp, data.mcpName, data.autoRule);
     if (!window.AudioContext || !window.TextDecoderStream || !crypto.randomUUID) {
       $("#stream").checked = false;

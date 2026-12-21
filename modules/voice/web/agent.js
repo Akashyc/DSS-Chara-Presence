@@ -354,6 +354,7 @@ export function createAgent(app) {
     const choices = [new Option("跟随语音室", "")];
     const entries = Object.entries(app.catalog).sort(([, a], [, b]) => a.size - b.size);
     for (const [key, item] of entries) {
+      if (item.music) continue;
       const ready = next.models[key]?.status === "ready";
       if (!ready && key !== value.model) continue;
       const option = new Option(item.name + (ready ? "" : "（未安装）"), key);

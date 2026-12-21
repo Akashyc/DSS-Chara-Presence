@@ -15,10 +15,10 @@ import psutil
 import pynvml as nv
 
 from ..config import AUTO_RULE, MCP_NAME, MODULE, PORT, PROJECT, SETTINGS
-from ..engines import drama, kitten, speech
+from ..engines import drama, kitten, music, speech
 from ..engines.speech import SAMPLE, synthesize
 from . import agent_audio, prepare, voices
-from .catalog import FOLDER, LIBRARY, MODELS
+from .catalog import CATALOG, FOLDER, LIBRARY, MODELS
 from .voices import InvalidInput, sample_path
 
 ADDRESS = ("127.0.0.1", PORT)
@@ -34,7 +34,7 @@ if voices.LEGACY_SAMPLE:
 FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/studio.css": ("studio.css", "text/css"), "/font.css": ("font.css", "text/css"),
          "/OFL.txt": ("OFL.txt", "text/plain")}
-for script in ("app.js", "studio.js", "library.js", "agent.js", "stream.js", "shared.js"):
+for script in ("app.js", "studio.js", "music.js", "library.js", "agent.js", "stream.js", "shared.js"):
     FILES["/" + script] = (script, "text/javascript")
 
 busy = threading.Lock()
@@ -56,7 +56,7 @@ def initialize():
         saved = selection.read_text(encoding="ascii").strip()
     except (OSError, UnicodeError):
         saved = None
-    if prepare.states.get(saved, {}).get("status") == "ready":
+    if saved in MODELS and prepare.states[saved]["status"] == "ready":
         active = saved
 
 
@@ -102,7 +102,8 @@ def example():
 def library():
     catalog = prepare.catalog_info()
     for key, info in catalog.items():
-        info["sample"] = bool(voices.LEGACY_SAMPLE and has_sample(key, voices.LEGACY_SAMPLE))
+        info["sample"] = bool(key in MODELS and voices.LEGACY_SAMPLE and has_sample(key, voices.LEGACY_SAMPLE))
+    catalog["yue2"]["warning"] = music_warning()
     return {"catalog": catalog, "runtime": {"folder": str(FOLDER), "url": LIBRARY.url,
                                             "bundled": LIBRARY.path.is_file()},
             "state": snapshot(), "autoRule": AUTO_RULE, "mcpName": MCP_NAME,
@@ -118,10 +119,25 @@ except (nv.NVMLError, OSError):
     gpu = None
 
 
+def music_warning():
+    if sys.platform != "win32" or sys.maxsize <= 2**32:
+        return "此运行库仅支持 Windows x64。"
+    if gpu is None:
+        return "未检测到 NVIDIA 显卡，请先检查驱动。"
+    try:
+        if nv.nvmlDeviceGetCudaComputeCapability(gpu)[0] < 8:
+            return "当前显卡不支持 YuE2 所需的原生 BF16。"
+        if nv.nvmlDeviceGetMemoryInfo(gpu).total < 7.5 * 2**30:
+            return "当前显存低于建议的 8 GB，生成可能中断。"
+    except nv.NVMLError:
+        return "无法读取显卡规格，请先确认显卡与驱动兼容。"
+    return ""
+
+
 def resources():
     # Each HTTP request has its own thread. Sample both CPU counters over the same interval.
     processes = [psutil.Process()]
-    process = drama.worker
+    process = music.worker or drama.worker
     pid = process.pid if process and process.poll() is None else kitten.pid
     if pid:
         try:
@@ -232,6 +248,37 @@ class Studio(BaseHTTPRequestHandler):
                 send({"error": "语音流中断，请重新生成。"})
             except ConnectionError:
                 pass
+        finally:
+            web_job = None
+
+    def stream_music(self, data):
+        global web_job
+        request_id = data.get("id")
+        if not isinstance(request_id, str) or not 1 <= len(request_id) <= 64:
+            raise InvalidInput("缺少本次生成编号。")
+        request = music.validate(data)
+        stop = threading.Event()
+        web_job = request_id, stop
+
+        def send(item):
+            self.packet({"wav": base64.b64encode(item).decode("ascii")} if isinstance(item, bytes) else item)
+
+        try:
+            self.start_reply(200, "application/x-ndjson")
+            try:
+                send({"stage": "load"})
+                speech.release()
+                music.generate(request, stop, send)
+            except InvalidInput as error:
+                send({"error": str(error)})
+            except speech.Cancelled:
+                send({"error": "已停止生成歌曲。"})
+            except ConnectionError:
+                return
+            except Exception as error:
+                send({"error": f"音乐生成中断（{type(error).__name__}），请检查运行库和磁盘空间。"})
+        except ConnectionError:
+            pass
         finally:
             web_job = None
 
@@ -399,7 +446,7 @@ class Studio(BaseHTTPRequestHandler):
             return self.reply(403, "请从本机打开试听台。")
         if bridge and not valid_id(owner):
             return self.reply(403, "请从本机打开试听台。")
-        if self.path not in ("/api/speech", "/api/select", "/api/download", "/api/rescan",
+        if self.path not in ("/api/speech", "/api/music", "/api/select", "/api/download", "/api/rescan",
                              "/api/pause", "/api/cancel", "/api/delete", "/api/voices",
                              "/api/proxy", "/api/probe", "/api/stop", "/api/mcp", "/api/agent",
                              "/api/agent/listen", "/api/agent/connection"):
@@ -407,7 +454,7 @@ class Studio(BaseHTTPRequestHandler):
         if self.headers.get_content_type() != "application/json":
             return self.reply(415, "请求格式有误。")
         size = self.headers.get("Content-Length", "")
-        limit = voices.MAX_ENCODED + 8192 if self.path == "/api/voices" else 4096
+        limit = {"/api/voices": voices.MAX_ENCODED + 8192, "/api/music": 128 * 1024}.get(self.path, 4096)
         if not size.isascii() or not size.isdecimal() or len(size) > 8 or int(size) > limit:
             return self.reply(413, "请求过大，请检查录音大小或文本长度。")
         try:
@@ -442,7 +489,7 @@ class Studio(BaseHTTPRequestHandler):
                     return self.send_json({"ok": True})
                 else:
                     model = data.get("model")
-                    if model is not None and (not isinstance(model, str) or
+                    if model is not None and (not isinstance(model, str) or model not in MODELS or
                                               prepare.states.get(model, {}).get("status") != "ready"):
                         raise InvalidInput("请先在模型库安装这个模型。")
                     agent.settings(data)
@@ -469,8 +516,12 @@ class Studio(BaseHTTPRequestHandler):
             except OSError:
                 return self.reply(500, "下载配置无法保存，请检查项目目录权限。")
         key = data.get("model")
-        if self.path != "/api/rescan" and (not isinstance(key, str) or key not in MODELS):
+        if self.path != "/api/rescan" and (not isinstance(key, str) or key not in CATALOG):
             return self.reply(400, "请选择模型库中的模型。")
+        if self.path in ("/api/select", "/api/speech") and key not in MODELS:
+            return self.reply(400, "请在音乐室使用歌曲模型。")
+        if self.path == "/api/music" and key != "yue2":
+            return self.reply(400, "请选择 YuE2 生成歌曲。")
         if self.path in ("/api/delete", "/api/cancel") and data.get("confirm") is not True:
             return self.reply(400, "请先确认要清理的文件。")
         if self.path in ("/api/download", "/api/pause", "/api/cancel"):
@@ -487,7 +538,7 @@ class Studio(BaseHTTPRequestHandler):
         try:
             if self.path == "/api/rescan":
                 with prepare.downloads:
-                    for model in MODELS:
+                    for model in CATALOG:
                         if prepare.states[model]["status"] not in prepare.installing:
                             scan(model)
             else:
@@ -511,6 +562,8 @@ class Studio(BaseHTTPRequestHandler):
                     elif key == "drama3-w4a8":
                         drama.release()
                     prepare.remove(key)
+                elif self.path == "/api/music":
+                    return self.stream_music(data)
                 elif data.get("stream") is True:
                     return self.stream_speech(data)
                 else:
@@ -557,6 +610,7 @@ def main():
         finally:
             agent.cancel()
             prepare.stop()
+            music.release()
             speech.release()
 
 

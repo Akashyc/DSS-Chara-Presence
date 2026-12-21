@@ -7,13 +7,16 @@ from pathlib import Path
 MODULE = Path(__file__).resolve().parent
 PROJECT = MODULE.parents[1]
 DATA = PROJECT / "data"
-MODELS_DIR = DATA / "models" / "voice"
+MODEL_ROOT = DATA / "models"
+MODELS_DIR = MODEL_ROOT / "voice"
+MUSIC_DIR = MODEL_ROOT / "music"
 SETTINGS = DATA / "settings"
 VOICES = DATA / "voices"
 OUTPUT = DATA / "outputs" / "agent-voice"
 CACHE = PROJECT / ".runtime" / "cache"
 PORTABLE = Path(sys.executable) == PROJECT / "tools/python/python.exe"
 KITTEN_ENV = PROJECT / ".runtime/kitten"
+YUE_ENV = PROJECT / ".runtime/yue2-1116bea-cu128"
 
 AUTO_RULE = (
     "每轮准备给用户最终答复时，即使用户没提语音，也主动调用一次 avatar_auto_reply(text, scene)。"

@@ -18,9 +18,10 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
 
-from ..config import CACHE, KITTEN_ENV, MODELS_DIR, PORTABLE, PROJECT, SETTINGS
+from ..config import CACHE, KITTEN_ENV, MODEL_ROOT, MODELS_DIR, MODULE, PORTABLE, PROJECT, SETTINGS, YUE_ENV
 from .catalog import (ARCHIVE, CATALOG, DECODER, DECODER_REV, DRAMA, DRAMA_ENV, DRAMA_FILES,
-                      DRAMA_PARTS, DRAMA_PYTHON, KITTEN_WHEELS, LIBRARY, RELEASE)
+                      DRAMA_PARTS, DRAMA_PYTHON, KITTEN_WHEELS, LIBRARY, RELEASE, UV_WHEEL,
+                      YUE_REV, YUE_SOURCE, YUE_TORCH)
 
 PROXY_FILE = SETTINGS / "download-proxy.txt"
 UV_EXE_HASH = "36d6a6f3f23f538a97159440df12708d52759a2725080fba6799436688edb17e"
@@ -44,7 +45,7 @@ def check_running():
         raise Stopped
 
 
-def check_location(path, root=MODELS_DIR):
+def check_location(path, root=MODEL_ROOT):
     if not path.is_relative_to(root) or path.resolve() != path:
         raise InstallError("请直接使用本项目的数据目录，不要使用链接。")
 
@@ -56,7 +57,7 @@ def digest(path, signature):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def present(asset, root=MODELS_DIR):
+def present(asset, root=MODEL_ROOT):
     path = asset.path
     check_location(path, root)
     try:
@@ -123,6 +124,19 @@ def needs_kitten_runtime():
     return not (KITTEN_ENV / "kittenml/__init__.py").is_file()
 
 
+def needs_yue_runtime():
+    check_location(YUE_ENV, PROJECT / ".runtime")
+    if not YUE_ENV.exists():
+        return True
+    for name in ("yue2/pipeline.py", "yue2/placement.py", "torch/lib/torch_cuda.dll",
+                 "transformers/__init__.py", "tiktoken/__init__.py", "soundfile.py"):
+        path = YUE_ENV / name
+        check_location(path, YUE_ENV)
+        if not path.is_file():
+            raise InstallError("YuE2 运行库不完整，请检查 .runtime 下的 " + YUE_ENV.name + "。")
+    return False
+
+
 def file_state(key):
     files = CATALOG[key].files
     missing = [f for f in files if not present(f)]
@@ -131,6 +145,8 @@ def file_state(key):
         missing.append(ARCHIVE)
         total += ARCHIVE.size
     if not missing:
+        if key == "yue2" and needs_yue_runtime():
+            return {"status": "runtime", "runtimeOnly": True, "detail": "歌曲模型文件已齐，安装独立运行库后即可使用。"}
         if key == "drama3-w4a8":
             ensure_drama_index()
             if not drama_ready():
@@ -167,7 +183,7 @@ def scan(key):
 def catalog_info():
     return {
         key: {"name": model.name, "hardware": model.hardware, "advice": model.advice,
-              "experimental": model.experimental, "size": sum(f.size for f in model.files),
+              "experimental": model.experimental, "music": model.music, "size": sum(f.size for f in model.files),
               "files": [{"folder": str(f.path.parent), "name": f.path.name, "url": f.url}
                         for f in model.files]}
         for key, model in CATALOG.items()
@@ -258,7 +274,7 @@ def read_chunk(client, asset, start, end):
             interrupted.wait(2 ** attempt)
 
 
-def fetch(client, asset, progress, root=MODELS_DIR):
+def fetch(client, asset, progress, root=MODEL_ROOT):
     """Append verified ranges in order, so the file length is always the resume offset."""
     part = partial_path(asset)
     check_location(part, root)
@@ -270,7 +286,8 @@ def fetch(client, asset, progress, root=MODELS_DIR):
         raise InstallError("模型目录所在磁盘空间不足，请释放空间后重试。")
     progress(start)
     # Limit outstanding blocks rather than buffering the entire model in memory.
-    chunk = 4 * 1024 * 1024
+    # GitHub generates the pinned source ZIP on demand without byte ranges.
+    chunk = asset.size if asset == YUE_SOURCE else 4 * 1024 * 1024
     with part.open("ab") as stream, ThreadPoolExecutor(max_workers=12) as pool:
         blocks = deque()
         for offset in range(start, asset.size, chunk):
@@ -316,28 +333,41 @@ def install_runtime(client, progress):
         raise InstallError("Breeze 运行库安装失败，请手动安装。")
 
 
-def install_kitten(client, proxy):
+def needs_packages(key):
+    return (key == "kitten" and needs_kitten_runtime()) or (key == "yue2" and needs_yue_runtime())
+
+
+def install_packages(key, client, proxy):
+    music = key == "yue2"
+    name = "YuE2" if music else "Kitten"
+    target = YUE_ENV if music else KITTEN_ENV
+
     def note(message):
         with downloads:
             check_running()
-            states["kitten"] = {**states["kitten"], "detail": message}
+            states[key] = {**states[key], "detail": message}
 
     def progress(count, received=0, checking=False):
         action = "校验" if checking else "下载"
-        note(f"正在{action} Kitten 大文件 · {(done + count) / 1e6:.1f} / {total / 1e6:.1f} MB")
+        note(f"正在{action} {name} 运行库 · {(done + count) / 1e6:.1f} / {total / 1e6:.1f} MB")
 
     check_location(CACHE / "uv", CACHE)
-    requirements = PROJECT / "tools/kitten-requirements.txt"
-    pins = set(requirements.read_text(encoding="ascii").splitlines())
-    installer, *packages = KITTEN_WHEELS
-    wheels = [installer]
-    for asset in packages:
-        name, version, _ = asset.path.name.split("-", 2)
-        if f"{name.replace('_', '-')}=={version}" in pins:
-            wheels.append(asset)
-    total = sum(asset.size for asset in wheels)
+    if music:
+        requirements = MODULE / "engines/yue2-requirements.txt"
+        wheels = [YUE_TORCH]
+        assets = [UV_WHEEL, YUE_SOURCE, *wheels]
+    else:
+        requirements = PROJECT / "tools/kitten-requirements.txt"
+        pins = set(requirements.read_text(encoding="ascii").splitlines())
+        wheels = []
+        for asset in KITTEN_WHEELS:
+            package, version, _ = asset.path.name.split("-", 2)
+            if f"{package.replace('_', '-')}=={version}" in pins:
+                wheels.append(asset)
+        assets = [UV_WHEEL, *wheels]
+    total = sum(asset.size for asset in assets)
     done = 0
-    for asset in wheels:
+    for asset in assets:
         check_running()
         if not present(asset, CACHE):
             fetch(client, asset, progress, CACHE)
@@ -349,18 +379,18 @@ def install_kitten(client, proxy):
         proxy = urllib.request.getproxies().get("https")
     if proxy:
         env.update(HTTP_PROXY=proxy, HTTPS_PROXY=proxy)
-    note("正在安装 Kitten 其余依赖，完成后将校验模型文件。")
+    note(f"正在安装 {name} 依赖，完成后将校验模型文件。")
     # Only publish a complete install. On pause, keep the verified downloads for resumption.
-    with tempfile.TemporaryDirectory(dir=KITTEN_ENV.parent, prefix=".kitten-") as temp:
+    with tempfile.TemporaryDirectory(dir=target.parent, prefix=f".{key}-") as temp:
         exe = Path(temp) / "uv.exe"
         stage = Path(temp) / "packages"
-        with zipfile.ZipFile(installer.path) as archive:
+        with zipfile.ZipFile(UV_WHEEL.path) as archive:
             exe.write_bytes(archive.read("uv-0.13.14.data/scripts/uv.exe"))
         if hashlib.sha256(exe.read_bytes()).hexdigest() != UV_EXE_HASH:
-            raise InstallError("Kitten 安装工具校验失败。")
+            raise InstallError(f"{name} 安装工具校验失败。")
         command = [exe, "pip", "install", "--no-config", "--no-python-downloads", "--no-deps",
                    "--only-binary", ":all:", "--python", sys.executable, "--target", stage,
-                   "-r", requirements, *(asset.path for asset in wheels[1:])]
+                   "-r", requirements, *(asset.path for asset in wheels)]
         with subprocess.Popen(command, env=env, creationflags=subprocess.CREATE_NO_WINDOW,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as task:
             while task.poll() is None:
@@ -368,9 +398,22 @@ def install_kitten(client, proxy):
                     task.terminate()
                     raise Stopped
             if task.returncode:
-                raise InstallError("Kitten 依赖安装失败，请检查下载代理、磁盘空间和解压路径后重试。")
+                raise InstallError(f"{name} 依赖安装失败，请检查下载代理、磁盘空间和解压路径后重试。")
+        if music:
+            # Only the native Python inference package and its notices, no setup scripts.
+            prefix = f"YuE-{YUE_REV}/"
+            package = stage / "yue2"
+            package.mkdir()
+            with zipfile.ZipFile(YUE_SOURCE.path) as archive:
+                for file in archive.namelist():
+                    if re.fullmatch(prefix + r"src/yue2/\w+\.py", file):
+                        (package / Path(file).name).write_bytes(archive.read(file))
+                for file in ("LICENSE", "MODEL_LICENSE", "THIRD_PARTY_NOTICES.md",
+                             "licenses/SnakeBeta-NVIDIA-MIT.txt", "licenses/stable-audio-tools-MIT.txt"):
+                    (package / file).parent.mkdir(exist_ok=True)
+                    (package / file).write_bytes(archive.read(prefix + file))
         check_running()
-        stage.rename(KITTEN_ENV)
+        stage.rename(target)
 
 
 def install_drama(client, progress):
@@ -405,8 +448,8 @@ def install_drama(client, progress):
 def install(key):
     proxy = saved_proxy()
     client = download_client(proxy)
-    if key == "kitten" and needs_kitten_runtime():
-        install_kitten(client, proxy)
+    if needs_packages(key):
+        install_packages(key, client, proxy)
         with downloads:
             check_running()
             if states[key].get("runtimeOnly"):
@@ -457,9 +500,11 @@ def stop_transfer(key, cancel):
         dependencies = KITTEN_WHEELS if PORTABLE and key == "kitten" else []
         if key == "drama3-w4a8":
             dependencies = DRAMA_PARTS
+        if key == "yue2":
+            dependencies = [YUE_TORCH, YUE_SOURCE]
         for asset in files + dependencies:
             part = partial_path(asset)
-            check_location(part, CACHE if asset in dependencies else MODELS_DIR)
+            check_location(part, CACHE if asset in dependencies else MODEL_ROOT)
             part.unlink(missing_ok=True)
         scan(key)
     else:
@@ -470,8 +515,8 @@ def transfer(key, action):
     with downloads:
         status = states[key]["status"]
         if action == "download" and status in ("missing", "partial", "runtime", "paused", "failed"):
-            if key == "kitten" and needs_kitten_runtime():
-                states[key] = {"status": "queued", "detail": "正在排队安装 Kitten 依赖…",
+            if needs_packages(key):
+                states[key] = {"status": "queued", "detail": f"正在排队安装 {CATALOG[key].name} 依赖…",
                                "runtimeOnly": states[key].get("runtimeOnly", False)}
             else:
                 states[key] = {"status": "queued", "done": states[key].get("done", 0),

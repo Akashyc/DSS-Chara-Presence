@@ -15,6 +15,7 @@
   <symbol id="wave" viewBox="0 0 24 24"><path d="M3 10v4m4.5-9v14M12 2v20m4.5-15v10m4.5-7v4"/></symbol>
   <symbol id="help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 5 2.2c-1.5 1-2 1.1-2 2.6M12 17h.01"/></symbol>
   <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+  <symbol id="musicNote" viewBox="0 0 24 24"><path d="M9 18V6l12-3v12M9 10l12-3"/><ellipse cx="6" cy="18" rx="3" ry="2.5"/><ellipse cx="18" cy="15" rx="3" ry="2.5"/></symbol>
   <symbol id="play" viewBox="0 0 24 24"><path d="M7 5q0-2 2-1l12 7q1 1 0 2L9 20q-2 1-2-1z" fill="currentColor" stroke="none"/></symbol>
   <symbol id="stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3" fill="currentColor" stroke="none"/></symbol>
   <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="4"/></symbol>
@@ -36,6 +37,7 @@
     <nav aria-label="语音模块">
       <a href="#agent" aria-current="page"><svg aria-hidden="true"><use href="#link"/></svg>Agent 连接</a>
       <a href="#studio"><svg aria-hidden="true"><use href="#wave"/></svg>语音室</a>
+      <a href="#music" hidden><svg aria-hidden="true"><use href="#musicNote"/></svg>音乐室</a>
       <a href="#library"><svg aria-hidden="true"><use href="#layers"/></svg>模型库</a>
     </nav>
     <span id="online" role="status">正在连接</span>
@@ -203,6 +205,45 @@
     </section>
     <p class="foot">实时率 = 合成耗时 ÷ 音频时长。小于 1 时，合成速度快于播放速度。</p>
   </section>
+  <section id="musicView" data-view="music" aria-labelledby="musicTitle" hidden>
+    <div class="row title">
+      <h1 id="musicTitle">音乐室</h1>
+      <a href="#library" id="musicModel"><svg aria-hidden="true"><use href="#layers"/></svg>YuE2 · 3B<span id="musicState"></span></a>
+    </div>
+    <p id="musicWarning" class="progress" hidden></p>
+    <section class="composer song-editor" aria-label="创作歌曲">
+      <div class="song-lyrics">
+        <div class="row">
+          <label for="lyrics"><svg aria-hidden="true"><use href="#pen"/></svg>歌词</label>
+          <div class="tools"><button id="songExample">试用示例</button><button id="clearLyrics">清空</button></div>
+        </div>
+          <textarea id="lyrics" rows="11" maxlength="2000" spellcheck="false" placeholder="输入歌词，用 [Verse] 和 [Chorus] 区分主歌与副歌…" aria-describedby="lyricsCount"></textarea>
+        <div class="row song-meta"><span>用 [Verse] 标记主歌，[Chorus] 标记副歌</span><span id="lyricsCount"></span></div>
+      </div>
+      <div class="song-style">
+        <label for="songStyle"><svg aria-hidden="true"><use href="#wave"/></svg>曲风与演唱</label>
+        <textarea id="songStyle" maxlength="500" rows="3" placeholder="语言、声线、乐器和速度，例如普通话女声、钢琴、弦乐、慢板"></textarea>
+        <details id="scoreEditor">
+          <summary>旋律与和弦<span id="scoreMode">自动编曲</span></summary>
+          <label for="score">ABC 乐谱</label>
+          <textarea id="score" rows="5" spellcheck="false" maxlength="24000" placeholder="留空自动创作。生成后可载入乐谱，修改旋律与和弦。"></textarea>
+          <div class="tools"><button id="useScore" disabled>载入上次乐谱</button><button id="clearScore" disabled>恢复自动</button></div>
+        </details>
+        <div class="row song-actions">
+          <span>48 kHz · 立体声</span>
+          <button class="primary" id="makeSong" disabled><svg aria-hidden="true"><use href="#musicNote"/></svg><span>生成歌曲</span></button>
+        </div>
+      </div>
+    </section>
+    <section class="card" id="songOutput" aria-label="歌曲试听">
+      <div class="row"><h2>歌曲试听</h2><span id="songNotice" role="status">等待生成</span></div>
+      <ol id="songSteps" hidden><li>载入</li><li>编曲</li><li>演唱</li><li>合成</li><li>解码</li></ol>
+      <p id="songEmpty">生成通常需要几分钟。试听满意后，请在刷新页面前下载 WAV。</p>
+      <p class="progress" id="songError" role="alert"></p>
+      <div id="songTrack"></div>
+    </section>
+    <p class="foot">YuE2 按曲风描述生成歌声，不使用角色录音。生成时会独占合成通道，语音室和 Agent 需等歌曲完成或停止后才能合成。</p>
+  </section>
   <section id="libraryView" data-view="library" aria-labelledby="libraryTitle" hidden>
     <div class="row title library-heading">
       <h1 id="libraryTitle">模型库<span id="installed"></span></h1>
@@ -215,6 +256,10 @@
     <p id="libraryStatus" role="status"></p>
     <div class="edition"><h2>常规版</h2></div>
     <div class="card shelf" id="standard"></div>
+    <div id="musicModels" hidden>
+      <div class="edition"><h2>音乐生成</h2><p>独立运行，无需 ComfyUI。<a href="https://huggingface.co/m-a-p/YuE2-3B/blob/8f24312f187763b9854adeec87e437e2b03bbff1/LICENSE" target="_blank" rel="noreferrer">模型许可</a></p></div>
+      <div class="card shelf" id="songs"></div>
+    </div>
     <div class="edition"><h2>实验版</h2><p>Breeze 的 dd 版本适合短对白。连续朗读超过约 45 秒，声音可能逐渐发闷。</p></div>
     <div class="card shelf" id="experimental"></div>
     <p class="foot">Breeze 使用 Vulkan 加速，便携包已含共享运行库。Kitten 的大小已含解码器，便携包首次安装 Kitten 还需联网下载专用依赖。<br>
@@ -348,6 +393,8 @@
   <div class="row"><h2 id="helpTitle">使用说明</h2><button class="close" aria-label="关闭"><svg aria-hidden="true"><use href="#close"/></svg></button></div>
   <h3>选择和下载模型</h3>
   <p>在模型库点「一键下载」，多个任务会依次下载。也可用「手动安装」查看下载链接和存放目录。下载完成后点「切换使用」，或从编辑区下方选择已安装的模型。选择会在本机保存。切换会释放上一个模型。</p>
+  <h3>生成歌曲</h3>
+  <p>在模型库的「音乐生成」安装 YuE2。进入音乐室，填写歌词和曲风，点「生成歌曲」。无需安装 ComfyUI 或导入音色。建议先试一段主歌和副歌。生成后可下载立体声 WAV，也可在「旋律与和弦」载入乐谱，修改后再生成。</p>
   <h3>暂停、取消与删除</h3>
   <p>暂停会保留已写入的分段，继续时重新排队。取消会清理该模型的下载临时文件。删除会移除已安装的模型文件。清理前会要求确认，角色录音和共享运行库会保留。</p>
   <h3>选择和克隆音色</h3>

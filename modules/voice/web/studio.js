@@ -148,20 +148,21 @@ export function createStudio(app) {
   };
 
   function makeTrack(key, item) {
-    const name = app.catalog[key].name + " · " + item.name;
+    const song = app.catalog[key].music;
+    const name = song ? "YuE2" : app.catalog[key].name + " · " + item.name;
     const el = $("#track").content.firstElementChild.cloneNode(true);
     const find = selector => el.querySelector(selector);
     const audio = find("audio"), play = find(".play"), seek = find(".seek input");
     const save = find(".save"), error = find(".progress");
-    const track = {el, key, voice: item.id, audio, play, seek, save, error, canvas: find("canvas"), status: "等待生成"};
+    const track = {el, key, voice: item?.id, audio, play, seek, save, error, canvas: find("canvas"), status: "等待生成"};
     el.dataset.model = key;
     el.setAttribute("aria-label", name);
     find("h3").textContent = name;
-    find(".variant").textContent = key === "kitten" ? "CPU" : "CPU + GPU";
+    find(".variant").textContent = song ? "48 kHz · 立体声" : key === "kitten" ? "CPU" : "CPU + GPU";
     play.setAttribute("aria-label", "播放 " + name);
     seek.setAttribute("aria-label", name + " 播放进度");
     save.setAttribute("aria-label", "下载 " + name + " WAV");
-    save.download = "DSS-" + item.name + "-" + key + ".wav";
+    save.download = song ? "DSS-YuE2.wav" : "DSS-" + item.name + "-" + key + ".wav";
     play.onclick = async () => {
       if (live?.track === track) {
         const ctx = live.context;
@@ -172,6 +173,8 @@ export function createStudio(app) {
       if (!audio.paused) return audio.pause();
       app.agent.stopReplay();
       if (app.agent.playing) return;
+      if (song) pause();
+      else app.music?.pause();
       try { await audio.play(); }
       catch { error.textContent = "浏览器未能播放音频，请下载 WAV 试听。"; }
     };
@@ -190,12 +193,13 @@ export function createStudio(app) {
       draw(track);
     };
     seek.oninput = () => { audio.currentTime = Number(seek.value); };
-    $("#tracks").append(el);
+    $(song ? "#songTrack" : "#tracks").append(el);
     new ResizeObserver(() => draw(track)).observe(track.canvas);
     return track;
   }
 
   function update() {
+    app.music?.update();
     const text = script.value.trim();
     $("#counter").textContent = script.value.length + " / 120";
     $("#clearBtn").disabled = app.running || !script.value;
@@ -221,14 +225,27 @@ export function createStudio(app) {
     if (!response.ok) throw new Error((await response.text()).slice(0, 150));
     const buffer = await response.arrayBuffer();
     if (sample && track.generated) return;
-    // The local wave writer returns a 44-byte header followed by mono PCM16.
+    // Both writers use a 44-byte header followed by interleaved PCM16.
     const view = new DataView(buffer);
     const rate = view.getUint32(24, true);
-    const duration = (buffer.byteLength - 44) / (2 * rate);
+    const channels = view.getUint16(22, true);
+    const song = app.catalog[track.key].music;
+    if (channels !== (song ? 2 : 1) || (song && rate !== 48000) || view.getUint16(34, true) !== 16 ||
+        view.getUint32(40, true) !== buffer.byteLength - 44) throw new Error("音频数据不完整，请重新生成。");
+    const duration = (buffer.byteLength - 44) / (2 * channels * rate);
     const elapsed = Number(response.headers.get("X-Synthesis"));
     if (view.getUint32(0) !== 0x52494646 || !rate || !(duration > 0) || !elapsed)
       throw new Error("返回的 WAV 或计时数据不完整。");
-    const pcm = track.pcm = new Int16Array(buffer, 44);
+    const pcm = new Int16Array(buffer, 44);
+    // Keep only the peaks for the waveform of a full-length stereo song.
+    if (song) {
+      const peaks = new Uint16Array(Math.ceil(pcm.length / 1024));
+      for (let i = 0; i < pcm.length; i++) {
+        const bin = Math.floor(i / 1024);
+        peaks[bin] = Math.max(peaks[bin], Math.abs(pcm[i]));
+      }
+      track.pcm = peaks;
+    } else track.pcm = pcm;
     audio.pause();
     // Attenuate louder previews to about -24 dBFS RMS without changing the WAV.
     audio.volume = previewVolume(pcm);
@@ -246,7 +263,7 @@ export function createStudio(app) {
       metrics[i].textContent = value === null ? "—" : value.toFixed(2) + (i < 4 ? " s" : "");
     });
     track.lastText = text;
-    track.status = sample ? "本机问候样音" : "已生成 · 24 kHz";
+    track.status = sample ? "本机问候样音" : song ? "歌曲已生成" : "已生成 · 24 kHz";
     if (track === currentTrack && !app.running) notice.textContent = track.status;
     draw(track);
     update();
@@ -289,6 +306,7 @@ export function createStudio(app) {
     const data = {model: key, voice: track.voice, text};
     let timer, received = false;
     app.agent.stopReplay();
+    app.music?.pause();
     app.running = track.generated = true;
     audio.pause();
     audio.currentTime = 0;
@@ -376,8 +394,9 @@ export function createStudio(app) {
 
   function pause() {
     currentTrack?.audio.pause();
+    app.music?.pause();
     stopLive();
   }
 
-  return {load, pause, showTrack, update};
+  return {load, pause, showTrack, update, makeTrack, display};
 }

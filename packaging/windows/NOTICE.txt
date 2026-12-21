@@ -14,6 +14,14 @@ See modules/voice/web/OFL.txt.
 
 Optional downloads
 
+YuE2 · https://github.com/multimodal-art-projection/YuE/tree/1116bea76032bee5668e5f097294d082fa0b84f0
+The music installer downloads the native YuE2 inference code, uv 0.13.14, PyTorch 2.10.0+cu128
+and the dependencies in modules/voice/engines/yue2-requirements.txt on request.
+The code and models have separate license terms. See LICENSE and THIRD_PARTY_NOTICES.md
+in each installed model directory and the code notices in .runtime/yue2-1116bea-cu128/yue2.
+https://huggingface.co/m-a-p/YuE2-3B/blob/main/LICENSE
+https://huggingface.co/m-a-p/YuE2-Vae/blob/main/LICENSE
+
 The Kitten installer downloads uv 0.13.14 (https://github.com/astral-sh/uv)
 and the additional packages listed in tools/kitten-requirements.txt.
 

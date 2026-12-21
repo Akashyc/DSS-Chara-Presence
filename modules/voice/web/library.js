@@ -10,12 +10,16 @@ export function createLibrary(app) {
     find("h3").textContent = model.name;
     find(".size").textContent = (model.size / 1e9).toFixed(2) + " GB";
     find(".description p").textContent = model.advice;
-    find(".description span").textContent = model.hardware;
+    find(".description span").textContent = [model.hardware, model.warning].filter(Boolean).join(" · ");
     find(".manual").setAttribute("aria-label", "手动安装 " + model.name);
     find(".manual").onclick = () => manual(model);
-    find(".action").onclick = () => manage(find(".action").dataset.action, key);
+    find(".action").onclick = () => {
+      const action = find(".action").dataset.action;
+      if (action === "music") location.hash = "music";
+      else manage(action, key);
+    };
     find(".destructive").onclick = () => confirmRemoval(key);
-    $(model.experimental ? "#experimental" : "#standard").append(el);
+    $(model.music ? "#songs" : model.experimental ? "#experimental" : "#standard").append(el);
     rows.set(key, el);
   }
 
@@ -98,11 +102,15 @@ export function createLibrary(app) {
       failed: "重试下载", invalid: "校验失败", ready: "切换使用", runtime: "安装依赖"};
     const blocked = app.running || app.managing || app.state.busy;
     const ready = [];
-    let pending = 0;
+    let pending = 0, installedCount = 0;
     for (const [key, row] of rows) {
       const {status, detail, done, total, speed, runtimeOnly} = app.state.models[key];
       const selected = key === app.state.active;
-      if (status === "ready") ready.push(key);
+      const music = app.catalog[key].music;
+      if (status === "ready") {
+        installedCount++;
+        if (!music) ready.push(key);
+      }
       const pausable = ["queued", "downloading", "checking"].includes(status);
       const stopping = ["pausing", "cancelling"].includes(status);
       if (pausable || stopping) pending++;
@@ -110,11 +118,12 @@ export function createLibrary(app) {
       const installed = status === "ready" || status === "runtime";
       row.querySelector(".manual").hidden = installed || !!runtimeOnly;
       const btn = row.querySelector(".action");
-      const label = selected ? "使用中" : pausable ? "暂停下载" : status === "paused" ? "继续下载" : labels[status];
-      btn.dataset.action = pausable ? "pause" : status === "ready" ? "select" : "download";
+      const openMusic = music && status === "ready";
+      const label = openMusic ? "进入音乐室" : selected ? "使用中" : pausable ? "暂停下载" : status === "paused" ? "继续下载" : labels[status];
+      btn.dataset.action = openMusic ? "music" : pausable ? "pause" : status === "ready" ? "select" : "download";
       btn.textContent = label;
       btn.setAttribute("aria-label", label + " " + app.catalog[key].name);
-      btn.disabled = app.managing || stopping || status === "invalid" || (status === "ready" && (selected || blocked));
+      btn.disabled = app.managing || stopping || status === "invalid" || (status === "ready" && !music && (selected || blocked));
       const destructive = row.querySelector(".destructive");
       destructive.hidden = !(pausable || installed || ["paused", "failed"].includes(status));
       destructive.disabled = app.managing || (installed && blocked);
@@ -137,7 +146,7 @@ export function createLibrary(app) {
           (status === "downloading" && speed ? " · 平均 " + formatSpeed(speed) : "");
       }
     }
-    $("#installed").textContent = "已安装 " + ready.length + " / " + rows.size + (pending ? " · " + pending + " 个任务" : "");
+    $("#installed").textContent = "已安装 " + installedCount + " / " + rows.size + (pending ? " · " + pending + " 个任务" : "");
     $("#scan").disabled = $("#manualScan").disabled = blocked;
     const signature = ready.join(",") + (app.state.active ? "" : ",none");
     if (picker.dataset.options !== signature) {
@@ -171,7 +180,7 @@ export function createLibrary(app) {
       } else {
         const status = result.models[key].status;
         const messageByAction = {
-          download: " 已加入下载队列，完成后可以手动切换。",
+          download: app.catalog[key].music ? " 已加入下载队列，完成后可进入音乐室。" : " 已加入下载队列，完成后可以手动切换。",
           pause: status === "pausing" ? " 正在暂停…" : " 下载已暂停。",
           cancel: status === "cancelling" ? " 正在取消…" : " 已取消下载。",
           delete: " 已删除。"
