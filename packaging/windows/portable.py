@@ -3,6 +3,7 @@ import base64
 from hashlib import sha256
 from importlib import metadata
 from pathlib import Path
+import subprocess
 import sys
 
 from packaging.requirements import Requirement
@@ -10,6 +11,13 @@ from packaging.utils import canonicalize_name
 
 
 ROOT = Path(__file__).resolve().parents[2]
+ASSETS = ROOT
+# Linked development checkouts share only the project's verified runtime and release inputs.
+if (ROOT / ".git").is_file() and ROOT.parent.name == "worktrees":
+    common = Path(subprocess.check_output(
+        ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=ROOT, text=True).strip())
+    if ROOT.parent == common.parent / ".runtime/worktrees" and common.name == ".git":
+        ASSETS = common.parent
 PYTHON = Path(sys.base_prefix).resolve()
 SITE = Path(sys.prefix).resolve() / "Lib/site-packages"
 EXCLUDE = {"__pycache__", "tests", "test", "benchmarks"}
@@ -67,8 +75,8 @@ def ship(entry):
 
 def runtime_files():
     if (sys.platform != "win32" or sys.version_info[:2] != (3, 12) or sys.maxsize < 2**32
-            or SITE != ROOT / ".runtime/venv/Lib/site-packages"
-            or PYTHON.parent != ROOT / ".runtime/python"):
+            or SITE != ASSETS / ".runtime/venv/Lib/site-packages"
+            or PYTHON.parent != ASSETS / ".runtime/python"):
         raise ValueError("便携版请用项目内的 Windows x64 Python 3.12 和 .runtime/venv 构建。")
 
     spec = (ROOT / "modules/voice/requirements.txt").read_text(encoding="utf-8")

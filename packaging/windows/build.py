@@ -8,7 +8,7 @@ from tempfile import NamedTemporaryFile
 from urllib.request import urlopen
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-from portable import runtime_files
+from portable import ASSETS, runtime_files
 
 
 HERE = Path(__file__).resolve().parent
@@ -79,7 +79,7 @@ def build(dafeiyu):
     if dafeiyu:
         files["data/settings/voices.json"] = '{"default":"大肥鱼"}\n'.encode()
     for name, digest in (BREEZE | DAFEIYU if dafeiyu else BREEZE).items():
-        files[name] = public_file(PROJECT / name)
+        files[name] = public_file(ASSETS / name)
         if sha256(files[name]).hexdigest() != digest:
             raise ValueError(f"分发文件校验失败：{name}")
 
