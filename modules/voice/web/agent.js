@@ -1,4 +1,4 @@
-import { $, sendSettings, voices, agentVoice } from "./shared.js";
+import { $, sendSettings, voices, voice, agentVoice, fillVoices } from "./shared.js";
 
 export function createAgent(app) {
   let mcpConfig, mcpName, autoRule;
@@ -152,7 +152,6 @@ export function createAgent(app) {
     const active = current.model || app.state.active;
     const choice = model.value || app.state.active;
     const cloud = !!app.catalog[choice]?.online;
-    const options = app.cloud.roles(app.state, choice);
     $("#receiver").textContent = app.connected && info.connected ? "本页接收" : "未连接";
     $("#profileVoice").textContent = hostName(host.value) + " · " + voiceName(current.voice);
     $("#agentModel").textContent = active ? app.catalog[active].name +
@@ -160,12 +159,12 @@ export function createAgent(app) {
     $("#noVoices").hidden = cloud || !!voices.size;
     $("#agentOnline").hidden = !cloud;
     if (cloud) {
-      const item = options.get(agentVoice.value);
-      $("#agentOnline span").textContent = [item?.source, app.cloud.summary(app.state.online),
+      const item = app.state.online.bindings[agentVoice.value];
+      $("#agentOnline span").textContent = [item?.name, app.cloud.summary(app.state.online),
         "在线朗读按台词计费，发送台词和可选读法。"].filter(Boolean).join(" · ");
     }
     host.disabled = model.disabled = !app.connected;
-    agentVoice.disabled = !options.size || !app.connected;
+    agentVoice.disabled = !app.connected || !agentVoice.querySelector("option:not([disabled])");
     quickReply.hidden = $("#quickHost").hidden = !current.voice;
     $("#quickHost").textContent = hostName(host.value);
     quickReply.value = current.replyMode;
@@ -181,7 +180,7 @@ export function createAgent(app) {
     reminder.hidden = !app.connected || auto.mode === "off" || !outdated;
     if (!reminder.hidden) reminder.textContent = `${outdated} 个连接还没有自动语音工具，请在对应的 Agent 中重新连接 MCP。`;
     const issue = cloud ? app.cloud.issue(app.state, choice, agentVoice.value) :
-      voices.size && !voices.has(agentVoice.value) ? "原音色不可用，请重新选择音色。" :
+      agentVoice.value && !voices.has(agentVoice.value) ? "这个音色只有在线绑定，请选择在线模型或导入本机录音。" :
       model.value && app.state.models[model.value]?.status !== "ready" ? "这个模型尚未安装，请重新选择或到模型库安装。" : "";
     const hint = issue || (!model.value && !app.state.active ? "跟随语音室时，请先选择试听模型。" : "");
     $("#profileIssue").hidden = !hint;
@@ -222,21 +221,9 @@ export function createAgent(app) {
     return {voice: agentVoice.value, model: model.value || null, replyMode: selectedMode(), autoReply: selectedAuto()};
   }
 
-  function fillVoices(next, key, saved) {
-    const items = app.cloud.roles(next, key);
-    agentVoice.dataset.online = app.catalog[key]?.online ? "1" : "";
-    agentVoice.replaceChildren(...[...items.values()].map(item => new Option(item.name, item.id)));
-    if (!items.size || (saved && !items.has(saved))) {
-      const placeholder = new Option("请选择音色", "");
-      placeholder.disabled = true;
-      agentVoice.add(placeholder, 0);
-      agentVoice.value = "";
-    } else agentVoice.value = saved || items.keys().next().value;
-  }
-
   function fillEditor(next) {
     const value = drafts.get(host.value) || profile(next.agent);
-    fillVoices(next, value.model || next.active, value.voice);
+    fillVoices(agentVoice, next, value.voice);
     const choices = [new Option("跟随语音室", "")];
     const entries = Object.entries(app.catalog).sort(([, a], [, b]) => a.size - b.size);
     for (const [key, item] of entries) {
@@ -267,9 +254,11 @@ export function createAgent(app) {
     renderAgent();
   }
   $("#autoReply").oninput = agentVoice.onchange = replyModes.onchange = returnAudio.onchange = edit;
-  model.onchange = () => {
-    fillVoices(app.state, model.value || app.state.active, agentVoice.value);
-    edit();
+  model.onchange = edit;
+  $("#agentOnline a").onclick = () => {
+    if (!agentVoice.value) return;
+    voice.value = agentVoice.value;
+    voice.dispatchEvent(new Event("change"));
   };
   host.onchange = () => {
     try { localStorage.setItem(preference, host.value); } catch { /* Browser storage is optional. */ }

@@ -3,11 +3,19 @@ export const notice = $("#notice");
 export const voice = $("#voice"), agentVoice = $("#agentVoice");
 export const voices = new Map();
 
-export function addVoice(item) {
-  voices.set(item.id, item);
-  for (const picker of [voice, agentVoice]) {
-    if (!picker.dataset.online) picker.add(new Option(item.name, item.id));
+export function fillVoices(picker, state, saved) {
+  const items = new Map(voices);
+  for (const id of Object.keys(state.online.bindings)) {
+    if (!items.has(id)) items.set(id, {id, name: id});
   }
+  picker.replaceChildren(...[...items.values()].map(item => new Option(item.name, item.id)));
+  if (!items.size || (picker === agentVoice && saved && !items.has(saved))) {
+    const placeholder = new Option("请选择音色", "");
+    placeholder.disabled = true;
+    picker.add(placeholder, 0);
+    picker.value = "";
+  } else if (items.has(saved)) picker.value = saved;
+  return items.get(picker.value);
 }
 
 let pageKey = "";

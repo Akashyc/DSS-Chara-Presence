@@ -1,4 +1,4 @@
-import { $, request, sendSettings, voice, voices, notice, addVoice } from "./shared.js";
+import { $, request, sendSettings, voice, voices, notice, fillVoices } from "./shared.js";
 import { canvasSize, clock, draw, previewVolume } from "./stream.js";
 
 export function createStudio(app) {
@@ -9,7 +9,7 @@ export function createStudio(app) {
   const exampleButtons = [...document.querySelectorAll("#examples button")];
   const tracks = new Map();
   let currentTrack = null;
-  let localVoice = "", onlineVoice = "";
+  let preferred;
   script.value = examples[0];
 
   // Decorative standing waves in the editor. The playback waveform uses PCM samples.
@@ -37,30 +37,19 @@ export function createStudio(app) {
   }
   new ResizeObserver(ribbon).observe($("#ribbon"));
 
-  function showTrack() {
+  function showTrack(selected = preferred || voice.value) {
     if (currentTrack) {
       currentTrack.audio.pause();
       currentTrack.el.hidden = true;
     }
-    const key = app.state.active, cloud = !!app.catalog[key]?.online;
-    const options = app.cloud.roles(app.state, key);
-    if (cloud || voice.dataset.online) {
-      if (!voice.dataset.online) localVoice = voice.value;
-      const next = cloud ? onlineVoice || voice.value : localVoice;
-      voice.dataset.online = cloud ? "1" : "";
-      voice.replaceChildren(...[...options.values()].map(item => new Option(item.name, item.id)));
-      if (options.has(next)) voice.value = next;
-    }
-    const item = options.get(voice.value);
-    $("#onlinePreview").hidden = $("#bindOnline").hidden = !cloud;
-    $("#clone").hidden = cloud;
+    const key = app.state.active;
+    const item = fillVoices(voice, app.state, selected);
+    if (item?.id === preferred || !app.state.online.busy) preferred = "";
     const canDirect = !!app.catalog[key]?.supportsPerformance;
     direction.disabled = !canDirect;
     direction.hidden = $("#directionCount").hidden = !!key && !canDirect;
     $("#directionHint").hidden = !direction.hidden;
-    $("#reference").textContent = item && !cloud ? item.seconds.toFixed(2) + " 秒" : "";
-    $("#problem").hidden = !!item;
-    $("#problem").textContent = item ? "" : "还没有可用的音色，请先点「克隆音色」导入录音。";
+    $("#reference").textContent = item?.seconds ? item.seconds.toFixed(2) + " 秒" : "";
     $("#empty").hidden = !!key;
     currentTrack = null;
     if (!key || !item) {
@@ -87,12 +76,10 @@ export function createStudio(app) {
 
   const preference = "dss.voice.studio";
   function remember() {
-    if (voice.dataset.online) onlineVoice = voice.value;
-    else localVoice = voice.value;
-    try { localStorage.setItem(preference, JSON.stringify({voice: localVoice, onlineVoice, stream: $("#stream").checked})); }
+    try { localStorage.setItem(preference, JSON.stringify({voice: voice.value, stream: $("#stream").checked})); }
     catch { /* Browser storage is optional. */ }
   }
-  voice.onchange = () => { remember(); showTrack(); update(); };
+  voice.onchange = () => { preferred = ""; remember(); showTrack(); update(); };
   $("#stream").onchange = remember;
 
   const cloneDialog = $("#cloneDialog"), recording = $("#recording"), preview = $("#preview");
@@ -150,11 +137,11 @@ export function createStudio(app) {
     try {
       data.audio = await readAudio(file);
       const item = await sendSettings("voices", data);
-      addVoice(item);
-      voice.value = item.id;
+      voices.set(item.id, item);
+      showTrack(item.id);
       remember();
+      app.agent.onState(app.state, true);
       app.agent.render();
-      showTrack();
       update();
       cloneDialog.close();
       voice.focus();
@@ -222,9 +209,9 @@ export function createStudio(app) {
     $("#directionCount").textContent = direction.value.length + " / 120";
     $("#clearBtn").disabled = !script.value && !direction.value;
     exampleButtons.forEach((button, i) => button.setAttribute("aria-pressed", text === examples[i]));
-    voice.disabled = app.managing || !voice.options.length;
+    voice.disabled = app.managing || !voice.value;
     $("#clone").disabled = !app.connected || app.managing;
-    const issue = voice.dataset.online && app.cloud.preview(app.state.active, text);
+    const issue = app.state && app.cloud.preview(app.state.active, text);
     generate.disabled = !app.connected || app.managing || !currentTrack || !text || !!issue;
     for (const {el, lastText} of tracks.values()) {
       el.querySelector(".caption").textContent = lastText && lastText !== text ? "上次结果 · " + lastText : "";
@@ -387,11 +374,10 @@ export function createStudio(app) {
     if (script.value === examples[0]) script.value = example.text;
     examples[0] = example.text;
     voice.replaceChildren();
-    example.voices.forEach(addVoice);
+    for (const item of example.voices) voices.set(item.id, item);
     try {
       const saved = JSON.parse(localStorage.getItem(preference));
-      if (voices.has(saved?.voice)) voice.value = saved.voice;
-      onlineVoice = saved?.onlineVoice || "";
+      preferred = saved?.voice || saved?.onlineVoice;
       if (!$("#liveOption").hidden && typeof saved?.stream === "boolean") $("#stream").checked = saved.stream;
     } catch { /* Use the default voice and playback mode. */ }
   }

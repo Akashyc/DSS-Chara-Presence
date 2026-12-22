@@ -6,6 +6,7 @@ import math
 import re
 import socket
 import time
+import uuid
 from contextlib import contextmanager
 from ctypes import wintypes
 from email.utils import parsedate_to_datetime
@@ -26,15 +27,17 @@ class VoiceNotFound(InvalidInput):
     pass
 
 
-def official_voices(rows):
+def voice_items(rows, source=None):
     items = {}
     for item in rows:
-        if item.get("voice_type") != "default":
+        kind = item.get("voice_type")
+        if kind not in ("default", "personal") or (source and kind != source):
             continue
         key, name, language = item["voice_id"], item["name"], item["language_code"]
         if (isinstance(key, str) and 0 < len(key) <= 200 and key.isprintable() and key not in (".", "..")
-                and isinstance(name, str) and name.strip() and re.fullmatch("[a-z]{2}", language)):
-            items[key] = {"name": name[:100], "language": language}
+                and isinstance(name, str) and name.strip() and isinstance(language, str)
+                and re.fullmatch("[a-z]{2}", language)):
+            items[key] = {"name": name[:100], "language": language, "type": kind}
     return items
 
 
@@ -100,21 +103,23 @@ class Client:
                 pass
 
     @contextmanager
-    def request(self, path, body=None, before_send=None):
+    def request(self, path, body=None, before_send=None, content_type="application/json"):
         headers = {"xi-api-key": self._key}
         payload = None
         if body is not None:
-            payload = json.dumps(body, ensure_ascii=False).encode()
-            headers["Content-Type"] = "application/json"
+            payload = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode()
+            headers["Content-Type"] = content_type
         conn = http.client.HTTPSConnection("api.breeze.blue", timeout=12)
         try:
             conn.connect()
             self._socket = conn.sock
             if payload:
-                conn.sock.settimeout(60)
+                conn.sock.settimeout(120 if path == "voice-previews/clone" else 60)
                 before_send()
             conn.request("POST" if payload else "GET", "/v1/" + path, payload, headers)
             with conn.getresponse() as response:
+                if response.status == 403 and path.startswith("voice-previews/"):
+                    raise InvalidInput("Breeze 拒绝了音色操作，请检查个人音色名额和平台验证要求。")
                 if response.status in (401, 403):
                     raise CredentialError("Breeze 凭据无效或没有访问权限，请检查后重新测试。")
                 if response.status == 402:
@@ -123,6 +128,8 @@ class Client:
                     raise Limited(retry_seconds(response.getheader("Retry-After", "")))
                 if response.status == 404 and path.startswith("voices/"):
                     raise VoiceNotFound("原绑定音色已不可用。")
+                if response.status in (400, 404, 422) and path.startswith("voice-previews/"):
+                    raise InvalidInput("Breeze 无法处理这份录音或预览，请核对录音、语言和预览有效期。")
                 if response.status in (400, 404, 422):
                     raise InvalidInput("Breeze 不接受当前请求，请核对模型、语言和音色。")
                 if response.status != 200:
@@ -134,15 +141,18 @@ class Client:
             self._socket = None
             conn.close()
 
-    def get(self, path):
-        with self.request(path) as response:
-            raw = response.read(2 * 1024 * 1024)
+    @staticmethod
+    def read_json(response):
         try:
-            return json.loads(raw)
+            return json.loads(response.read(2 * 1024 * 1024))
         except (ValueError, RecursionError):
             raise InvalidInput(INVALID_REPLY) from None
 
-    def balance(self):
+    def get(self, path):
+        with self.request(path) as response:
+            return self.read_json(response)
+
+    def key_info(self):
         key = self.get("api-keys/current")["api_key"]
         if key.get("status") not in ("active", "expiring"):
             raise CredentialError("Breeze 凭据未启用。")
@@ -150,9 +160,12 @@ class Client:
         if not isinstance(identity, str) or not re.fullmatch(r"[-A-Za-z0-9_]{1,128}", identity):
             raise InvalidInput(INVALID_REPLY)
         remaining = key["credit_remaining"]
+        return {"id": identity, "remaining": None if remaining is None else credit(remaining)}
+
+    def balance(self):
+        key = self.key_info()
         balance = self.get("balance")
-        return {"id": identity, "remaining": None if remaining is None else credit(remaining),
-                "balance": credit(balance["balance"]), "pending": balance.get("settlement_pending") is True}
+        return {**key, "balance": credit(balance["balance"]), "pending": balance.get("settlement_pending") is True}
 
     def inspect(self):
         account = self.balance()
@@ -163,17 +176,19 @@ class Client:
             if key in ONLINE:
                 languages = [lang["language_id"] for lang in model["languages"]]
                 models[key] = [lang for lang in languages if re.fullmatch("[a-z]{2}", lang)]
-        return {**account, "models": {k: v for k, v in models.items() if v},
+        return {**account, "models": {k: v for k, v in models.items() if v}, "slots": rights.get("saved_voice_limit"),
                 "commercial": rights["commercial_use_allowed"] is True}
 
-    def voice_page(self, number):
-        query = urlencode({"voice_type": "default", "page_size": 100, "page": number})
+    def voice_page(self, number, source="default"):
+        if source not in ("default", "personal"):
+            raise InvalidInput("请选择个人音色或官方音色。")
+        query = urlencode({"voice_type": source, "page_size": 100, "page": number})
         page = self.get("voices?" + query)
         size, total = page["page_size"], page["total"]
         if (type(size) is not int or not 1 <= size <= 100 or type(total) is not int or total < 0
                 or page["page"] != number or not isinstance(page["voices"], list)):
             raise InvalidInput(INVALID_REPLY)
-        return {"voices": official_voices(page["voices"]), "page": number,
+        return {"voices": voice_items(page["voices"], source), "page": number,
                 "pages": max(1, (total + size - 1) // size), "total": total}
 
     def bound_voices(self, bindings):
@@ -187,7 +202,43 @@ class Client:
                 continue
             if item["voice_id"] == key:
                 rows.append(item)
-        return official_voices(rows)
+        return voice_items(rows)
+
+    def check_slot(self):
+        limit = self.get("entitlements")["saved_voice_limit"]
+        used = self.get("voices?voice_type=personal&page_size=1&page=1")["total"]
+        if type(limit) is not int or type(used) is not int or limit < 0 or used < 0:
+            raise InvalidInput(INVALID_REPLY)
+        if used >= limit:
+            raise InvalidInput("Breeze 个人音色名额已满，可选择绑定已有音色。")
+
+    def clone(self, recording, language, before_send):
+        boundary = uuid.uuid4().hex
+        start = b"--" + boundary.encode()
+        field = b""
+        if language == "zh":
+            field = start + b'\r\nContent-Disposition: form-data; name="reference_language_code"\r\n\r\nzh\r\n'
+        data = (field + start + b'\r\nContent-Disposition: form-data; name="files"; filename="reference.wav"\r\n'
+                b'Content-Type: audio/wav\r\n\r\n' + recording + b"\r\n" + start + b"--\r\n")
+        with self.request("voice-previews/clone", data, before_send, "multipart/form-data; boundary=" + boundary) as res:
+            result = self.read_json(res)
+        key = result["generated_voice_id"]
+        if not isinstance(key, str) or not re.fullmatch(r"[-A-Za-z0-9_]{1,200}", key):
+            raise InvalidInput(INVALID_REPLY)
+        return result
+
+    def preview_audio(self, key, deliver):
+        with self.request(f"voice-previews/{key}/stream?output_format=pcm") as response:
+            self.read_pcm(response, deliver)
+
+    def save_preview(self, key, name, language, before_send):
+        payload = {"voice_name": name, "language_code": language}
+        with self.request(f"voice-previews/{key}/save", payload, before_send) as res:
+            saved = self.read_json(res)
+        items = voice_items([{"voice_type": "personal", **saved}], "personal")
+        if not items:
+            raise InvalidInput("平台已返回保存结果，请先在个人音色中核对，避免重复保存。")
+        return next(iter(items.items()))
 
     def usage(self, identity):
         query = urlencode({"days": 30, "api_key_id": identity, "page_size": 1})
@@ -200,14 +251,18 @@ class Client:
             payload["instructions"] = direction
         path = "text-to-speech/" + quote(voice, safe="") + "/stream?output_format=pcm"
         with self.request(path, payload, before_send) as response:
-            if response.headers.get_content_type() != "audio/pcm":
-                raise InvalidInput("Breeze 未返回预期的 PCM 语音。")
-            tail = b""
-            while chunk := response.read1(16384):
-                pcm = tail + chunk
-                end = len(pcm) & ~1
-                if end:
-                    deliver(pcm[:end])
-                tail = pcm[end:]
-            if tail or response.length:
-                raise InvalidInput("Breeze 返回的语音不完整，未保存残缺文件。")
+            self.read_pcm(response, deliver)
+
+    @staticmethod
+    def read_pcm(response, deliver):
+        if response.headers.get_content_type() != "audio/pcm":
+            raise InvalidInput("Breeze 未返回预期的 PCM 语音。")
+        tail = b""
+        while chunk := response.read1(16384):
+            pcm = tail + chunk
+            end = len(pcm) & ~1
+            if end:
+                deliver(pcm[:end])
+            tail = pcm[end:]
+        if tail or response.length:
+            raise InvalidInput("Breeze 返回的语音不完整，未保存残缺文件。")

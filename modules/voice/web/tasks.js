@@ -1,7 +1,7 @@
 import { $, request, sendSettings, voices } from "./shared.js";
 import { LiveAudio, clock, draw, packetBytes } from "./stream.js";
 
-const modes = {preview: "音色试听", song: "合成歌曲", speak: "仅播放", both: "播放并返回 WAV", message: "仅返回 WAV"};
+const modes = {preview: "音色试听", clone: "在线克隆预览", song: "合成歌曲", speak: "仅播放", both: "播放并返回 WAV", message: "仅返回 WAV"};
 const states = {queued: "排队中", generating: "生成中", waiting: "待播放", playing: "播放中", paused: "已暂停",
   stopping: "停止中", stopped: "已停止", failed: "失败", finished: "已完成"};
 const stages = {load: "载入模型", plan: "编曲", song: "生成人声", synthesize: "合成", decode: "解码"};
@@ -322,6 +322,7 @@ export function createTasks(app) {
       if (live && !live.replay && !jobs.some(j => j.id === live.job.id && j.play)) close();
       render();
       app.studio.sync(jobs);
+      app.cloud.onJobs();
       app.music?.sync(jobs);
       app.library.render();
     }

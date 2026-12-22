@@ -27,6 +27,9 @@ class Platform:
         self.status = 200
         self.calls = []
         self.read = None
+        self.slots = 3
+        self.verification = False
+        self.personal = {"voice_id": "mine-1", "name": "已保存", "language_code": "zh", "voice_type": "personal"}
         self.socket = MagicMock()
 
     def connect(self, host, timeout):
@@ -37,12 +40,19 @@ class Platform:
 
     def response(self, method, url, body, headers):
         assert headers["xi-api-key"] == "fixture-only"
-        self.calls.append((method, url, json.loads(body) if body else None))
+        upload = url == "/v1/voice-previews/clone"
+        self.calls.append((method, url, body if upload else json.loads(body) if body else None))
         reply = MagicMock()
         reply.__enter__.return_value = reply
         reply.headers = Message()
         reply.status = 200
-        if method == "POST":
+        if upload:
+            assert "multipart/form-data; boundary=" in headers["Content-Type"]
+            reply.read.return_value = json.dumps({"generated_voice_id": "gvi_preview", "usage": {"billable_units": 36},
+                                                 "requires_verification": self.verification}).encode()
+        elif url == "/v1/voice-previews/gvi_preview/save":
+            reply.read.return_value = json.dumps({"name": "演示", "voice_id": "mine-2", "language_code": "zh"}).encode()
+        elif method == "POST" or url == "/v1/voice-previews/gvi_preview/stream?output_format=pcm":
             reply.status = self.status
             reply.headers["Content-Type"] = "audio/pcm"
             reply.getheader.return_value = "15"
@@ -57,7 +67,7 @@ class Platform:
                 "/v1/api-keys/current": {"api_key": {"id": self.identity, "status": "active",
                                                      "credit_remaining": self.remaining}},
                 "/v1/balance": {"balance": self.balance},
-                "/v1/entitlements": {"commercial_use_allowed": False},
+                "/v1/entitlements": {"commercial_use_allowed": False, "saved_voice_limit": self.slots},
                 "/v1/models": [{"model_id": key, "languages": [{"language_id": lang} for lang in languages]}
                                for key, languages in [(MODEL, ["zh", "en"]), (MULTI, ["zh", "en", "ja"])]],
                 "/v1/usage": {"summary": {"total_cost": 5.4}},
@@ -65,7 +75,11 @@ class Platform:
                                "page_size": 100, "has_more": page < 142, "next_page_token": str(page + 1)},
                 "/v1/voices/default-last": last,
                 "/v1/voices/default-1": row,
+                "/v1/voices/mine-1": self.personal,
+                "/v1/voices/mine-2": {**self.personal, "name": "演示", "voice_id": "mine-2"},
             }
+            if query.get("voice_type") == ["personal"]:
+                data["/v1/voices"] = {"voices": [self.personal], "page": 1, "page_size": 100, "has_more": False, "total": 1}
             reply.read.return_value = json.dumps(data[url.split("?")[0]]).encode()
         return reply
 
@@ -112,6 +126,89 @@ class OnlineTest(unittest.TestCase):
         job = self.queue.submit(tasks.Job(self.request, "preview"))
         self.assertTrue(job.done.wait(3))
         return job
+
+    def local_role(self):
+        folder = self.account.path.parent / "voices" / "local-id"
+        self.enterContext(patch.object(voices, "STORE", folder.parent))
+        self.enterContext(patch.object(voices, "NAMES", {"local-id": "演示"}))
+        folder.mkdir(parents=True)
+        (folder / "prompt.txt").write_text("private-transcript", encoding="utf8")
+        with wave.open(str(folder / "ref.wav"), "wb") as wav:
+            wav.setparams((1, 2, 24000, 0, "NONE", ""))
+            wav.writeframes(PCM * 6)
+        self.account.configure("test", {})
+        self.account.configure("enable", {})
+        return {"voice": "local-id", "language": "zh", "model": MODEL}
+
+    def test_local_role_can_bind_existing_personal_voice_without_upload(self):
+        data = self.local_role()
+        online.validate_role(data["voice"])
+        self.account.voice_page(1, "personal")
+        self.account.configure("bind", {"role": "local-id", "voice": "mine-1", "language": "zh", "model": MODEL})
+        self.account.configure("refresh", {})
+        self.assertEqual(self.account.binding(MODEL, "local-id")[1], "mine-1")
+        self.platform.identity = "other_fixture"
+        with self.assertRaises(breeze_blue.CredentialError):
+            self.account.voice_page(1, "personal")
+        self.assertFalse(self.account.connected)
+        self.assertFalse(self.platform.sent)
+
+    def test_confirmed_clone_keeps_recording_local_until_queued_and_requires_save(self):
+        data = self.local_role()
+        audio, proof = self.account.source(data["voice"])
+        self.assertFalse(self.platform.sent)
+        with self.assertRaises(voices.InvalidInput):
+            tasks.Job({**data, "sample": proof}, "clone")
+        job = self.queue.submit(tasks.Job({**data, "sample": proof, "authorized": True}, "clone"))
+        self.assertTrue(job.done.wait(5))
+        self.assertEqual(job.error, "")
+        self.assertTrue(job.replayable)
+        duplicate = tasks.Job({**data, "sample": proof, "authorized": True}, "clone")
+        self.assertIs(self.queue.submit(duplicate), job)
+        self.assertEqual(job.info()["clone"]["units"], 36)
+        self.assertNotIn("gvi_preview", json.dumps(job.info()))
+        with wave.open(str(job.path)) as preview:
+            self.assertEqual(preview.readframes(preview.getnframes()), PCM)
+        self.assertEqual(len(self.platform.sent), 1)
+        url, body = self.platform.sent[0]
+        self.assertEqual(url, "/v1/voice-previews/clone")
+        self.assertIn(audio, body)
+        self.assertIn(b'name="reference_language_code"\r\n\r\nzh', body)
+        self.assertEqual(body.count(b'name="files"'), 1)
+        for private in (b"local-id", b"private-transcript", "演示".encode()):
+            self.assertNotIn(private, body)
+        self.assertFalse(self.account.snapshot()["bindings"])
+        with self.assertRaises(voices.InvalidInput):
+            self.account.save_clone(job, False)
+        self.account.save_clone(job, True)
+        self.assertEqual(self.platform.sent[1], ("/v1/voice-previews/gvi_preview/save",
+                                                {"voice_name": "演示", "language_code": "zh"}))
+        with self.assertRaises(voices.InvalidInput):
+            self.account.save_clone(job, True)
+        self.account.configure("refresh", {})
+        self.assertEqual(self.account.binding(MODEL, "local-id")[1], "mine-2")
+        self.assertEqual(len(self.platform.sent), 2)
+        self.assertEqual(voices.reference("local-id")[1], "private-transcript")
+
+    def test_clone_rejects_changed_sample_full_account_and_unverified_preview(self):
+        data = self.local_role()
+        data.update(sample=self.account.source("local-id")[1], authorized=True)
+        with self.assertRaises(voices.InvalidInput):
+            tasks.Job({**data, "sample": "different"}, "clone")
+        self.platform.slots = 1
+        job = self.queue.submit(tasks.Job(data, "clone"))
+        self.assertTrue(job.done.wait(5))
+        self.assertIn("名额", job.error)
+        self.assertFalse(self.platform.sent)
+        self.platform.slots = 3
+        self.platform.verification = True
+        job = self.queue.submit(tasks.Job(data, "clone"))
+        self.assertTrue(job.done.wait(5))
+        self.assertTrue(job.info()["clone"]["verification"])
+        with self.assertRaises(voices.InvalidInput):
+            self.account.save_clone(job, True)
+        self.assertFalse(self.account.snapshot()["bindings"])
+        self.assertEqual(len(self.platform.sent), 1)
 
     def test_offline_and_one_stream_for_play_and_file(self):
         self.account.start()

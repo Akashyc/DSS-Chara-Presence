@@ -1,10 +1,14 @@
 """Opt-in Breeze Blue connection and role bindings, independent of the local model store."""
+import hashlib
+import io
 import json
 import math
 import re
 import threading
 import time
+import wave
 from contextlib import contextmanager
+from dataclasses import dataclass
 
 from ..config import SETTINGS, save_settings
 from ..engines import breeze_blue
@@ -24,8 +28,22 @@ def estimate(text):
 def validate_role(role):
     if not voices.valid_name(role):
         raise InvalidInput("请填写有效的音色名称，最多 32 个字。")
-    if role.casefold() in {s.casefold() for s in (*voices.NAMES, *voices.NAMES.values())}:
-        raise InvalidInput("这个角色仅限本地使用，请另选名称。")
+
+
+@dataclass
+class Clone:
+    identity: str
+    role: str
+    language: str
+    sample: str
+    preview: str = ""
+    units: int | None = None
+    verification: bool = False
+    submitted: bool = False
+
+    def info(self):
+        return {"account": self.identity[-6:], "language": self.language, "units": self.units,
+                "verification": self.verification, "submitted": self.submitted}
 
 
 class Account:
@@ -91,7 +109,8 @@ class Account:
                 for role, pair in self.settings["bindings"].items():
                     item = self.voices.get(pair["voice"])
                     if item:
-                        bindings[role] = {**pair, "name": item["name"], "sourceLanguage": item["language"]}
+                        bindings[role] = {**pair, "name": item["name"], "sourceLanguage": item["language"],
+                                          "type": item["type"]}
             return {"enabled": self.settings["enabled"], "connected": self.connected, "busy": self.busy,
                     "error": self.error, "bindings": bindings, "account": info.get("id", "")[-6:],
                     **{k: v for k, v in info.items() if k != "id"}}
@@ -130,7 +149,7 @@ class Account:
                     voice, lang = data.get("voice"), data.get("language")
                     model = data.get("model")
                     if not isinstance(voice, str) or voice not in self.voices:
-                        raise InvalidInput("请选择当前账户可用的官方音色。")
+                        raise InvalidInput("请选择当前账户可用的音色。")
                     if not isinstance(model, str) or lang not in self.info["models"].get(model, []):
                         raise InvalidInput("请选择当前在线模型支持的语言。")
                     bindings[role] = {"voice": voice, "language": lang}
@@ -145,12 +164,14 @@ class Account:
             self.busy = True
         self._refresh(action)
 
-    def voice_page(self, number):
+    def voice_page(self, number, source="default"):
         with self.lock:
             self._ready()
             identity = self.info["id"]
         with self._client() as api:
-            page = api.voice_page(number)
+            if source == "personal" and api.key_info()["id"] != identity:
+                raise breeze_blue.CredentialError("Windows 凭据已更换，请重新连接后查看个人音色。")
+            page = api.voice_page(number, source)
         with self.lock:
             if not self.connected or self.info["id"] != identity:
                 raise InvalidInput("Breeze 连接已更改，请重新打开音色列表。")
@@ -197,10 +218,82 @@ class Account:
             validate_role(role)
             pair = self.settings["bindings"].get(role)
             if not pair or pair["voice"] not in self.voices:
-                raise InvalidInput("请在语音室为这个角色绑定当前账户的在线音色。")
+                raise InvalidInput("请在语音室同步这个音色，或绑定当前账户的已有音色。")
             if pair["language"] not in self.info["models"].get(model, []):
                 raise InvalidInput("该在线模型不支持音色绑定的朗读语言，请更改语言或模型。")
             return (self.info["id"], pair["voice"], pair["language"])
+
+    def source(self, role):
+        validate_role(role)
+        with self.lock:
+            self._ready()
+            identity = self.info["id"]
+        path, _, _ = voices.reference(role)
+        if path.stat().st_nlink != 1:
+            raise InvalidInput("同步需要独立的本机录音。")
+        # Send only the PCM recording, without file metadata, paths or the local transcript.
+        buf = io.BytesIO()
+        with wave.open(str(path)) as src, wave.open(buf, "wb") as out:
+            out.setparams(src.getparams())
+            out.writeframes(src.readframes(src.getnframes()))
+        audio = buf.getvalue()
+        if len(audio) > 5 * 1024 * 1024:
+            raise InvalidInput("Breeze 要求参考录音不超过 5 MB。")
+        digest = hashlib.sha256((identity + "\0" + role + "\0").encode() + audio).hexdigest()
+        return audio, digest
+
+    def clone_request(self, data):
+        if data.get("authorized") is not True:
+            raise InvalidInput("请先确认录音授权、上传内容和预览费用。")
+        role, model, language = data.get("voice"), data.get("model"), data.get("language")
+        _, digest = self.source(role)
+        with self.lock:
+            self._ready()
+            if digest != data.get("sample"):
+                raise InvalidInput("录音或账户已更改，请重新试听后确认。")
+            if not isinstance(model, str) or language not in self.info["models"].get(model, ()):
+                raise InvalidInput("请选择当前模型支持的录音语言。")
+            if role in self.snapshot()["bindings"]:
+                raise InvalidInput("该音色已绑定。如需重新同步，请先解除绑定。")
+            return Clone(self.info["id"], role, language, digest)
+
+    def save_clone(self, job, confirmed):
+        if (confirmed is not True or not job or job.mode != "clone" or not job.done.is_set()
+                or job.state != "finished" or not job.path or not job.clone.preview):
+            raise InvalidInput("请先试听已完成的预览，再确认保存。")
+        clone = job.clone
+        with self.lock:
+            self._ready()
+            if self.busy or clone.submitted or clone.identity != self.info["id"]:
+                raise InvalidInput("账户已更换或保存已提交，请先核对个人音色。")
+            if clone.verification:
+                raise InvalidInput("Breeze 要求先验证声音，请在平台完成验证后绑定个人音色。")
+            if clone.role in self.snapshot()["bindings"]:
+                raise InvalidInput("该角色已绑定，请先核对当前音色。")
+            self.busy = True
+        try:
+            with self._client() as api:
+                if api.key_info()["id"] != clone.identity:
+                    raise breeze_blue.CredentialError("Windows 凭据已更换，未保存预览。")
+                api.check_slot()
+
+                def confirm():
+                    if self.source(clone.role)[1] != clone.sample:
+                        raise InvalidInput("本机录音或账户已变化，未保存该预览。")
+                    clone.submitted = True
+
+                name = voices.NAMES.get(clone.role, clone.role)
+                key, item = api.save_preview(clone.preview, name, clone.language, confirm)
+            with self.lock:
+                self.voices[key] = item
+                pair = {"voice": key, "language": clone.language}
+                try:
+                    self._save(bindings={**self.settings["bindings"], clone.role: pair})
+                except OSError:
+                    raise InvalidInput("音色已保存到 Breeze，本机绑定失败。请从个人音色重新绑定。") from None
+        finally:
+            with self.lock:
+                self.busy = False
 
     def interrupt(self, stop):
         with self.lock:
@@ -209,7 +302,11 @@ class Account:
                 client.interrupt()
 
     def generate(self, data, text, direction, deliver, stop, check):
-        identity, voice, lang = data["binding"]
+        clone = data.get("clone")
+        if clone:
+            identity = clone.identity
+        else:
+            identity, voice, lang = data["binding"]
 
         def before_send():
             check()
@@ -218,6 +315,8 @@ class Account:
                 self._check_limit()
                 if self.info["id"] != identity:
                     raise InvalidInput("Breeze 账户已变更，原任务未发送。")
+                if clone and clone.role in self.snapshot()["bindings"]:
+                    raise InvalidInput("该音色已经绑定，未提交重复克隆。")
 
         before_send()
         with self._client() as api:
@@ -231,11 +330,24 @@ class Account:
                         raise breeze_blue.CredentialError("Windows 凭据已更换，请重新测试连接并绑定音色。")
                     self.info.update(current)
                 needed = estimate(text)
-                if current["balance"] < needed:
+                if not current["balance"] or current["balance"] < needed:
                     raise InvalidInput("Breeze 账户可用积分不足，未提交本次合成。")
-                if current["remaining"] is not None and current["remaining"] < needed:
+                if current["remaining"] is not None and (not current["remaining"] or current["remaining"] < needed):
                     raise InvalidInput("Breeze 密钥剩余额度不足，未提交本次合成。")
-                api.generate(data["model"], voice, lang, text, direction, deliver, before_send)
+                if clone:
+                    api.check_slot()
+                    audio, digest = self.source(clone.role)
+                    if digest != clone.sample:
+                        raise InvalidInput("录音或账户已更改，请重新试听后确认。")
+                    result = api.clone(audio, clone.language, before_send)
+                    clone.preview = result["generated_voice_id"]
+                    clone.verification = result.get("requires_verification") is True
+                    units = (result.get("usage") or {}).get("billable_units")
+                    clone.units = units if type(units) is int and units >= 0 else None
+                    before_send()
+                    api.preview_audio(clone.preview, deliver)
+                else:
+                    api.generate(data["model"], voice, lang, text, direction, deliver, before_send)
             finally:
                 with self.lock:
                     self.running.pop(stop, None)

@@ -23,7 +23,8 @@ APP_FILES = (
     "server/agent_audio.py", "server/app.py", "server/catalog.py", "server/prepare.py", "server/voices.py",
     "server/resources.py", "server/tasks.py", "server/session.py", "server/online.py",
     "web/index.html", "web/app.js", "web/agent.js", "web/library.js", "web/shared.js", "web/tasks.js",
-    "web/studio.js", "web/music.js", "web/online.js", "web/stream.js", "web/studio.css", "web/font.css", "web/OFL.txt",
+    "web/studio.js", "web/music.js", "web/online.js", "web/voice-sync.js", "web/stream.js",
+    "web/studio.css", "web/font.css", "web/OFL.txt",
 )
 BREEZE = {
     "data/models/voice/breeze/libbreeze.dll": "e1f8e7441d902ae9fa0a9477477e1a14cc3a76da1920bc4a3b620f5e83cda412",

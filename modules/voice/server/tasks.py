@@ -46,7 +46,10 @@ class Job:
         self.data = self.data.copy()
         self.model = self.data["model"]
         self.voice = self.data.get("voice")
-        if self.model in ONLINE:
+        if self.mode == "clone":
+            self.clone = online.account.clone_request(self.data)
+            self.data = {"model": self.model, "clone": self.clone}
+        elif self.model in ONLINE:
             self.data["binding"] = online.account.binding(self.model, self.voice)
         self.notice = ""
         if (self.data.get("performance") or "").strip() and not CATALOG[self.model].performance:
@@ -76,6 +79,7 @@ class Job:
 
     def info(self):
         return {"id": self.id, "host": self.host, "mode": self.mode, "model": self.model,
+                **({"clone": self.clone.info()} if self.mode == "clone" else {}),
                 "voice": self.voice, "status": self.status, "generating": self.state == "generating",
                 "active": self.active, "play": self.play, "wait": self.wait, "progress": self.progress,
                 "error": self.error, "download": self.path is not None,
@@ -150,6 +154,11 @@ class TaskQueue:
         with self.changed:
             if self.closed or not self.enabled:
                 raise InvalidInput("语音室页面未连接，请先打开语音室。")
+            if job.mode == "clone":
+                for item in self.jobs.values():
+                    if (item.mode == "clone" and item.clone.sample == job.clone.sample
+                            and (item.active or (item.path and not item.clone.submitted))):
+                        return item
             self.jobs[job.id] = job
             if self.scheduler is None:
                 self.scheduler = threading.Thread(target=self._schedule, daemon=True)

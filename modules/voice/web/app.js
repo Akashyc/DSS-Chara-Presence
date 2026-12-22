@@ -32,7 +32,7 @@ function applyState(next) {
   app.agent.onState(next, changed || bindingsChanged);
   app.state = next;
   app.agent.render();
-  if (changed || (bindingsChanged && app.catalog[next.active]?.online)) app.studio.showTrack();
+  if (changed || bindingsChanged) app.studio.showTrack();
   app.library.render();
   app.studio.update();
 }

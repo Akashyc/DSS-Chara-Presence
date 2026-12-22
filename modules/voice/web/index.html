@@ -199,13 +199,15 @@
         </div>
         <span id="reference"></span>
         <button id="clone" class="outline" disabled><svg aria-hidden="true"><use href="#plus"/></svg>克隆音色</button>
-        <button id="bindOnline" class="outline" hidden>绑定音色</button>
       </div>
     </div>
     <p id="problem" role="alert" hidden></p>
     <div id="onlinePreview" hidden>
-      <span id="voiceSource"></span>
-      <span id="voiceCost" role="status"></span>
+      <div><strong id="voiceSource"></strong><span id="voiceCost" role="status"></span></div>
+      <div class="voice-actions">
+        <button id="bindOnline" class="outline" hidden>绑定已有音色</button>
+        <button id="syncOnline" class="outline" hidden>同步到 Breeze</button>
+      </div>
     </div>
     <section class="composer" aria-label="试听台词">
       <canvas id="ribbon" aria-hidden="true"></canvas>
@@ -375,7 +377,7 @@
 <dialog id="cloneDialog" class="settings" aria-labelledby="cloneTitle">
   <form id="cloneForm">
     <div class="row"><h2 id="cloneTitle">克隆音色</h2><button type="button" class="close" aria-label="关闭克隆音色"><svg aria-hidden="true"><use href="#close"/></svg></button></div>
-    <p>选一段清晰的单人独白，尽量避开音乐和混响。录音和逐字稿只保存在本机，每个音色一个文件夹。</p>
+    <p>选一段清晰的单人独白，尽量避开音乐和混响。先保存在本机，之后可单独确认同步到 Breeze。逐字稿始终留在本机。</p>
     <label for="voiceName">音色名称</label>
     <input id="voiceName" type="text" maxlength="32" autocomplete="off" placeholder="也会用作文件夹名" required autofocus>
     <label for="recording">参考录音 <span>5 至 30 秒 · WAV、MP3、FLAC · 最多 16 MB</span></label>
@@ -463,12 +465,43 @@
     <div class="row" id="cloudUsageRow"><span>密钥近 30 天用量</span><strong id="cloudUsage"></strong></div>
     <p id="cloudTerms"></p>
   </div>
-  <p class="cloud-note">仅在线模型会将台词、可选读法和合成参数发送至 Breeze。停止后已提交的请求仍可能计费。平台可能保留<a href="https://docs.breezeblue.ai/guides/managing-history" target="_blank" rel="noreferrer">合成历史</a>，退出训练仅影响生效后提交的内容。使用前请核对<a href="https://breezeblue.ai/legal/privacy" target="_blank" rel="noreferrer">隐私设置</a>和<a href="https://breezeblue.ai/legal/terms" target="_blank" rel="noreferrer">商用条款</a>。</p>
+  <p class="cloud-note">在线合成会将台词、可选读法和合成参数发送至 Breeze。同步音色需单独确认上传录音。停止后已提交的请求仍可能计费。平台可能保留<a href="https://docs.breezeblue.ai/guides/managing-history" target="_blank" rel="noreferrer">合成历史</a>，退出训练仅影响生效后提交的内容。使用前请核对<a href="https://breezeblue.ai/legal/privacy" target="_blank" rel="noreferrer">隐私设置</a>和<a href="https://breezeblue.ai/legal/terms" target="_blank" rel="noreferrer">商用条款</a>。</p>
   <p id="cloudMessage" role="status"></p>
   <div class="confirm-actions">
     <button class="destructive" id="disableCloud" hidden>停用在线</button>
     <button class="outline" id="testCloud">测试连接</button>
     <button class="primary" id="enableCloud" disabled>启用在线</button>
+  </div>
+</dialog>
+<dialog class="settings" id="syncDialog" aria-labelledby="syncTitle">
+  <div class="row">
+    <h2 id="syncTitle">同步到 Breeze</h2>
+    <button type="button" class="close" aria-label="关闭同步"><svg aria-hidden="true"><use href="#close"/></svg></button>
+  </div>
+  <p id="syncRole"></p>
+  <div class="sample-block">
+    <div class="row"><strong>本机参考录音</strong><span id="syncDuration"></span></div>
+    <audio controls controlslist="nodownload" preload="metadata" id="syncReference" aria-label="试听待同步的本机录音"></audio>
+  </div>
+  <div id="syncSetup">
+    <label for="syncLanguage">录音语言<span>保存后可单独设置朗读语言</span></label>
+    <select id="syncLanguage"></select>
+    <p class="cloud-note" id="syncSlots"></p>
+    <p class="cloud-note">只上传上方这一段录音。Breeze 会转写并生成试听台词，按台词长度扣除积分，每 5 个汉字约 1 积分，实际费用由平台结算。停止已提交的任务仍可能计费。</p>
+    <label class="consent"><input id="syncConsent" type="checkbox">我有权克隆这个声音，同意将这段录音上传至 Breeze 并支付预览所需积分。</label>
+  </div>
+  <div id="syncResult" hidden>
+    <div class="sample-block">
+      <div class="row"><strong>在线克隆预览</strong><span id="syncUsage"></span></div>
+      <audio id="syncAudio" aria-label="试听在线克隆预览" controls preload="metadata"></audio>
+    </div>
+    <p class="cloud-note">保存后，Breeze 会保留音色名称、参考音频和平台转写，使用 1 个个人音色名额。保存不重复收取预览费。本机录音保持不变。</p>
+  </div>
+  <p id="syncStatus" role="status"></p>
+  <div class="confirm-actions">
+    <button type="button" class="outline" id="syncLater">稍后</button>
+    <button type="button" class="primary" id="syncPreview" disabled>确认上传并生成预览</button>
+    <button type="button" class="primary" id="syncSave" hidden>保存并绑定</button>
   </div>
 </dialog>
 <dialog class="settings" id="bindingDialog" aria-labelledby="bindingTitle">
@@ -481,7 +514,9 @@
     <label for="bindingRole">角色名称<span>本机标识，不发送到 Breeze</span></label>
     <input id="bindingRole" type="text" list="roleNames" maxlength="32" placeholder="输入新名称，或选择已有角色" required autocomplete="off">
     <datalist id="roleNames"></datalist>
-    <label for="officialVoice">官方音色<span id="voiceCount"></span></label>
+    <label for="voiceCatalog">音色来源</label>
+    <select id="voiceCatalog"><option value="personal">我的 Breeze 音色</option><option value="default">官方音色</option></select>
+    <label for="officialVoice">在线音色<span id="voiceCount"></span></label>
     <select id="officialVoice" required></select>
     <div id="voicePager" class="row" hidden>
       <button type="button" id="voicePrev" class="outline">上一页</button>
@@ -502,7 +537,7 @@
 <dialog id="helpDialog" aria-labelledby="helpTitle">
   <div class="row"><h2 id="helpTitle">使用说明</h2><button class="close" aria-label="关闭"><svg aria-hidden="true"><use href="#close"/></svg></button></div>
   <h3>选择和下载模型</h3>
-  <p>使用 Breeze 在线时，在模型库打开「连接设置」测试并启用，切换到在线模型后到语音室绑定官方音色并选择朗读语言。在线合成按账户积分计费。下载、重播同一条结果不重复合成。</p>
+  <p>本地和在线共用音色列表。在模型库启用 Breeze 后，选择本机音色点「同步到 Breeze」，确认上传、试听预览，再保存绑定。已有个人或官方音色可直接绑定。日常本地合成不上传录音，在线合成按账户积分计费。下载、重播同一条结果不重复合成。</p>
   <p>在模型库点「一键下载」，多个任务会依次下载。也可用「手动安装」查看下载链接和存放目录。下载完成后点「切换使用」，或从编辑区下方选择已安装的模型。选择会在本机保存。已排队的任务继续使用提交时的模型。</p>
   <h3>生成歌曲</h3>
   <p>在模型库的「音乐生成」安装 YuE2。进入音乐室，填写歌词和曲风，点「生成歌曲」。无需安装 ComfyUI 或导入音色。建议先试一段主歌和副歌。生成后可下载立体声 WAV，也可在「旋律与和弦」载入乐谱，修改后再生成。</p>

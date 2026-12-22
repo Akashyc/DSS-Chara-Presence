@@ -61,7 +61,10 @@ def validate(data):
 
 
 def synthesize(data, emit=None, stop=None, *, want_wav=True):
-    key, text, reference, direction = validate(data)
+    if isinstance(data.get("clone"), online.Clone):
+        key, text, reference, direction = data["model"], "", None, ""
+    else:
+        key, text, reference, direction = validate(data)
     import numpy as np
 
     def check():

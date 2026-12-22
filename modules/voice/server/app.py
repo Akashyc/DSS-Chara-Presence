@@ -37,7 +37,7 @@ FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/studio.css": ("studio.css", "text/css"), "/font.css": ("font.css", "text/css"),
          "/OFL.txt": ("OFL.txt", "text/plain")}
 for script in ("app.js", "studio.js", "music.js", "library.js", "agent.js", "stream.js", "shared.js", "tasks.js",
-               "online.js"):
+               "online.js", "voice-sync.js"):
     FILES["/" + script] = (script, "text/javascript")
 
 FILE_WAIT = 240
@@ -120,7 +120,6 @@ def example():
     items = voices.available()
     for item in items:
         key = item["id"]
-        item["localOnly"] = key in voices.NAMES
         item["samples"] = [model for model in LOCAL_MODELS if key in voices.NAMES and has_sample(model, key)]
     default = items[0] if items else {}
     return {"text": SAMPLE, "voice": default.get("name"), "seconds": default.get("seconds"),
@@ -356,10 +355,10 @@ class Studio(BaseHTTPRequestHandler):
             return self.send_json({**resources.usage(), "state": snapshot()})
         if self.path == "/api/models":
             return self.send_json(library())
-        match = re.fullmatch(r"/api/online/voices(?:\?page=([1-9][0-9]{0,8}))?", self.path)
+        match = re.fullmatch(r"/api/online/voices(?:\?page=([1-9][0-9]{0,8})(?:&type=(personal|default))?)?", self.path)
         if match:
             try:
-                result = online.account.voice_page(int(match[1] or 1))
+                result = online.account.voice_page(int(match[1] or 1), match[2] or "default")
             except InvalidInput as error:
                 return self.reply(400, str(error))
             return self.send_json(result if match[1] else result["voices"])
@@ -456,7 +455,23 @@ class Studio(BaseHTTPRequestHandler):
         if self.path == "/api/online":
             try:
                 action = data.get("action")
-                online.account.configure(action, data)
+                if action == "source":
+                    audio, digest = online.account.source(data.get("voice"))
+                    return self.reply(200, audio, "audio/wav", **{"X-DSS-Sample": digest})
+                if action == "clone":
+                    request = {k: data.get(k) for k in ("model", "voice", "language", "sample", "authorized")}
+                    return self.send_json({"id": tasks.submit(Job(request, "clone")).id})
+                if action == "saveClone":
+                    job_id = data.get("id")
+                    with tasks.changed:
+                        job = tasks.jobs.get(job_id) if valid_id(job_id) else None
+                    try:
+                        online.account.save_clone(job, data.get("confirmed"))
+                    finally:
+                        with tasks.changed:
+                            tasks.changed.notify_all()
+                else:
+                    online.account.configure(action, data)
                 if action == "disable":
                     with models_lock:
                         if active in ONLINE:
