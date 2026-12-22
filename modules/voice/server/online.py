@@ -101,14 +101,25 @@ class Account:
         if not self.connected:
             raise InvalidInput(self.error or "请先在模型库连接并启用 Breeze 在线。")
 
+    def _check_voice(self, key):
+        if key not in self.voices:
+            raise InvalidInput("原绑定音色已不可用，请在语音室重新选择音色。")
+        if self.voices[key] is None:
+            raise InvalidInput("该音色暂未核验，请在模型库刷新用量和音色。")
+
     def snapshot(self):
         with self.lock:
             info = self.info
             bindings = {}
             if self.connected:
                 for role, pair in self.settings["bindings"].items():
-                    item = self.voices.get(pair["voice"])
-                    if item:
+                    key = pair["voice"]
+                    if key not in self.voices:
+                        continue
+                    item = self.voices[key]
+                    if item is None:
+                        bindings[role] = {**pair, "unverified": True}
+                    else:
                         bindings[role] = {**pair, "name": item["name"], "sourceLanguage": item["language"],
                                           "type": item["type"]}
             return {"enabled": self.settings["enabled"], "connected": self.connected, "busy": self.busy,
@@ -148,7 +159,7 @@ class Account:
                 else:
                     voice, lang = data.get("voice"), data.get("language")
                     model = data.get("model")
-                    if not isinstance(voice, str) or voice not in self.voices:
+                    if not isinstance(voice, str) or not self.voices.get(voice):
                         raise InvalidInput("请选择当前账户可用的音色。")
                     if not isinstance(model, str) or lang not in self.info["models"].get(model, []):
                         raise InvalidInput("请选择当前在线模型支持的语言。")
@@ -217,8 +228,9 @@ class Account:
             self._check_limit()
             validate_role(role)
             pair = self.settings["bindings"].get(role)
-            if not pair or pair["voice"] not in self.voices:
+            if not pair:
                 raise InvalidInput("请在语音室同步这个音色，或绑定当前账户的已有音色。")
+            self._check_voice(pair["voice"])
             if pair["language"] not in self.info["models"].get(model, []):
                 raise InvalidInput("该在线模型不支持音色绑定的朗读语言，请更改语言或模型。")
             return (self.info["id"], pair["voice"], pair["language"])
@@ -315,6 +327,8 @@ class Account:
                 self._check_limit()
                 if self.info["id"] != identity:
                     raise InvalidInput("Breeze 账户已变更，原任务未发送。")
+                if not clone:
+                    self._check_voice(voice)
                 if clone and clone.role in self.snapshot()["bindings"]:
                     raise InvalidInput("该音色已经绑定，未提交重复克隆。")
 

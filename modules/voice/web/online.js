@@ -35,6 +35,12 @@ export function createOnline(app, doubleUnits) {
       (c.pending ? " · 有待结算用量" : "");
   }
 
+  function refreshNotice(c) {
+    if (!c.connected) return "";
+    const count = Object.values(c.bindings).filter(item => item.unverified).length;
+    return [c.usage === null && "用量未更新", count && count + " 个音色暂未核验"].filter(Boolean).join("，");
+  }
+
   function render() {
     const c = app.state.online;
     const waiting = busy || c.busy || !app.connected;
@@ -43,7 +49,8 @@ export function createOnline(app, doubleUnits) {
     status.textContent = c.busy ? "正在连接" : c.connected ? (exhausted ? "已连接 · 额度不足" : "已连接") :
       c.enabled ? "连接不可用" : c.account ? "已测试 · 未启用" : "未启用";
     status.classList.toggle("ok", c.connected && !exhausted);
-    $("#cloudSummary").textContent = c.error || summary(c) || "使用 Breeze 账户积分，无需下载模型或导入录音。";
+    $("#cloudSummary").textContent = c.error || [summary(c), refreshNotice(c)].filter(Boolean).join(" · ") ||
+      "使用 Breeze 账户积分，无需下载模型或导入录音。";
     $("#cloudSettings").disabled = !app.connected;
     $("#cloudModels").hidden = !c.connected;
     for (const [key, button] of actions) {
@@ -59,8 +66,8 @@ export function createOnline(app, doubleUnits) {
       $("#cloudAccount").textContent = "…" + c.account;
       $("#cloudBalance").textContent = amount(c.balance);
       $("#cloudRemaining").textContent = c.remaining == null ? "平台未设限" : amount(c.remaining);
-      $("#cloudUsageRow").hidden = c.usage == null;
-      $("#cloudUsage").textContent = c.usage == null ? "" : amount(c.usage) + " 积分";
+      $("#cloudUsageRow").hidden = c.usage === undefined;
+      $("#cloudUsage").textContent = c.usage == null ? "用量未更新" : amount(c.usage) + " 积分";
       $("#cloudTerms").textContent = (c.commercial ? "账户支持商用" : "账户不含商用权益") +
         " · " + Object.keys(c.models).length + " 款可用模型。平台结算可能延迟。";
     }
@@ -86,8 +93,10 @@ export function createOnline(app, doubleUnits) {
       app.applyState(next);
       const c = next.online;
       if (action === "test" || action === "refresh") {
+        const notice = refreshNotice(c);
         output.textContent = c.error || (!Object.keys(c.models).length ? "账户暂无支持的模型。" :
-          c.balance === 0 || c.remaining === 0 ? "已连接，额度不足。" : "连接正常，未生成语音。");
+          c.balance === 0 || c.remaining === 0 ? "已连接，额度不足。" :
+          notice ? "已连接，" + notice + "。请稍后刷新。" : "连接正常，未生成语音。");
       } else if (action === "bind" || action === "unbind") {
         binding.close();
         if (action === "bind") {
@@ -112,10 +121,11 @@ export function createOnline(app, doubleUnits) {
   }
 
   $("#cloudSettings").onclick = () => {
-    $("#cloudGuide").open = !app.state.online.account;
+    const c = app.state.online;
+    $("#cloudGuide").open = !c.account;
     if (!busy) {
-      message.textContent = app.state.online.error;
-      message.classList.toggle("error", !!message.textContent);
+      message.textContent = c.error || refreshNotice(c);
+      message.classList.toggle("error", !!c.error);
     }
     settings.showModal();
   };
@@ -132,6 +142,7 @@ export function createOnline(app, doubleUnits) {
     if (!c.connected) return c.error || "请到模型库连接 Breeze 在线。";
     if (!c.models[model]) return "当前账户不支持这款模型，请切换模型。";
     if (!Object.hasOwn(c.bindings, name)) return "请在语音室同步本机音色，或绑定已有音色。";
+    if (c.bindings[name].unverified) return "该音色暂未核验，请在模型库刷新用量和音色。";
     if (!c.models[model].includes(c.bindings[name].language)) return "当前模型不支持所选朗读语言，请更改绑定或切换模型。";
     return "";
   }
@@ -149,7 +160,7 @@ export function createOnline(app, doubleUnits) {
     $("#onlinePreview").hidden = !c.connected;
     if (!c.connected) return warning;
     const sameName = item && item.name === voices.get(voice.value)?.name;
-    $("#voiceSource").textContent = item ?
+    $("#voiceSource").textContent = item?.unverified ? "Breeze 绑定已保留 · 暂未核验" : item ?
       (sameName && item.type === "personal" ? "本机和 Breeze 已同步" : "Breeze 已绑定 · " + item.name) + " · " + language(item.language) :
       local ? (cloud ? "首次在线使用，请同步本机录音或绑定已有音色" : "本机音色 · 尚未同步") :
       "选择「克隆音色」导入录音，或绑定已有音色";

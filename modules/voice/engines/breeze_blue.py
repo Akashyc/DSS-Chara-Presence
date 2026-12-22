@@ -2,6 +2,7 @@
 import ctypes
 import http.client
 import json
+import logging
 import math
 import re
 import socket
@@ -19,7 +20,11 @@ TARGET = "DSS-Voice-BreezeBlue"
 INVALID_REPLY = "Breeze 在线返回的数据不完整，请稍后重新测试连接。"
 
 
-class CredentialError(InvalidInput):
+class AccountError(InvalidInput):
+    """Account-wide failures must propagate even during an optional lookup."""
+
+
+class CredentialError(AccountError):
     pass
 
 
@@ -82,7 +87,7 @@ def retry_seconds(value):
         return 60
 
 
-class Limited(InvalidInput):
+class Limited(AccountError):
     def __init__(self, seconds):
         self.seconds = seconds
         super().__init__(f"Breeze 在线暂时限流，请在 {seconds} 秒后再试。")
@@ -123,7 +128,7 @@ class Client:
                 if response.status in (401, 403):
                     raise CredentialError("Breeze 凭据无效或没有访问权限，请检查后重新测试。")
                 if response.status == 402:
-                    raise InvalidInput("Breeze 余额或密钥额度不足，请在模型库核对。")
+                    raise AccountError("Breeze 余额或密钥额度不足，请在模型库核对。")
                 if response.status == 429 or (response.status == 503 and response.getheader("Retry-After")):
                     raise Limited(retry_seconds(response.getheader("Retry-After", "")))
                 if response.status == 404 and path.startswith("voices/"):
@@ -149,8 +154,27 @@ class Client:
             raise InvalidInput(INVALID_REPLY) from None
 
     def get(self, path):
-        with self.request(path) as response:
-            return self.read_json(response)
+        started = time.monotonic()
+        try:
+            with self.request(path) as response:
+                return self.read_json(response)
+        except VoiceNotFound:
+            raise
+        except InvalidInput as error:
+            # Never log the URL, query, headers, response or exception text.
+            category = path.partition("?")[0].partition("/")[0]
+            cause = error.__context__ or error
+            logging.getLogger(__name__).warning("Breeze %s %.0f ms %s", category,
+                                                (time.monotonic() - started) * 1000, type(cause).__name__)
+            raise
+
+    def _optional(self, path, decode):
+        try:
+            return decode(self.get(path))
+        except (AccountError, VoiceNotFound):
+            raise
+        except (InvalidInput, KeyError, TypeError, AttributeError, OverflowError):
+            return None
 
     def key_info(self):
         key = self.get("api-keys/current")["api_key"]
@@ -192,17 +216,17 @@ class Client:
                 "pages": max(1, (total + size - 1) // size), "total": total}
 
     def bound_voices(self, bindings):
-        rows = []
+        catalog = {}
         for key in {pair["voice"] for pair in bindings.values()}:
             if not key or key in (".", "..") or len(key) > 200 or not key.isprintable():
                 continue
             try:
-                item = self.get("voices/" + quote(key, safe=""))
+                # None marks a saved but unverified voice. A confirmed 404 stays absent.
+                catalog[key] = self._optional("voices/" + quote(key, safe=""),
+                                             lambda item: voice_items([item]).get(key))
             except VoiceNotFound:
                 continue
-            if item["voice_id"] == key:
-                rows.append(item)
-        return voice_items(rows)
+        return catalog
 
     def check_slot(self):
         limit = self.get("entitlements")["saved_voice_limit"]
@@ -242,7 +266,7 @@ class Client:
 
     def usage(self, identity):
         query = urlencode({"days": 30, "api_key_id": identity, "page_size": 1})
-        return credit(self.get("usage?" + query)["summary"]["total_cost"])
+        return self._optional("usage?" + query, lambda data: credit(data["summary"]["total_cost"]))
 
     def generate(self, model, voice, language, text, direction, deliver, before_send):
         payload = {"model_id": model, "language_code": language, "text": text,

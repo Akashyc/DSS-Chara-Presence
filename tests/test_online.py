@@ -25,6 +25,7 @@ class Platform:
         self.remaining = None
         self.identity = "key_fixture"
         self.status = 200
+        self.lookup_errors = {}
         self.calls = []
         self.read = None
         self.slots = 3
@@ -46,6 +47,11 @@ class Platform:
         reply.__enter__.return_value = reply
         reply.headers = Message()
         reply.status = 200
+        if method == "GET" and (error := self.lookup_errors.get(url.partition("?")[0])):
+            if isinstance(error, Exception):
+                raise error
+            reply.status = error
+            return reply
         if upload:
             assert "multipart/form-data; boundary=" in headers["Content-Type"]
             reply.read.return_value = json.dumps({"generated_voice_id": "gvi_preview", "usage": {"billable_units": 36},
@@ -121,6 +127,63 @@ class OnlineTest(unittest.TestCase):
         self.assertEqual(self.account.snapshot()["bindings"]["demo"]["name"], "海风")
         self.assertEqual(sum(url.startswith("/v1/voices?") for _, url, _ in self.platform.calls), 1)
         self.assertFalse(self.platform.sent)
+
+    def test_refresh_isolates_usage_without_bypassing_account_checks(self):
+        self.enable()
+        self.platform.lookup_errors["/v1/usage"] = ConnectionResetError("private response")
+        with self.assertLogs(breeze_blue.__name__, "WARNING") as logs:
+            self.account.configure("refresh", {})
+        self.assertRegex(logs.records[0].getMessage(), r"^Breeze usage \d+ ms ConnectionResetError$")
+        self.assertIsNone(self.account.snapshot()["usage"])
+        self.assertEqual(self.account.binding(MULTI, "demo")[1], "default-1")
+        self.assertEqual(self.run_job().error, "")
+        self.platform.lookup_errors["/v1/balance"] = TimeoutError()
+        with self.assertLogs(breeze_blue.__name__, "WARNING"):
+            self.assertIn("连接中断", self.run_job().error)
+        self.assertEqual(len(self.platform.sent), 1)
+        self.platform.lookup_errors = {"/v1/usage": 401}
+        with self.assertLogs(breeze_blue.__name__, "WARNING"), self.assertRaises(breeze_blue.CredentialError):
+            self.account.configure("refresh", {})
+        self.assertFalse(self.account.connected)
+
+    def test_refresh_preserves_unverified_binding_and_other_voices(self):
+        local = self.local_role()
+        self.account.voice_page(1, "personal")
+        self.account.configure("bind", {**local, "role": "local-id", "voice": "mine-1"})
+        self.enable()
+        saved = self.account.path.read_bytes()
+        agent = agent_audio.AgentAudio(tasks=self.queue)
+        agent.connection("a", True)
+        agent.settings({"voice": "local-id", "model": MULTI}, MODEL)
+        queued = tasks.Job({**self.request, "voice": "local-id"}, "preview")
+        self.platform.lookup_errors["/v1/voices/mine-1"] = TimeoutError("private response")
+        with self.assertLogs(breeze_blue.__name__, "WARNING") as logs:
+            self.account.configure("refresh", {})
+        self.assertRegex(logs.records[0].getMessage(), r"^Breeze voices \d+ ms TimeoutError$")
+        state = self.account.snapshot()
+        self.assertTrue(state["bindings"]["local-id"]["unverified"])
+        self.assertEqual(state["usage"], 5.4)
+        self.assertEqual(self.account.binding(MULTI, "demo")[1], "default-1")
+        with self.assertRaisesRegex(voices.InvalidInput, "暂未核验"):
+            agent.begin("a", "reply", MULTI, "你好！")
+        self.queue.submit(queued)
+        self.assertTrue(queued.done.wait(3))
+        self.assertIn("暂未核验", queued.error)
+        _, digest = self.account.source("local-id")
+        with self.assertRaisesRegex(voices.InvalidInput, "已绑定"):
+            tasks.Job({**local, "authorized": True, "sample": digest}, "clone")
+        self.assertFalse(self.platform.sent)
+        self.assertEqual(self.run_job().error, "")
+        queued = tasks.Job(self.request, "preview")
+        self.platform.lookup_errors = {"/v1/voices/default-1": 404}
+        self.account.configure("refresh", {})
+        self.assertEqual(self.account.binding(MODEL, "local-id")[1], "mine-1")
+        self.assertNotIn("demo", self.account.snapshot()["bindings"])
+        self.queue.submit(queued)
+        self.assertTrue(queued.done.wait(3))
+        self.assertIn("已不可用", queued.error)
+        self.assertEqual(len(self.platform.sent), 1)
+        self.assertEqual(self.account.path.read_bytes(), saved)
 
     def run_job(self):
         job = self.queue.submit(tasks.Job(self.request, "preview"))
