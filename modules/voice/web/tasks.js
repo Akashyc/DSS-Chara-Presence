@@ -1,18 +1,130 @@
-import { $, request, sendSettings, voices } from "./shared.js";
-import { LiveAudio, clock, draw, packetBytes } from "./stream.js";
+import { $, request, sendSettings, voices, voice, agentVoice, fillVoices } from "./shared.js";
+import { LiveAudio, clock, draw, packetBytes, playbackOutput } from "./stream.js";
 
 const modes = {preview: "音色试听", clone: "在线克隆预览", song: "合成歌曲", speak: "仅播放", both: "播放并返回 WAV", message: "仅返回 WAV"};
 const states = {queued: "排队中", generating: "生成中", waiting: "待播放", playing: "播放中", paused: "已暂停",
   stopping: "停止中", stopped: "已停止", failed: "失败", finished: "已完成"};
 const stages = {load: "载入模型", plan: "编曲", song: "生成人声", synthesize: "合成", decode: "解码"};
 
-export function createTasks(app) {
+async function createVolume(app) {
+  const open = $("#volumeOpen"), panel = $("#volumePanel"), picker = $("#volumeVoice");
+  const speech = $("#speechLevel"), role = $("#voiceLevel"), music = $("#musicLevel"), balance = $("#levelSpeech");
+  const key = "dss.voice.volume";
+  let context, output, active, paused, saved;
+  try {
+    context = new AudioContext({latencyHint: "interactive"});
+    output = await playbackOutput(context);
+  } catch {
+    if (context) {
+      output = context.createGain();
+      output.connect(context.destination);
+    }
+    for (const slider of [speech, role, music]) slider.max = 100;
+    balance.disabled = true;
+    panel.querySelector("p").textContent = "浏览器不支持音频处理，暂时只能调低播放音量。文件不受影响。";
+  }
+  try { saved = JSON.parse(localStorage.getItem(key)); } catch { /* Use defaults. */ }
+  const levels = new Map(Object.entries(saved?.roles || {}));
+  const percent = value => Number.isFinite(value) ? Math.max(0, Math.min(value, +speech.max)) : 100;
+  speech.value = percent(saved?.speech);
+  music.value = percent(saved?.music);
+  balance.checked = !balance.disabled && saved?.balance !== false;
+
+  function apply(start = false) {
+    const song = active?.audio?.hasAttribute("data-music");
+    const volume = song ? music.value / 100 : speech.value * percent(levels.get(active?.id)) / 10000;
+    if (active) {
+      const resume = active.audio && paused === active.audio.src && active.audio.currentTime > 0;
+      if (output?.port) output.port.postMessage({volume, balance: !song && balance.checked, start, reset: start && !resume});
+      else if (output) {
+        if (start) output.gain.setValueAtTime(volume, context.currentTime);
+        else output.gain.setTargetAtTime(volume, context.currentTime, .01);
+      } else if (active.audio) active.audio.volume = volume;
+    }
+    for (const slider of [speech, role, music]) {
+      const label = slider.value + "%";
+      panel.querySelector('output[for="' + slider.id + '"]').value = label;
+      slider.setAttribute("aria-valuetext", label);
+    }
+    const master = song ? music : speech;
+    open.querySelector("span").textContent = master.value + "%";
+    open.querySelector("use").setAttribute("href", volume ? "#speaker" : "#muted");
+    open.setAttribute("aria-label", "播放音量，" + (song ? "音乐音量 " : "语音总音量 ") + master.value + "%");
+  }
+
+  function selectVoice() {
+    role.disabled = picker.disabled = !picker.value;
+    role.value = percent(levels.get(picker.value));
+  }
+  picker.onchange = () => { selectVoice(); apply(); };
+  function show(visible) {
+    panel.hidden = !visible;
+    open.setAttribute("aria-expanded", visible);
+    if (visible) {
+      fillVoices(picker, app.state, active?.id || ($("#agentView").hidden ? voice : agentVoice).value);
+      selectVoice();
+      apply();
+    } else if (panel.contains(document.activeElement)) open.focus();
+  }
+  open.onclick = () => show(panel.hidden);
+  $("#volumeClose").onclick = () => show(false);
+  document.addEventListener("click", event => {
+    if (!panel.hidden && !panel.contains(event.target) && !open.contains(event.target)) show(false);
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !panel.hidden) show(false);
+  });
+  function save() {
+    if (picker.value) levels.set(picker.value, +role.value);
+    apply();
+    try {
+      localStorage.setItem(key, JSON.stringify({speech: +speech.value, music: +music.value,
+        balance: balance.checked, roles: Object.fromEntries(levels)}));
+    } catch { /* Session only. */ }
+  }
+  for (const control of [speech, role, music, balance]) control.oninput = save;
+  $("#volumeReset").onclick = () => {
+    speech.value = role.value = music.value = 100;
+    balance.checked = !balance.disabled;
+    save();
+  };
+  apply();
+
+  function connect(audio) {
+    if (context) context.createMediaElementSource(audio).connect(output);
+  }
+  document.querySelectorAll("audio").forEach(connect);
+
+  function start(id, audio) {
+    if (audio && context?.state === "suspended") context.resume().catch(() => audio.pause());
+    active = {id, audio};
+    if (id && !panel.hidden) {
+      fillVoices(picker, app.state, id);
+      selectVoice();
+    }
+    apply(true);
+    paused = null;
+  }
+  function stop(audio) {
+    if (active?.audio === audio) {
+      paused = audio && !audio.ended ? audio.src : null;
+      active = null;
+      apply();
+    }
+  }
+  return {context, output, connect, start, stop};
+}
+
+export async function createTasks(app) {
+  const volume = await createVolume(app);
+  const {context, output} = volume;
   const open = $("#jobOpen"), panel = $("#queue"), pin = $("#pinTask"), recent = $("#recent");
   const list = $("#taskItems"), history = $("#historyFeed"), error = $("#taskError");
   const player = $("#agentPlayer"), toggle = $("#agentPause");
   const preference = "dss.voice.pinned";
   let jobs = [], maxHistory = 20, pinned = false;
-  let live = null, last = null, context, timer, pending = [], sequence = 0, loading;
+  let live = null, last = null, timer, pending = [], sequence = 0, loading;
+  if (context) context.onstatechange = render;
 
   function show(value, fixed = pinned) {
     pinned = value && fixed;
@@ -204,6 +316,7 @@ export function createTasks(app) {
     live = null;
     clearInterval(timer);
     clip.close();
+    volume.stop();
     if (complete) {
       last = clip;
       report(clip, "ended");
@@ -215,11 +328,8 @@ export function createTasks(app) {
 
   function start(job, offset = 0, waited = 0, replay = false) {
     loading = null;
-    if (!context) {
-      context = new AudioContext({latencyHint: "interactive"});
-      context.onstatechange = render;
-    }
-    const clip = new LiveAudio(job, context, offset);
+    const clip = new LiveAudio(job, context, offset, output);
+    volume.start(job.voice);
     live = Object.assign(clip, {replay, manualPause: !replay && job.play === "paused",
       started: performance.now() - waited * 1000});
     if (job.mode === "preview" && !replay) app.studio.sync(jobs);
@@ -336,15 +446,19 @@ export function createTasks(app) {
     close();
   }
 
-  document.addEventListener("pause", () => {
+  document.addEventListener("pause", event => {
+    volume.stop(event.target);
     flush();
     app.studio.sync(jobs);
     app.music?.sync(jobs);
   }, true);
   document.addEventListener("play", event => {
-    if (live && event.target instanceof HTMLAudioElement) event.target.pause();
+    const audio = event.target;
+    if (!(audio instanceof HTMLAudioElement) || audio.paused) return;
+    if (live) audio.pause();
+    else volume.start(audio.dataset.voice, audio);
   }, true);
   window.addEventListener("pagehide", detach);
   new ResizeObserver(status).observe(player);
-  return {receive, detach, togglePlay, get jobs() { return jobs; }, get live() { return live; }};
+  return {receive, detach, togglePlay, connectAudio: volume.connect, get jobs() { return jobs; }, get live() { return live; }};
 }

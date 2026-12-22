@@ -52,6 +52,7 @@ export function createVoiceSync(app, language) {
     controller = new AbortController();
     const {signal} = controller;
     role = item.id;
+    reference.dataset.voice = audio.dataset.voice = role;
     model = key;
     sample = "";
     jobId = pending(role)?.id;

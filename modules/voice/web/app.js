@@ -100,7 +100,7 @@ async function init() {
     app.studio = createStudio(app);
     app.agent = createAgent(app);
     app.library = createLibrary(app);
-    app.tasks = createTasks(app);
+    app.tasks = await createTasks(app);
   }
   $("#offline").hidden = true;
   app.studio.update();
@@ -109,6 +109,7 @@ async function init() {
     if (!response.ok) throw new Error();
     const data = await response.json();
     app.catalog = data.catalog;
+    $("#musicVolume").hidden = !data.catalog.yue2;
     app.runtime = data.runtime;
     app.cloud = createOnline(app, data.doubleUnits);
     if (data.catalog.yue2) {
@@ -128,6 +129,7 @@ async function init() {
     app.library.load();
     setOnline(true);
     applyState(data.state);
+    $("#volumeOpen").disabled = false;
     monitor();
   } catch {
     $("#online").textContent = $("#mcpStatus").textContent = "未连接";

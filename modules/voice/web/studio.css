@@ -40,7 +40,7 @@ nav a[aria-current] { border-color: currentColor }
 .agent-grid { display: grid; grid-template-columns: minmax(0,1.45fr) minmax(360px,1fr); gap: 20px; margin-bottom: 32px }
 .agent-grid > section { min-width: 0 }
 .agent-grid h2 { font-size: 18px; white-space: nowrap }
-.agent-grid select, #quickReply, #bindingForm select, #syncLanguage {
+.agent-grid select, #quickReply, #bindingForm select, #syncLanguage, #volumeVoice {
   height: 36px; padding: 0 8px; border-radius: 7px; border: 1px solid #ced4d5; background: #fff;
   font-size: 14px; cursor: pointer; text-overflow: ellipsis;
 }
@@ -95,7 +95,7 @@ nav a[aria-current] { border-color: currentColor }
 #autoReconnect { flex-basis: 100%; margin: 0; color: #985016 }
 .replies p { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; margin-top: 6px }
 #agentTransport {
-  display: flex; gap: 14px; align-items: center; min-height: 58px;
+  position: relative; display: flex; gap: 14px; align-items: center; min-height: 58px;
   padding: 10px 18px; margin-top: 16px; border-radius: 12px; background: #e7f3f0; color: #125e56;
 }
 #quickHost { margin-left: auto; max-width: 28%; overflow-wrap: anywhere; font-size: 13px }
@@ -660,11 +660,35 @@ progress::-webkit-progress-value { background: #228477; border-radius: 4px }
 /* Tasks share the playback strip on every view. */
 #taskZone { position: relative; z-index: 3 }
 body > #offline { max-width: 440px; margin: 22vh auto; padding: 28px; background: white; color: var(--ink); border-radius: 16px; text-align: center }
-#jobOpen {
+#jobOpen, #volumeOpen {
   flex: none; min-height: 36px; padding: 0 11px; color: #105d53; border: 1px solid #aecfc7;
   background: #fff; font-weight: 600; white-space: nowrap;
 }
-#jobOpen[aria-expanded=true] { background: #116d61; color: white; border-color: #116d61 }
+#jobOpen[aria-expanded=true], #volumeOpen[aria-expanded=true] { background: #116d61; color: white; border-color: #116d61 }
+#volumeOpen { min-width: 85px; padding: 0 9px; font-size: 13px }
+#volumeOpen:hover { border-color: #116d61 }
+#volumePanel {
+  position: absolute; z-index: 1; top: calc(100% + 9px); right: 0; width: min(345px, 100%);
+  max-height: min(440px, 75dvh); overflow: auto; overscroll-behavior: contain;
+  background: #fff; color: var(--ink); padding: 16px 20px; border: 1px solid #dce4e1;
+  border-radius: 15px; box-shadow: 0 12px 40px #0002, 0 2px 9px #0000000a;
+}
+#volumeTitle { font-size: 17px }
+#volumeClose { color: var(--muted); width: 28px; height: 28px }
+#volumeClose:hover { background: #edf8f5 }
+.volumeLine {
+  display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 3px 10px;
+  align-items: center; margin-top: 12px; font-size: 14px; font-weight: 600;
+}
+#volumeVoice { width: 100%; height: 32px; min-width: 0; font-size: 13px; font-weight: 400 }
+.volumeLine output { grid-column: 3; color: #10685d; min-width: 42px; text-align: right }
+.volumeLine input { grid-column: 1/-1; width: 100%; margin: 0; height: 24px; accent-color: #10766a }
+.volumeFoot { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 11px }
+.volumeFoot label { display: flex; align-items: center; font-size: 13px; gap: 6px; cursor: pointer }
+.volumeFoot input { accent-color: #10766a; margin: 0; width: 16px; height: 16px }
+#volumeReset { color: #10685d; font-size: 13px; min-height: 30px; gap: 4px }
+#volumeReset svg { width: 15px }
+#volumePanel p { margin-top: 6px; font-size: 12px; color: var(--muted) }
 #jobCount { padding: 1px 5px; font-size: 13px; background: #e3f3ef; color: #0e5f53; border-radius: 5px; min-width: 19px }
 #queue { background: #fff; border-radius: 15px; border: 1px solid #dce4e1 }
 #queue:not(.pinned) {
@@ -739,8 +763,11 @@ body > #offline { max-width: 440px; margin: 22vh auto; padding: 28px; background
   #agentPlayer { flex-basis: 100% }
 }
 @media (max-width: 650px) {
+  #volumeOpen { min-width: 36px; padding: 0 8px }
+  #volumeOpen span { display: none }
+  #volumePanel { padding: 12px 15px }
   #jobOpen { padding: 0 8px; margin-left: auto }
-  #quickHost { margin-left: 0; max-width: 30%; white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
+  #quickHost { flex: 1; min-width: 0; margin-left: 0; max-width: 30%; white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
   #quickReply { max-width: 39%; padding: 0 3px }
   #jobOpen svg, #taskSummary, #taskHeading svg { display: none }
   #taskHeading { font-size: 16px }

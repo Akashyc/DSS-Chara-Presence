@@ -1,5 +1,5 @@
 import { $, request, sendSettings, voice, voices, notice, fillVoices } from "./shared.js";
-import { canvasSize, clock, draw, previewVolume } from "./stream.js";
+import { canvasSize, clock, draw } from "./stream.js";
 
 export function createStudio(app) {
   const script = $("#script"), direction = $("#performance"), generate = $("#generate");
@@ -160,6 +160,9 @@ export function createStudio(app) {
     const audio = find("audio"), play = find(".play"), seek = find(".seek input");
     const save = find(".save"), error = find(".progress");
     const track = {el, key, voice: item?.id, audio, play, seek, save, error, canvas: find("canvas"), status: "等待生成"};
+    app.tasks.connectAudio(audio);
+    if (song) audio.dataset.music = "";
+    else audio.dataset.voice = item.id;
     el.dataset.model = key;
     el.setAttribute("aria-label", name);
     find("h3").textContent = name;
@@ -249,8 +252,6 @@ export function createStudio(app) {
       track.pcm = peaks;
     } else track.pcm = pcm;
     audio.pause();
-    // Attenuate louder previews to about -24 dBFS RMS without changing the WAV.
-    audio.volume = previewVolume(pcm);
     if (audio.src) URL.revokeObjectURL(audio.src);
     audio.src = URL.createObjectURL(new Blob([buffer], {type: "audio/wav"}));
     track.rendered = id;

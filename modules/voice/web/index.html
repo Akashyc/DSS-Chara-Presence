@@ -19,6 +19,8 @@
   <symbol id="play" viewBox="0 0 24 24"><path d="M7 5q0-2 2-1l12 7q1 1 0 2L9 20q-2 1-2-1z" fill="currentColor" stroke="none"/></symbol>
   <symbol id="stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3" fill="currentColor" stroke="none"/></symbol>
   <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="4"/></symbol>
+  <symbol id="speaker" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 9a5 5 0 0 1 0 6m3-9a9 9 0 0 1 0 12"/></symbol>
+  <symbol id="muted" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 10l5 5m0-5-5 5"/></symbol>
   <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></symbol>
   <symbol id="layers" viewBox="0 0 24 24"><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/></symbol>
   <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
@@ -62,6 +64,34 @@
         <option value="both">播放并返回 WAV</option>
         <option value="message">仅返回 WAV</option>
       </select>
+      <button id="volumeOpen" aria-controls="volumePanel" aria-expanded="false" title="播放音量" disabled>
+        <svg aria-hidden="true"><use href="#speaker"/></svg><span>100%</span>
+      </button>
+      <section id="volumePanel" aria-labelledby="volumeTitle" hidden>
+        <div class="row">
+          <h2 id="volumeTitle">播放音量</h2>
+          <button id="volumeClose" aria-label="收起音量设置"><svg aria-hidden="true"><use href="#close"/></svg></button>
+        </div>
+        <div class="volumeLine">
+          <label for="speechLevel">语音总音量</label><output for="speechLevel">100%</output>
+          <input type="range" id="speechLevel" min="0" max="200" value="100">
+        </div>
+        <div class="volumeLine">
+          <label for="voiceLevel">音色</label>
+          <select id="volumeVoice" aria-label="调节哪个音色的音量"></select>
+          <output for="voiceLevel">100%</output>
+          <input type="range" id="voiceLevel" min="0" max="200" value="100">
+        </div>
+        <div class="volumeLine" id="musicVolume" hidden>
+          <label for="musicLevel">音乐音量</label><output for="musicLevel">100%</output>
+          <input type="range" id="musicLevel" min="0" max="200" value="100">
+        </div>
+        <div class="row volumeFoot">
+          <label><input type="checkbox" id="levelSpeech" checked> 自动均衡语音</label>
+          <button id="volumeReset" title="恢复语音总音量、所选音色和音乐的默认设置"><svg aria-hidden="true"><use href="#reset"/></svg>恢复默认</button>
+        </div>
+        <p>仅影响本页播放，保存和下载的文件保持原音量。</p>
+      </section>
       <button id="jobOpen" aria-controls="queue" aria-expanded="false">
         <svg aria-hidden="true"><use href="#jobIcon"/></svg>任务 <span id="jobCount">0</span>
       </button>
@@ -566,7 +596,8 @@
   <h3>管理宿主连接</h3>
   <p>在「连接状态」点「管理」，按宿主名和 MCP 进程号区分连接。断开会停止该连接的语音，恢复后可继续使用。删除还会移除这条记录，需在宿主重新连接 MCP 才能再次接入。两种操作都保留宿主配置和已有文件。</p>
   <h3>试听与保存</h3>
-  <p>拖动波形可定位。试听会降低较响片段的音量，自动保存和下载的 WAV 均保持原始音量。</p>
+  <p>点顶部的扬声器调节语音总音量、单个音色和音乐，0% 为静音。音色音量叠加在语音总音量上，切换模型时保留。设置由当前浏览器记住。恢复默认只重置面板中显示的设置。</p>
+  <p>自动均衡会平缓调整过轻或过响的语音。关闭均衡仍保留峰值保护。拖动波形可定位。保存、下载或返回给 Agent 的 WAV 均保持原始音量。</p>
   <h3>怎么看耗时</h3>
   <p>载入是准备模型的时间。合成耗时包含参考音处理，实时率越低，生成同样时长的语音就越快。Breeze 在每段合成后释放模型，Kitten 和 Drama 3 在切换前复用。</p>
   <h3>怎么看资源占用</h3>
