@@ -8,10 +8,11 @@ export function createOnline(app, doubleUnits) {
   const settings = $("#cloudDialog"), binding = $("#bindingDialog");
   const message = $("#cloudMessage"), feedback = $("#bindingMessage");
   const role = $("#bindingRole"), official = $("#officialVoice"), lang = $("#cloudLanguage");
+  const page = $("#voicePage"), prev = $("#voicePrev"), next = $("#voiceNext");
   const extra = new RegExp(doubleUnits, "gu");
   const models = Object.keys(app.catalog).filter(key => app.catalog[key].online);
   const actions = new Map();
-  let busy = false, bindingModel;
+  let busy = false, bindingModel, pageRequest, currentPage = 0;
 
   for (const key of models) {
     const button = document.createElement("button");
@@ -62,7 +63,7 @@ export function createOnline(app, doubleUnits) {
         " · " + Object.keys(c.models).length + " 款可用模型。平台结算可能延迟。";
     }
     $("#testCloud").disabled = waiting;
-    $("#testCloud").textContent = c.connected ? "刷新用量和音色" : c.enabled ? "重新连接" : "测试连接";
+    $("#testCloud").textContent = c.busy ? "正在核对账户…" : c.connected ? "刷新用量和音色" : c.enabled ? "重新连接" : "测试连接";
     $("#disableCloud").hidden = !c.enabled;
     $("#disableCloud").disabled = waiting;
     $("#enableCloud").hidden = c.connected;
@@ -76,7 +77,7 @@ export function createOnline(app, doubleUnits) {
     render();
     const output = binding.open ? feedback : message;
     output.classList.remove("error");
-    output.textContent = {test: "正在核对平台信息…", refresh: "正在刷新平台信息和官方音色…", enable: "正在连接并读取官方音色…",
+    output.textContent = {test: "正在核对平台信息…", refresh: "正在刷新用量和已绑定音色…", enable: "正在核对账户和用量…",
       disable: "正在停用…", bind: "正在保存…", unbind: "正在解除绑定…"}[action];
     try {
       const next = await sendSettings("online", {action, ...data});
@@ -110,8 +111,10 @@ export function createOnline(app, doubleUnits) {
 
   $("#cloudSettings").onclick = () => {
     $("#cloudGuide").open = !app.state.online.account;
-    message.textContent = app.state.online.error;
-    message.classList.toggle("error", !!message.textContent);
+    if (!busy) {
+      message.textContent = app.state.online.error;
+      message.classList.toggle("error", !!message.textContent);
+    }
     settings.showModal();
   };
   $("#testCloud").onclick = () => configure(app.state.online.enabled ? "refresh" : "test");
@@ -155,12 +158,72 @@ export function createOnline(app, doubleUnits) {
     const current = Object.hasOwn(c.bindings, role.value) ? c.bindings[role.value] : null;
     $("#newBinding").hidden = $("#unbindRole").hidden = !current;
     if (current) {
+      if (![...official.options].some(option => option.value === current.voice)) {
+        const option = new Option(current.name + " · 已绑定", current.voice);
+        option.dataset.language = current.sourceLanguage;
+        official.prepend(option);
+      }
       official.value = current.voice;
       selectLanguage(current.language);
     }
   }
 
-  $("#bindOnline").onclick = async () => {
+  async function loadPage(number) {
+    if (pageRequest) return;
+    const controller = pageRequest = new AbortController();
+    page.disabled = prev.disabled = next.disabled = official.disabled = $("#saveBinding").disabled = true;
+    feedback.classList.remove("error");
+    feedback.textContent = "正在读取第 " + number + " 页音色…";
+    try {
+      const response = await request("/api/online/voices?page=" + number, {signal: controller.signal});
+      if (!response.ok) throw new Error((await response.text()).slice(0, 150));
+      const data = await response.json();
+      if (controller.signal.aborted) return;
+      const items = Object.entries(data.voices);
+      items.sort(([, a], [, b]) => Number(b.language === "zh") - Number(a.language === "zh") || a.name.localeCompare(b.name, "zh"));
+      official.replaceChildren();
+      for (const [id, item] of items) {
+        const option = new Option(item.name + " · " + language(item.language), id);
+        option.dataset.language = item.language;
+        official.add(option);
+      }
+      currentPage = data.page;
+      page.max = $("#voicePages").textContent = data.pages;
+      $("#voicePager").hidden = data.pages <= 1;
+      $("#voiceCount").textContent = "共 " + amount(data.total) + " 个";
+      selectLanguage(official.selectedOptions[0]?.dataset.language);
+      fillBinding();
+      feedback.textContent = items.length ? "" : "本页没有可用的官方音色。";
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      feedback.classList.add("error");
+      feedback.textContent = error instanceof TypeError ? "音色列表读取失败，请重试。" : error.message;
+    } finally {
+      if (pageRequest === controller) {
+        pageRequest = null;
+        page.value = currentPage || "";
+        page.disabled = official.disabled = false;
+        prev.disabled = currentPage <= 1;
+        next.disabled = currentPage >= Number(page.max);
+        $("#saveBinding").disabled = !official.value;
+      }
+    }
+  }
+  prev.onclick = () => loadPage(currentPage - 1);
+  next.onclick = () => loadPage(currentPage + 1);
+  page.onchange = () => {
+    const n = page.valueAsNumber;
+    if (page.validity.valid && n && n !== currentPage) loadPage(n);
+    else page.value = currentPage;
+  };
+  page.onkeydown = e => {
+    if (e.key === "Enter") { e.preventDefault(); page.blur(); }
+  };
+  binding.onclose = () => {
+    pageRequest?.abort();
+    pageRequest = null;
+  };
+  $("#bindOnline").onclick = () => {
     bindingModel = app.state.active;
     const c = app.state.online;
     if (!c.connected || !c.models[bindingModel]) return;
@@ -171,35 +234,19 @@ export function createOnline(app, doubleUnits) {
     $("#bindingHint").textContent = app.catalog[bindingModel].name + " · 选择官方音色和朗读语言。已有的本地参考录音不会上传。";
     lang.replaceChildren(...c.models[bindingModel].map(code => new Option(language(code), code)));
     official.replaceChildren();
-    feedback.classList.remove("error");
-    feedback.textContent = "正在读取可用音色…";
-    $("#saveBinding").disabled = true;
-    $("#unbindRole").hidden = true;
+    currentPage = 0;
+    $("#voicePager").hidden = true;
+    $("#voiceCount").textContent = "";
+    fillBinding();
     binding.showModal();
-    try {
-      const response = await request("/api/online/voices");
-      if (!response.ok) throw new Error();
-      const items = Object.entries(await response.json());
-      items.sort(([, a], [, b]) => Number(b.language === "zh") - Number(a.language === "zh") || a.name.localeCompare(b.name, "zh"));
-      for (const [id, item] of items) {
-        const option = new Option(item.name + " · " + language(item.language), id);
-        option.dataset.language = item.language;
-        official.add(option);
-      }
-      selectLanguage("zh");
-      fillBinding();
-      $("#saveBinding").disabled = !items.length;
-      feedback.textContent = items.length ? "" : "账户没有可用的官方音色。";
-    } catch {
-      feedback.classList.add("error");
-      feedback.textContent = "未能读取音色，请到模型库重新测试连接。";
-    }
+    loadPage(1);
   };
   role.oninput = fillBinding;
   official.onchange = () => selectLanguage(official.selectedOptions[0]?.dataset.language);
   $("#newBinding").onclick = () => { role.value = ""; fillBinding(); role.focus(); };
   $("#bindingForm").onsubmit = event => {
     event.preventDefault();
+    if (pageRequest || !official.value) return;
     configure("bind", {model: bindingModel, role: role.value.trim(), voice: official.value, language: lang.value});
   };
   $("#unbindRole").onclick = () => configure("unbind", {role: role.value});

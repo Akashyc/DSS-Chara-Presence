@@ -22,6 +22,22 @@ class CredentialError(InvalidInput):
     pass
 
 
+class VoiceNotFound(InvalidInput):
+    pass
+
+
+def official_voices(rows):
+    items = {}
+    for item in rows:
+        if item.get("voice_type") != "default":
+            continue
+        key, name, language = item["voice_id"], item["name"], item["language_code"]
+        if (isinstance(key, str) and 0 < len(key) <= 200 and key.isprintable() and key not in (".", "..")
+                and isinstance(name, str) and name.strip() and re.fullmatch("[a-z]{2}", language)):
+            items[key] = {"name": name[:100], "language": language}
+    return items
+
+
 class _Credential(ctypes.Structure):
     # The portion of CREDENTIALW through CredentialBlob.
     _fields_ = [("flags", wintypes.DWORD), ("kind", wintypes.DWORD),
@@ -105,6 +121,8 @@ class Client:
                     raise InvalidInput("Breeze 余额或密钥额度不足，请在模型库核对。")
                 if response.status == 429 or (response.status == 503 and response.getheader("Retry-After")):
                     raise Limited(retry_seconds(response.getheader("Retry-After", "")))
+                if response.status == 404 and path.startswith("voices/"):
+                    raise VoiceNotFound("原绑定音色已不可用。")
                 if response.status in (400, 404, 422):
                     raise InvalidInput("Breeze 不接受当前请求，请核对模型、语言和音色。")
                 if response.status != 200:
@@ -148,28 +166,28 @@ class Client:
         return {**account, "models": {k: v for k, v in models.items() if v},
                 "commercial": rights["commercial_use_allowed"] is True}
 
-    def voices(self):
-        items = {}
-        query = {"voice_type": "default", "page_size": 100}
-        seen = set()
-        while True:
-            page = self.get("voices?" + urlencode(query))
-            for item in page["voices"]:
-                if item.get("voice_type", "default") != "default":
-                    continue
-                key = item["voice_id"]
-                name = item["name"]
-                language = item["language_code"]
-                if (isinstance(key, str) and 0 < len(key) <= 200 and key.isprintable() and key not in (".", "..")
-                        and isinstance(name, str) and name.strip() and re.fullmatch("[a-z]{2}", language)):
-                    items[key] = {"name": name[:100], "language": language}
-            if not page["has_more"]:
-                return items
-            token = page["next_page_token"]
-            if not isinstance(token, str) or not token or token in seen or len(token) > 2048:
-                raise InvalidInput(INVALID_REPLY)
-            query["next_page_token"] = token
-            seen.add(token)
+    def voice_page(self, number):
+        query = urlencode({"voice_type": "default", "page_size": 100, "page": number})
+        page = self.get("voices?" + query)
+        size, total = page["page_size"], page["total"]
+        if (type(size) is not int or not 1 <= size <= 100 or type(total) is not int or total < 0
+                or page["page"] != number or not isinstance(page["voices"], list)):
+            raise InvalidInput(INVALID_REPLY)
+        return {"voices": official_voices(page["voices"]), "page": number,
+                "pages": max(1, (total + size - 1) // size), "total": total}
+
+    def bound_voices(self, bindings):
+        rows = []
+        for key in {pair["voice"] for pair in bindings.values()}:
+            if not key or key in (".", "..") or len(key) > 200 or not key.isprintable():
+                continue
+            try:
+                item = self.get("voices/" + quote(key, safe=""))
+            except VoiceNotFound:
+                continue
+            if item["voice_id"] == key:
+                rows.append(item)
+        return official_voices(rows)
 
     def usage(self, identity):
         query = urlencode({"days": 30, "api_key_id": identity, "page_size": 1})

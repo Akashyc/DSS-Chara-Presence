@@ -91,7 +91,7 @@ class Account:
                 for role, pair in self.settings["bindings"].items():
                     item = self.voices.get(pair["voice"])
                     if item:
-                        bindings[role] = {**pair, "name": item["name"]}
+                        bindings[role] = {**pair, "name": item["name"], "sourceLanguage": item["language"]}
             return {"enabled": self.settings["enabled"], "connected": self.connected, "busy": self.busy,
                     "error": self.error, "bindings": bindings, "account": info.get("id", "")[-6:],
                     **{k: v for k, v in info.items() if k != "id"}}
@@ -145,6 +145,18 @@ class Account:
             self.busy = True
         self._refresh(action)
 
+    def voice_page(self, number):
+        with self.lock:
+            self._ready()
+            identity = self.info["id"]
+        with self._client() as api:
+            page = api.voice_page(number)
+        with self.lock:
+            if not self.connected or self.info["id"] != identity:
+                raise InvalidInput("Breeze 连接已更改，请重新打开音色列表。")
+            self.voices.update(page["voices"])
+        return page
+
     def _refresh(self, action):
         try:
             with self._client() as api:
@@ -159,8 +171,9 @@ class Account:
                     catalog = self.voices
                     info["usage"] = self.info.get("usage")
                 elif enabled:
-                    catalog = api.voices()
                     info["usage"] = api.usage(identity)
+                    if same:
+                        catalog = api.bound_voices(self.settings["bindings"])
             with self.lock:
                 if action == "enable":
                     self._save(id=identity, enabled=True, bindings=self.settings["bindings"] if same else {})

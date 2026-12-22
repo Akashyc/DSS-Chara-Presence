@@ -481,8 +481,13 @@
     <label for="bindingRole">角色名称<span>本机标识，不发送到 Breeze</span></label>
     <input id="bindingRole" type="text" list="roleNames" maxlength="32" placeholder="输入新名称，或选择已有角色" required autocomplete="off">
     <datalist id="roleNames"></datalist>
-    <label for="officialVoice">官方音色</label>
+    <label for="officialVoice">官方音色<span id="voiceCount"></span></label>
     <select id="officialVoice" required></select>
+    <div id="voicePager" class="row" hidden>
+      <button type="button" id="voicePrev" class="outline">上一页</button>
+      <span>第 <input id="voicePage" type="number" min="1" aria-label="音色页码"> / <span id="voicePages"></span> 页</span>
+      <button type="button" id="voiceNext" class="outline">下一页</button>
+    </div>
     <label for="cloudLanguage">朗读语言</label>
     <select id="cloudLanguage" required></select>
     <p class="cloud-note">绑定后，使用该角色和在线模型的宿主可直接合成。跟随语音室的宿主也会随模型切换。解绑只移除本机关联。</p>

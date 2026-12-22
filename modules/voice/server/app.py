@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import threading
@@ -355,11 +356,13 @@ class Studio(BaseHTTPRequestHandler):
             return self.send_json({**resources.usage(), "state": snapshot()})
         if self.path == "/api/models":
             return self.send_json(library())
-        if self.path == "/api/online/voices":
-            account = online.account
-            with account.lock:
-                items = account.voices if account.connected else {}
-            return self.send_json(items)
+        match = re.fullmatch(r"/api/online/voices(?:\?page=([1-9][0-9]{0,8}))?", self.path)
+        if match:
+            try:
+                result = online.account.voice_page(int(match[1] or 1))
+            except InvalidInput as error:
+                return self.reply(400, str(error))
+            return self.send_json(result if match[1] else result["voices"])
         if self.path == "/api/example":
             return self.send_json(example())
         if self.path == "/api/proxy":

@@ -329,6 +329,10 @@ dialog.settings { width: min(510px,92vw); max-width: none; max-height: 92dvh }
 #creditDetails strong, #cloudMessage { color: #10685d }
 #creditDetails p { margin-top: 6px }
 #bindingForm select { width: 100% }
+#voicePager { margin-top: 8px; gap: 6px; color: var(--muted); font-size: 13px }
+#voicePager button { min-height: 32px; padding: 0 9px; font-size: 13px }
+#voicePage { width: 55px; height: 32px; padding: 0 3px; font: inherit; color: inherit; text-align: center;
+  border: 1px solid var(--line); border-radius: 6px }
 .settings .cloud-note, #creditDetails p { color: #596269; font-size: 13px }
 .settings .cloud-note { margin-top: 12px }
 #disableCloud, #unbindRole { margin-right: auto }

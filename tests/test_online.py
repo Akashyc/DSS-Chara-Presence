@@ -7,6 +7,7 @@ import wave
 from email.message import Message
 from pathlib import Path
 from unittest.mock import MagicMock, patch
+from urllib.parse import parse_qs, urlsplit
 
 from modules.voice import config
 from modules.voice.engines import breeze_blue
@@ -48,7 +49,10 @@ class Platform:
             reply.length = 0
             reply.read1.side_effect = self.read or [PCM[:1], PCM[1:119], PCM[119:], b""]
         else:
-            row = {"voice_id": "default-1", "name": "清风", "language_code": "zh"}
+            query = parse_qs(urlsplit(url).query)
+            page = int(query.get("page", query.get("next_page_token", ["1"]))[0])
+            row = {"voice_id": "default-1", "name": "清风", "language_code": "zh", "voice_type": "default"}
+            last = {**row, "voice_id": "default-last", "name": "海风"}
             data = {
                 "/v1/api-keys/current": {"api_key": {"id": self.identity, "status": "active",
                                                      "credit_remaining": self.remaining}},
@@ -57,7 +61,10 @@ class Platform:
                 "/v1/models": [{"model_id": key, "languages": [{"language_id": lang} for lang in languages]}
                                for key, languages in [(MODEL, ["zh", "en"]), (MULTI, ["zh", "en", "ja"])]],
                 "/v1/usage": {"summary": {"total_cost": 5.4}},
-                "/v1/voices": {"voices": [row], "has_more": False},
+                "/v1/voices": {"voices": [last if page == 142 else row], "page": page, "total": 14148,
+                               "page_size": 100, "has_more": page < 142, "next_page_token": str(page + 1)},
+                "/v1/voices/default-last": last,
+                "/v1/voices/default-1": row,
             }
             reply.read.return_value = json.dumps(data[url.split("?")[0]]).encode()
         return reply
@@ -84,7 +91,22 @@ class OnlineTest(unittest.TestCase):
         self.account.configure("test", {})
         self.account.configure("enable", {})
         self.assertEqual(self.account.snapshot()["error"], "")
+        self.account.voice_page(1)
         self.account.configure("bind", {"role": "demo", "model": MODEL, "voice": "default-1", "language": "zh"})
+
+    def test_connection_does_not_scan_catalog_and_restores_late_binding(self):
+        self.account.configure("test", {})
+        self.account.configure("enable", {})
+        self.assertTrue(self.account.snapshot()["connected"])
+        self.assertFalse(any(url.startswith("/v1/voices") for _, url, _ in self.platform.calls))
+        page = self.account.voice_page(142)
+        self.assertEqual(page["pages"], 142)
+        self.assertIn("default-last", page["voices"])
+        self.account.configure("bind", {"role": "demo", "model": MODEL, "voice": "default-last", "language": "zh"})
+        self.account.configure("refresh", {})
+        self.assertEqual(self.account.snapshot()["bindings"]["demo"]["name"], "海风")
+        self.assertEqual(sum(url.startswith("/v1/voices?") for _, url, _ in self.platform.calls), 1)
+        self.assertFalse(self.platform.sent)
 
     def run_job(self):
         job = self.queue.submit(tasks.Job(self.request, "preview"))
