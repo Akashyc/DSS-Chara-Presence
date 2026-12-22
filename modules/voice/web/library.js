@@ -126,7 +126,8 @@ export function createLibrary(app) {
       btn.disabled = app.managing || stopping || status === "invalid" || (status === "ready" && !music && (selected || blocked));
       const destructive = row.querySelector(".destructive");
       destructive.hidden = !(pausable || installed || ["paused", "failed"].includes(status));
-      const used = app.tasks.jobs.some(job => job.model === key &&
+      const used = app.tasks.jobs.some(job =>
+        (job.model === key || job.voiceModel === key || (job.voiceModel && key === "soulx-singer")) &&
         (job.generating || job.status === "queued" || job.status === "stopping"));
       destructive.disabled = blocked || (installed && used);
       destructive.title = used ? "任务正在使用这个模型" : "";
@@ -278,5 +279,6 @@ export function createLibrary(app) {
     $("#proxy").disabled = false;
   }
 
-  return {load, onState, render: renderLibrary, select: key => manage("select", key)};
+  return {load, onState, render: renderLibrary, select: key => manage("select", key),
+    focus: key => rows.get(key).querySelector(".action").focus()};
 }

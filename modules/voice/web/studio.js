@@ -1,5 +1,5 @@
 import { $, request, sendSettings, voice, voices, notice, fillVoices } from "./shared.js";
-import { canvasSize, clock, draw } from "./stream.js";
+import { canvasSize, clock, draw, songPeaks } from "./stream.js";
 
 export function createStudio(app) {
   const script = $("#script"), direction = $("#performance"), generate = $("#generate");
@@ -44,6 +44,7 @@ export function createStudio(app) {
     }
     const key = app.state.active;
     const item = fillVoices(voice, app.state, selected);
+    app.music?.updateVoices(voice.options);
     if (item?.id === preferred || !app.state.online.busy) preferred = "";
     const canDirect = !!app.catalog[key]?.supportsPerformance;
     direction.disabled = !canDirect;
@@ -188,7 +189,7 @@ export function createStudio(app) {
     track.playing = active => {
       if (el.classList.contains("playing") === active) return;
       play.querySelector("use").setAttribute("href", active ? "#pause" : "#play");
-      play.setAttribute("aria-label", (active ? "暂停 " : "播放 ") + name);
+      play.setAttribute("aria-label", (active ? "暂停 " : "播放 ") + find("h3").textContent);
       el.classList.toggle("playing", active);
     };
     audio.onplay = audio.onpause = () => { if (!sameTrack(app.tasks.live?.job, track)) track.playing(!audio.paused); };
@@ -243,14 +244,7 @@ export function createStudio(app) {
       throw new Error("返回的 WAV 或计时数据不完整。");
     const pcm = new Int16Array(buffer, 44);
     // Keep only the peaks for the waveform of a full-length stereo song.
-    if (song) {
-      const peaks = new Uint16Array(Math.ceil(pcm.length / 1024));
-      for (let i = 0; i < pcm.length; i++) {
-        const bin = Math.floor(i / 1024);
-        peaks[bin] = Math.max(peaks[bin], Math.abs(pcm[i]));
-      }
-      track.pcm = peaks;
-    } else track.pcm = pcm;
+    track.pcm = song ? songPeaks(pcm) : pcm;
     audio.pause();
     if (audio.src) URL.revokeObjectURL(audio.src);
     audio.src = URL.createObjectURL(new Blob([buffer], {type: "audio/wav"}));
@@ -324,6 +318,14 @@ export function createStudio(app) {
     try {
       const response = await request("/api/result/" + job.id);
       await display(track, response, track.captions?.get(job.id) || "", false, job.id);
+      if (job.mode === "song" && track.rendered === job.id) {
+        const label = job.voice ? (voices.get(job.voice)?.name || job.voice) + " 演唱" : "YuE2 原唱";
+        track.el.querySelector("h3").textContent = label;
+        track.el.setAttribute("aria-label", label);
+        track.play.setAttribute("aria-label", "播放 " + label);
+        track.seek.setAttribute("aria-label", label + " 播放进度");
+        track.save.setAttribute("aria-label", "下载 " + label + " WAV");
+      }
       if (track.result === job.id) track.save.download = "DSS-" + job.model + "-" + job.id.slice(0, 8) + ".wav";
     } catch (err) {
       if (track.result === job.id) track.error.textContent = err.message;

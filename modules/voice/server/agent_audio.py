@@ -50,6 +50,7 @@ class Client:
     since: float = field(default_factory=time.time)
     sessions: int | None = None
     supports_performance: bool = False
+    supports_singing: bool = False
     counts: dict = field(default_factory=dict)
     sources: dict = field(default_factory=dict)
     released: set = field(default_factory=set)
@@ -86,7 +87,8 @@ class AgentAudio:
                 raise ValueError("请检查 MCP 连接设置文件。")
             self.restrictions = rules
 
-    def connection(self, owner, active, supports_auto=False, identify=None, sessions=None, *, supports_performance=False):
+    def connection(self, owner, active, supports_auto=False, identify=None, sessions=None, *,
+                   supports_performance=False, supports_singing=False):
         with self.lock:
             if not active:
                 self._revoke(owner)
@@ -105,6 +107,7 @@ class AgentAudio:
                 client = self.clients[owner] = Client(now, supports_auto, host, pid)
             client.sessions = sessions
             client.supports_performance = supports_performance
+            client.supports_singing = supports_singing
             return owner not in self.restrictions
 
     def manage(self, data):
@@ -194,7 +197,8 @@ class AgentAudio:
                 result["clients"] = [
                     {"id": key, "host": c.host, "pid": c.pid, "since": c.since, "sessions": c.sessions,
                      "disconnected": key not in connected, "supportsAuto": c.supports_auto,
-                     "supportsPerformance": c.supports_performance, "active": key in active}
+                     "supportsPerformance": c.supports_performance, "supportsSinging": c.supports_singing,
+                     "active": key in active}
                     for key, c in self.clients.items()]
             elif owner in connected:
                 result["connection"] = {"host": self.clients[owner].host, "pid": self.clients[owner].pid,
@@ -237,7 +241,7 @@ class AgentAudio:
         return False
 
     def begin(self, owner, action, model, text, scene=None, scope="", *,
-              performance=None, legacy=False, check_model=None):
+              performance=None, legacy=False, check_model=None, song=None):
         with self.lock:
             # The bridge or a single chat can be released while waiting for the model lock.
             client = self.clients.get(owner)
@@ -259,15 +263,21 @@ class AgentAudio:
             # Some hosts use the voice-message tool for ordinary speech. Honor the configured delivery mode.
             if action == "file" and mode != "speak":
                 mode = "message"
-            data = {"model": model, "voice": voice, "text": text, "performance": performance}
-            speech.validate(data)
-            if check_model:
-                check_model(model)
+            if action == "sing":
+                job = Job.from_song(song, voice, model, check_model, owner=owner, scope=scope,
+                                    host=client.host, delivery=mode)
+            else:
+                data = {"model": model, "voice": voice, "text": text, "performance": performance}
+                speech.validate(data)
+                if check_model:
+                    check_model(model)
             with self.tasks.changed:
                 if action == "auto" and (not self.tasks.enabled or not self._should_speak(client, scope, scene, auto)):
                     return None
                 if scope not in client.sources:
                     self.sequences[client.host] = self.sequences.get(client.host, 0) + 1
                     client.sources[scope] = self.sequences[client.host]
-                return self.tasks.submit(Job(data, mode, owner, scope, client.host,
-                                             legacy=legacy, source=client.sources[scope]))
+                if action != "sing":
+                    job = Job(data, mode, owner, scope, client.host, legacy=legacy)
+                job.source = client.sources[scope]
+                return self.tasks.submit(job)

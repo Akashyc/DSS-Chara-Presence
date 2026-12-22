@@ -25,6 +25,15 @@ export function packetBytes(value) {
   return Uint8Array.from(atob(value), char => char.charCodeAt(0));
 }
 
+export function songPeaks(pcm) {
+  const peaks = new Uint16Array(Math.ceil(pcm.length / 1024));
+  for (let i = 0; i < pcm.length; i++) {
+    const bin = Math.floor(i / 1024);
+    peaks[bin] = Math.max(peaks[bin], Math.abs(pcm[i]));
+  }
+  return peaks;
+}
+
 export class LiveAudio {
   constructor(job, context, offset, output) {
     this.job = job;
@@ -35,12 +44,14 @@ export class LiveAudio {
     this.gain.connect(output);
     this.pcm = new Int16Array(0);
     this.next = 0;
-    this.position = offset / 24000;
+    this.channels = job.mode === "song" ? 2 : 1;
+    this.rate = job.mode === "song" ? 48000 : 24000;
+    this.position = offset / this.rate;
     this.first = 0;
     this.drained = new Promise(resolve => { this.resolve = resolve; });
   }
 
-  get duration() { return this.pcm.length / 24000; }
+  get duration() { return this.pcm.length / this.channels / this.rate; }
   get paused() { return this.context.state === "suspended"; }
 
   get played() {
@@ -51,19 +62,27 @@ export class LiveAudio {
 
   queue(pcm, started, final = false) {
     if (this.stopped) return;
-    const joined = new Int16Array(this.pcm.length + pcm.length);
-    joined.set(this.pcm);
-    joined.set(pcm, this.pcm.length);
-    this.pcm = joined;
+    if (this.channels === 2) {
+      if (pcm.length % 2) throw new Error("歌曲声道不完整。");
+      this.pcm = pcm;
+      this.peaks = songPeaks(pcm);
+    } else {
+      const joined = new Int16Array(this.pcm.length + pcm.length);
+      joined.set(this.pcm);
+      joined.set(pcm, this.pcm.length);
+      this.pcm = joined;
+    }
     const ctx = this.context;
     // Breeze starts with tiny packets. Give it a short lead before scheduling playback.
     if (!this.next) {
-      pcm = this.pcm.subarray(this.offset);
+      pcm = this.pcm.subarray(this.offset * this.channels);
       if (!pcm.length || (!final && this.job.model !== "kitten" && pcm.length < 19200)) return;
     }
-    const buffer = ctx.createBuffer(1, pcm.length, 24000);
-    const channel = buffer.getChannelData(0);
-    for (let i = 0; i < pcm.length; i++) channel[i] = pcm[i] / 32768;
+    const buffer = ctx.createBuffer(this.channels, pcm.length / this.channels, this.rate);
+    for (let c = 0; c < this.channels; c++) {
+      const channel = buffer.getChannelData(c);
+      for (let i = 0; i < channel.length; i++) channel[i] = pcm[i * this.channels + c] / 32768;
+    }
     const source = ctx.createBufferSource();
     source.buffer = buffer;
     source.connect(this.gain);
@@ -78,7 +97,7 @@ export class LiveAudio {
 
   finish(started) {
     if (!this.pcm.length) throw new Error("没有收到音频。");
-    if (!this.next) this.queue(new Int16Array(0), started, true);
+    if (!this.next && this.channels === 1) this.queue(new Int16Array(0), started, true);
     this.complete = true;
     if (this.context.currentTime >= this.next) this.resolve();
   }

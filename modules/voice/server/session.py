@@ -94,12 +94,15 @@ class PageSession:
                 if state != previous:
                     packet["tasks"] = previous = state
                 job = self.tasks.head()
-                if job and job.pcm:
+                if job and job.song and current is not job:
+                    current = job
+                    packet.update(begin=job.id, offset=job.offset, waited=0)
+                elif job and job.pcm:
                     if current is not job:
                         current = job
                         cursor = 0
                         ended = False
-                        packet.update(begin=job.id, offset=job.offset, waited=time.monotonic() - job.submitted)
+                        packet.update(begin=job.id, offset=job.offset, waited=time.perf_counter() - job.submitted)
                     if cursor < len(job.pcm):
                         end = min(cursor + 96 * 1024, len(job.pcm))
                         packet.update(id=job.id, pcm=base64.b64encode(job.pcm[cursor:end]).decode("ascii"))

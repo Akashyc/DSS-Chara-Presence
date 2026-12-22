@@ -4,7 +4,8 @@ import { LiveAudio, clock, draw, packetBytes, playbackOutput } from "./stream.js
 const modes = {preview: "音色试听", clone: "在线克隆预览", song: "合成歌曲", speak: "仅播放", both: "播放并返回 WAV", message: "仅返回 WAV"};
 const states = {queued: "排队中", generating: "生成中", waiting: "待播放", playing: "播放中", paused: "已暂停",
   stopping: "停止中", stopped: "已停止", failed: "失败", finished: "已完成"};
-const stages = {load: "载入模型", plan: "编曲", song: "生成人声", synthesize: "合成", decode: "解码"};
+const stages = {load: "载入模型", plan: "编曲", song: "生成人声", synthesize: "合成", decode: "解码",
+  separate: "分离人声", reference: "朗读参考", sing: "角色演唱", mix: "混音"};
 
 async function createVolume(app) {
   const open = $("#volumeOpen"), panel = $("#volumePanel"), picker = $("#volumeVoice");
@@ -31,7 +32,7 @@ async function createVolume(app) {
   balance.checked = !balance.disabled && saved?.balance !== false;
 
   function apply(start = false) {
-    const song = active?.audio?.hasAttribute("data-music");
+    const song = active?.song;
     const volume = song ? music.value / 100 : speech.value * percent(levels.get(active?.id)) / 10000;
     if (active) {
       const resume = active.audio && paused === active.audio.src && active.audio.currentTime > 0;
@@ -95,9 +96,9 @@ async function createVolume(app) {
   }
   document.querySelectorAll("audio").forEach(connect);
 
-  function start(id, audio) {
+  function start(id, audio, song = audio?.hasAttribute("data-music")) {
     if (audio && context?.state === "suspended") context.resume().catch(() => audio.pause());
-    active = {id, audio};
+    active = {id, audio, song};
     if (id && !panel.hidden) {
       fillVoices(picker, app.state, id);
       selectVoice();
@@ -153,10 +154,11 @@ export async function createTasks(app) {
   };
 
   function title(job) {
-    if (job.mode === "song") return "音乐室 · YuE2";
     const multiple = job.host && jobs.some(j => j.host === job.host && j.source !== job.source);
-    const source = job.host ? job.host + (multiple ? " " + job.source : "") : "语音室";
-    return source + " · " + (voices.get(job.voice)?.name || job.voice);
+    const song = job.mode === "song";
+    const source = job.host ? job.host + (multiple ? " " + job.source : "") : song ? "音乐室" : "语音室";
+    const name = voices.get(job.voice)?.name || job.voice;
+    return source + " · " + (song ? name ? name + " 演唱" : "YuE2 原唱" : name);
   }
 
   function label(job) {
@@ -214,7 +216,8 @@ export async function createTasks(app) {
     el.classList.toggle("waiting", job.status === "queued");
     el.classList.toggle("failed", job.status === "failed");
     el.querySelector("strong").textContent = title(job);
-    const detail = app.catalog[job.model].name + " · " + modes[job.mode] + " · " + job.id.slice(0, 6);
+    const model = job.voiceModel ? "YuE2 + SoulX · " + app.catalog[job.voiceModel].name : app.catalog[job.model].name;
+    const detail = model + " · " + modes[job.delivery || job.mode] + " · " + job.id.slice(0, 6);
     el.querySelector(".jobTxt small").textContent = detail;
     el.querySelector(".jobIdentity").title = title(job) + " · " + detail;
     const current = live?.job.id === job.id;
@@ -295,13 +298,13 @@ export async function createTasks(app) {
     toggle.hidden = !clip;
     toggle.textContent = !live ? "重播" : blocked ? "点击开始播放" : live.paused ? "继续" : "暂停";
     $("#agentTime").textContent = clip ? clock(clip.played) + " / " + clock(clip.duration) : "";
-    draw({canvas: player.querySelector("canvas"), pcm: clip?.pcm}, clip?.played / clip?.duration || 0);
+    draw({canvas: player.querySelector("canvas"), pcm: clip?.peaks || clip?.pcm}, clip?.played / clip?.duration || 0);
     if (live?.job.mode === "preview") app.studio.showLive(live, message);
   }
 
   function report(clip, state) {
     if (clip.replay) return;
-    const frames = state === "ended" ? clip.pcm.length : Math.floor(clip.played * 24000);
+    const frames = state === "ended" ? clip.pcm.length / clip.channels : Math.floor(clip.played * clip.rate) || 0;
     const data = {id: clip.job.id, state, offset: frames, sequence: ++sequence};
     sendSettings("playback", data).catch(async () => {
       if (state !== "ended" || !jobs.some(j => j.id === data.id && j.play)) return;
@@ -329,7 +332,7 @@ export async function createTasks(app) {
   function start(job, offset = 0, waited = 0, replay = false) {
     loading = null;
     const clip = new LiveAudio(job, context, offset, output);
-    volume.start(job.voice);
+    volume.start(job.voice, undefined, job.mode === "song");
     live = Object.assign(clip, {replay, manualPause: !replay && job.play === "paused",
       started: performance.now() - waited * 1000});
     if (job.mode === "preview" && !replay) app.studio.sync(jobs);
@@ -370,15 +373,31 @@ export async function createTasks(app) {
     }
   }
 
+  async function readPcm(job) {
+    const response = await request("/api/replay/" + job.id);
+    if (!response.ok) throw new Error(await response.text());
+    return new Int16Array(await response.arrayBuffer());
+  }
+
+  async function playSong(clip) {
+    try {
+      const pcm = await readPcm(clip.job);
+      if (live !== clip) return;
+      clip.queue(pcm, clip.started, true);
+      clip.finish(clip.started);
+    } catch {
+      if (live !== clip) return;
+      close();
+      report(clip, "failed");
+    }
+  }
+
   async function playTask(job) {
     if (live?.job.id === job.id) return togglePlay();
     if (last?.job.id === job.id) return replay(job, last.pcm);
     // A newer selection, including a cached clip, takes priority over a late response.
     const token = loading = {};
-    const response = await request("/api/replay/" + job.id);
-    if (loading !== token) return;
-    if (!response.ok) throw new Error(await response.text());
-    const pcm = new Int16Array(await response.arrayBuffer());
+    const pcm = await readPcm(job);
     if (loading === token) replay(job, pcm);
   }
 
@@ -412,6 +431,10 @@ export async function createTasks(app) {
       try {
         if (packet.begin) start(job, packet.offset, packet.waited);
         if (live?.job.id !== job.id) continue;
+        if (job.mode === "song") {
+          playSong(live);
+          continue;
+        }
         if (packet.pcm) live.queue(new Int16Array(packetBytes(packet.pcm).buffer), live.started);
         if (packet.end) {
           if (live.pcm.length) live.finish(live.started);

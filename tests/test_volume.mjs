@@ -1,8 +1,29 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PlaybackLevel } from "../modules/voice/web/stream.js";
+import { LiveAudio, PlaybackLevel } from "../modules/voice/web/stream.js";
 
 const block = value => new Float32Array(128).fill(value);
+
+test("song playback resumes in 48 kHz stereo frames", () => {
+  const channels = [];
+  const context = {
+    currentTime: 0,
+    createGain: () => ({connect() {}, disconnect() {}}),
+    createBufferSource: () => ({connect() {}, start() {}}),
+    createBuffer(count, size, rate) {
+      assert.deepEqual([count, size, rate], [2, 2, 48000]);
+      return {duration: size / rate, getChannelData: i => channels[i] = new Float32Array(size)};
+    },
+  };
+  const clip = new LiveAudio({mode: "song"}, context, 1);
+  clip.queue(Int16Array.of(0, 0, 16384, -16384, 8192, 4096), performance.now(), true);
+  clip.finish();
+  assert.deepEqual([...channels[0]], [.5, .25]);
+  assert.deepEqual([...channels[1]], [-.5, .125]);
+  assert.equal(clip.duration, 3 / 48000);
+  assert.equal(clip.played, 1 / 48000);
+  clip.close();
+});
 
 test("speech adapts after a loud opening, ignores gaps and resets for replay", () => {
   const level = new PlaybackLevel(48000);

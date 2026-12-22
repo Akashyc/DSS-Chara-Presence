@@ -176,7 +176,7 @@ h2 { font-size: 20px; font-weight: 650 }
   appearance: none; padding: 0 34px 0 39px; height: 43px; min-width: 181px; max-width: 100%;
   border: 1px solid #575e63; border-radius: 9px; background: transparent; font-weight: 620; cursor: pointer;
 }
-#model option { background: #292e33; color: white }
+#model option, #singer option { background: #292e33; color: white }
 #model:disabled { color: #d1d5d8; cursor: default }
 #openLibrary { font-size: 14px; color: #ffb595; text-underline-offset: 4px; white-space: nowrap }
 .tools { margin-left: auto }
@@ -191,6 +191,16 @@ h2 { font-size: 20px; font-weight: 650 }
 .song-editor { display: grid; grid-template-columns: 1.25fr 1fr; gap: 28px }
 .song-editor > div { min-width: 0; display: flex; flex-direction: column }
 .song-style { border-left: 1px solid #444b51; padding-left: 28px }
+.singer-row { gap: 14px }
+.singer-row label { white-space: nowrap }
+.singer-row .select-wrap { min-width: 0; flex: 1 }
+#singer {
+  width: 100%; min-width: 0; height: 39px; padding: 0 34px 0 13px; appearance: none;
+  background: transparent; border: 1px solid #575e63; border-radius: 9px; cursor: pointer; text-overflow: ellipsis;
+}
+#singerHint { margin: 8px 0 19px; font-size: 13px; line-height: 1.6; color: #bbc3c9 }
+#singerHint a { margin-right: 8px; color: #ffb595; text-underline-offset: 3px }
+#singerHint.warn { color: #ffbd9d }
 .song-editor textarea {
   width: 100%; background: transparent; color: #fafafa; resize: vertical; border: none; border-radius: 0;
   margin: 12px 0; padding: 0 6px 6px 0; line-height: 1.65; scrollbar-color: #80888d transparent;
@@ -215,8 +225,8 @@ h2 { font-size: 20px; font-weight: 650 }
 #songOutput h2 { font-size: 18px }
 #songNotice, #songEmpty { font-size: 13px; color: var(--muted) }
 #songEmpty { margin: 16px 0 0 }
-#songSteps { display: flex; list-style: none; margin: 20px 0 0; padding: 0; gap: 6px }
-#songSteps li { flex: 1; border-top: 4px solid #e4eaeb; padding-top: 7px; font-size: 13px; color: var(--muted) }
+#songSteps { display: flex; flex-wrap: wrap; list-style: none; margin: 20px 0 0; padding: 0; gap: 6px }
+#songSteps li { flex: 1; min-width: 26px; border-top: 4px solid #e4eaeb; padding-top: 7px; font-size: 13px; color: var(--muted) }
 #songSteps .done { border-color: #299082; color: #146e64 }
 #songSteps .current { border-color: #ef885d; color: #a43e15; font-weight: 650 }
 #songTrack dl { grid-template-columns: repeat(4, 1fr) }

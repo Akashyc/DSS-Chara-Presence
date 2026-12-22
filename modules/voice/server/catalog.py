@@ -142,6 +142,22 @@ KITTEN_FILES.append(Asset(
     f"https://huggingface.co/ResembleAI/chatterbox-turbo/resolve/{DECODER_REV}/s3gen_meanflow.safetensors"))
 
 
+SOULX_ENV = PROJECT / ".runtime/soulx-python"
+AUDIO_ENV = PROJECT / ".runtime/audio-cpp-v0.9.9"
+AUDIO_ARCHIVE = Asset(CACHE / "audio-v0.9.9-bin-windows-x64-vulkan-portable.zip", 59411087,
+                      "99e8a05111441e504b9c3df7a4f8c4a3d79abc3fd2c4ea14e50d09e11718295f",
+                      "https://github.com/0xShug0/audio.cpp/releases/download/v0.9.9/"
+                      "audio-v0.9.9-bin-windows-x64-vulkan-portable.zip")
+SOULX_MODEL = Asset(MUSIC_DIR / "SoulX-Singer/soulx-singer-svc-q8_0.gguf", 1593903776,
+                    "1ed47055d338ddaadd7951fd8e19057fb9c367725c91e21b1b3761515db39bbb",
+                    "https://huggingface.co/audio-cpp/SoulX-Singer-GGUF/resolve/"
+                    "ded36295f789661e590e4bf6ad49a25470cf830d/SoulX-Singer-SVC-GGUF/soulx-singer-svc-q8_0.gguf")
+VOCAL_MODEL = Asset(MUSIC_DIR / "SoulX-Singer/Kim_Vocal_2.onnx", 66759214,
+                    "ce74ef3b6a6024ce44211a07be9cf8bc6d87728cc852a68ab34eb8e58cde9c8b",
+                    "https://huggingface.co/Derur/UVR-models/resolve/a2df4e32fcb464a9a11430d399e2753974bbc36c/"
+                    "Kim_Vocal_2.onnx")
+
+
 class Model(NamedTuple):
     name: str
     advice: str
@@ -169,6 +185,8 @@ CATALOG = {
     **ONLINE,
     "yue2": Model("YuE2 · 3B", "在音乐室用歌词和曲风生成歌曲。首次另下载约 2.94 GB 运行库，建议预留 22 GB 磁盘空间。",
                   "Windows x64 · 建议 32 GB 内存 · NVIDIA RTX 30 系或更新，8 GB 显存起", YUE_FILES, music=True, gpu_gib=8),
+    "soulx-singer": Model("SoulX-Singer · Q8", "角色演唱。配合 YuE2 和当前语音模型使用，含 Kim Vocal 2 人声分离。",
+                          "Windows x64 · Vulkan 显卡 · 另需 YuE2", [SOULX_MODEL, VOCAL_MODEL], music=True),
     "breeze-q8": breeze("Q8_0", 3568844480, "a02bcc4b69b0601032727f8040c4942149b1b73aa0f69022fe5aaa6a8f0ef879",
                         5, "日常对白首选，兼顾音质和速度。"),
     "breeze-q6": breeze("Q6_K", 3069969664, "0eb51de6cbccd54b1c408198797254ac46b3cbd55ca1174c630eaac6d01064d3",

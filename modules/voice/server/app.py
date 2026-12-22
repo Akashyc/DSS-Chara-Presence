@@ -97,17 +97,17 @@ def scan(key):
         active = None
 
 
-def check_speech_model(key):
+def check_model(key):
     if key in ONLINE:
         cloud = online.account.snapshot()
         if not cloud["connected"] or key not in cloud["models"]:
             raise InvalidInput(cloud["error"] or "请在模型库连接 Breeze 在线，选择账户可用的模型。")
         return
     if prepare.states.get(key, {}).get("status") in prepare.installing:
-        raise InvalidInput("宿主所选模型正在安装，请稍后重试。")
+        raise InvalidInput(f"{CATALOG[key].name} 正在安装，请稍后重试。")
     scan(key)
     if prepare.states[key]["status"] != "ready":
-        raise InvalidInput("宿主所选模型不可用，请在「Agent 连接」重新选择或到模型库安装。")
+        raise InvalidInput(f"{CATALOG[key].name} 不可用，请到模型库安装或重新扫描。")
 
 
 def has_sample(key, voice):
@@ -217,11 +217,12 @@ class Studio(BaseHTTPRequestHandler):
         if action == "message":
             return self.reply(409, "已改用本地 WAV 文件。请重新连接 DSS 语音 MCP。")
         if action not in ("heartbeat", "disconnect", "release", "status", "stop", "result",
-                          "auto", "reply", "speak", "file"):
+                          "auto", "reply", "speak", "file", "sing"):
             return self.reply(400, "不支持的语音操作。")
         supports_performance = data.get("supportsPerformance") is True
         allowed = agent.connection(owner, action != "disconnect", data.get("supportsAuto") is True,
-                                   self.identify_bridge, sessions, supports_performance=supports_performance)
+                                   self.identify_bridge, sessions, supports_performance=supports_performance,
+                                   supports_singing=data.get("supportsSinging") is True)
         if not allowed:
             if action == "auto":
                 return self.skip_auto()
@@ -234,6 +235,8 @@ class Studio(BaseHTTPRequestHandler):
             info = agent.info(owner, scope)
             model = info["model"] or active
             return self.send_json({**info, "model": model,
+                                   "songModelsReady": all(prepare.states.get(k, {}).get("status") == "ready"
+                                                          for k in ("yue2", "soulx-singer")),
                                    "supportsPerformance": supports_performance and model in MODELS
                                    and CATALOG[model].performance})
         task_files = data.get("supportsTaskFiles") is True
@@ -245,11 +248,19 @@ class Studio(BaseHTTPRequestHandler):
             with models_lock:
                 job = agent.begin(owner, action, active, data.get("text"), data.get("scene"), scope,
                                   performance=data.get("performance"),
-                                  legacy=legacy, check_model=check_speech_model)
+                                  song={k: data.get(k) for k in ("style", "lyrics")} if action == "sing" else None,
+                                  legacy=legacy, check_model=check_model)
         except InvalidInput as error:
             return self.skip_auto() if action == "auto" else self.reply(400, str(error))
         if not job:
             return self.skip_auto()
+        if job.song:
+            how = "完成后在网页排队播放。" if job.delivery in ("speak", "both") else ""
+            how += ("稍后在原会话用 avatar_voice_result(task_id) 取回 WAV。" if job.returns_file
+                    else "仅播放，不向会话返回文件。")
+            return self.send_json({"success": True, "status": "accepted", "mode": job.delivery,
+                                   "task_id": job.id, "voice": job.voice, "model": job.voice_model,
+                                   "message": f"演唱任务 {job.id} 已入队，{how}请勿重发。"})
         if not job.returns_file:
             return self.send_json({"success": True, "status": "accepted", "mode": job.mode, "task_id": job.id,
                                    "message": "已加入本页播放队列，仅播放，不返回 WAV，无需重发。" + job.notice})
@@ -303,7 +314,7 @@ class Studio(BaseHTTPRequestHandler):
     def replay(self, task_id):
         with tasks.changed:
             job = tasks.jobs.get(task_id)
-            if not job or not job.replayable:
+            if not job or not (job.replayable or (job.song and job.play and job.path)):
                 return self.reply(404, "这条语音暂时无法重播。")
         try:
             with job.audio() as stream, wave.open(stream, "rb") as wav:
@@ -401,7 +412,8 @@ class Studio(BaseHTTPRequestHandler):
         if self.headers.get_content_type() != "application/json":
             return self.reply(415, "请求格式有误。")
         size = self.headers.get("Content-Length", "")
-        limit = {"/api/voices": voices.MAX_ENCODED + 8192, "/api/music": 128 * 1024}.get(self.path, 4096)
+        limit = {"/api/voices": voices.MAX_ENCODED + 8192, "/api/music": 128 * 1024,
+                 "/api/mcp": 32 * 1024}.get(self.path, 4096)
         if not size.isascii() or not size.isdecimal() or len(size) > 8 or int(size) > limit:
             return self.reply(413, "请求过大，请检查录音大小或文本长度。")
         try:
@@ -535,8 +547,14 @@ class Studio(BaseHTTPRequestHandler):
         else:
             if self.path == "/api/speech" and key != active:
                 return self.reply(409, "当前模型已更改，请确认选择后再生成。")
+            if self.path == "/api/music":
+                singer = data.get("singer")
+                if singer is not None and (not active or data.get("voiceModel") != active):
+                    return self.reply(409, "请确认语音室当前使用的模型后再生成。")
+                job = Job.from_song(data, singer, active, check_model)
+                return self.send_json({"id": tasks.submit(job).id})
             if key in ONLINE:
-                check_speech_model(key)
+                check_model(key)
             else:
                 allowed = ("ready", "runtime") if self.path == "/api/delete" else ("ready",)
                 if prepare.states[key]["status"] not in allowed:
@@ -558,9 +576,6 @@ class Studio(BaseHTTPRequestHandler):
                 elif key == "drama3-w4a8":
                     drama.release()
                 prepare.remove(key)
-            elif self.path == "/api/music":
-                job = Job({"model": key, **music.validate(data)}, "song")
-                return self.send_json({"id": tasks.submit(job).id})
             else:
                 request = {"model": key, "voice": data.get("voice", voices.DEFAULT),
                            "text": data.get("text"), "performance": data.get("performance"),

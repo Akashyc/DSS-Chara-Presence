@@ -40,22 +40,37 @@ class Job:
     revoked: bool = False
     stamp: os.stat_result | None = None
     truncated: bool = False
-    submitted: float = field(default_factory=time.monotonic)
+    submitted: float = 0
+    delivery: str = ""
+
+    @classmethod
+    def from_song(cls, data, voice, model, check_model, **options):
+        request = music.validate(data)
+        check_model("yue2")
+        if voice is not None:
+            ref = {"voice": voice, "model": model, "text": music.reference_text(request["lyrics"])}
+            speech.validate(ref)
+            check_model("soulx-singer")
+            check_model(model)
+            request["reference"] = ref
+        return cls({"model": "yue2", **request}, "song", **options)
 
     def __post_init__(self):
         self.data = self.data.copy()
         self.model = self.data["model"]
-        self.voice = self.data.get("voice")
+        self.song = self.mode == "song"
+        ref = self.data.get("reference", {}) if self.song else self.data
+        self.voice = ref.get("voice")
+        self.voice_model = ref.get("model")
         if self.mode == "clone":
             self.clone = online.account.clone_request(self.data)
             self.data = {"model": self.model, "clone": self.clone}
-        elif self.model in ONLINE:
-            self.data["binding"] = online.account.binding(self.model, self.voice)
+        elif self.voice_model in ONLINE:
+            ref["binding"] = online.account.binding(self.voice_model, self.voice)
         self.notice = ""
         if (self.data.get("performance") or "").strip() and not CATALOG[self.model].performance:
             self.notice = config.PERFORMANCE_NOTICE
             del self.data["performance"]
-        self.song = self.mode == "song"
         if self.mode in ("speak", "both") or (self.mode == "preview" and self.data.get("stream")):
             self.play = "waiting"
 
@@ -71,14 +86,15 @@ class Job:
 
     @property
     def returns_file(self):
-        return self.mode in ("both", "message")
+        return (self.delivery or self.mode) in ("both", "message")
 
     @property
     def replayable(self):
-        return not self.song and self.path is not None and not self.active
+        return self.path is not None and not self.active
 
     def info(self):
         return {"id": self.id, "host": self.host, "mode": self.mode, "model": self.model,
+                **({"voiceModel": self.voice_model, "delivery": self.delivery} if self.song else {}),
                 **({"clone": self.clone.info()} if self.mode == "clone" else {}),
                 "voice": self.voice, "status": self.status, "generating": self.state == "generating",
                 "active": self.active, "play": self.play, "wait": self.wait, "progress": self.progress,
@@ -159,6 +175,7 @@ class TaskQueue:
                     if (item.mode == "clone" and item.clone.sample == job.clone.sample
                             and (item.active or (item.path and not item.clone.submitted))):
                         return item
+            job.submitted = time.perf_counter()
             self.jobs[job.id] = job
             if self.scheduler is None:
                 self.scheduler = threading.Thread(target=self._schedule, daemon=True)
@@ -168,8 +185,11 @@ class TaskQueue:
 
     def uses(self, model=None):
         with self.changed:
-            return any(not job.done.is_set() and (job.model == model if model else not job.song)
-                       for job in self.jobs.values())
+            pending = (job for job in self.jobs.values() if not job.done.is_set())
+            if model is None:
+                return any(job.voice_model for job in pending)
+            return any(model in (job.model, job.voice_model) or (model == "soulx-singer" and job.song and job.voice)
+                       for job in pending)
 
     def snapshot(self):
         with self.changed:
@@ -177,7 +197,7 @@ class TaskQueue:
 
     def head(self):
         with self.changed:
-            return next((job for job in self.jobs.values() if job.play), None)
+            return min((job for job in self.jobs.values() if job.play), key=lambda job: job.submitted, default=None)
 
     def playback(self, job_id, state, offset):
         with self.changed:
@@ -186,10 +206,11 @@ class TaskQueue:
                 return
             if state not in ("playing", "paused", "ended", "failed") or type(offset) is not int:
                 raise InvalidInput("播放状态无效。")
-            job.offset = max(job.offset, min(offset, len(job.pcm) // 2))
+            frames = (job.stamp.st_size - 44) // 4 if job.song else len(job.pcm) // 2
+            job.offset = max(job.offset, min(offset, frames))
             if state == "ended":
-                if not job.done.is_set() or job.offset * 2 < len(job.pcm):
-                    raise InvalidInput("当前语音尚未播放完毕。")
+                if not job.done.is_set() or job.offset < frames:
+                    raise InvalidInput("当前音频尚未播放完毕。")
                 job.play = ""
                 job.pcm.clear()
             elif state == "failed":
@@ -212,7 +233,7 @@ class TaskQueue:
                 job.error = error
                 if job in self.running.values():
                     job.state = "stopping"
-                    if job.model in ONLINE:
+                    if job.voice_model in ONLINE:
                         online.account.interrupt(job.stop)
                 else:
                     job.state = "failed" if error else "stopped"
@@ -240,7 +261,8 @@ class TaskQueue:
         for job in self.jobs.values():
             if job.state != "queued":
                 continue
-            if job.song in self.running:
+            song = self.running.get(True)
+            if job.song in self.running or (song and song.progress.get("stage") == "reference"):
                 job.wait = "queue"
                 continue
             running = next(iter(self.running.values()), None)
@@ -271,6 +293,18 @@ class TaskQueue:
                 job.progress = item
             self.changed.notify_all()
 
+    def _reference(self, job):
+        # Borrow the speech lane only for the two lines, after YuE2 has released the GPU.
+        with self.changed:
+            self._emit(job, {"stage": "reference"})
+            self.changed.wait_for(lambda: False not in self.running or job.stop.is_set())
+            if job.stop.is_set():
+                raise speech.Cancelled
+        try:
+            return speech.synthesize(job.data["reference"], stop=job.stop)[0]
+        finally:
+            speech.release()
+
     def _run(self, job, running):
         with self.changed:
             if running and self.running.get(not job.song) is running and not job.stop.is_set():
@@ -289,9 +323,18 @@ class TaskQueue:
 
             path = config.task_file(job.id)
             if job.song:
+                started = time.monotonic()
                 job.progress = {"stage": "load"}
-                music.generate({k: v for k, v in job.data.items() if k != "model"}, job.stop,
-                               emit, destination=files.stage(path))
+                stage = files.stage(path)
+                music.generate({k: v for k, v in job.data.items() if k in ("style", "lyrics", "abc")},
+                               job.stop, emit, destination=stage)
+                if job.voice:
+                    from ..engines import singing
+                    with stage.open("r+b") as stream:
+                        if not os.path.samestat(files.check(stage), os.fstat(stream.fileno())):
+                            raise OSError("文件归属已变化")
+                        singing.render(stream, lambda: self._reference(job), job.stop, emit)
+                    job.elapsed = time.monotonic() - started
                 if job.score:
                     files.stage(path.with_suffix(".abc"), job.score.encode("utf-8"))
             else:
@@ -305,6 +348,10 @@ class TaskQueue:
                 job.stamp = files.check(path)
                 job.path = path
                 job.state = "finished"
+                if job.song and job.delivery in ("speak", "both"):
+                    # Join at completion. Windows monotonic() can tie a new reply within 16 ms.
+                    job.submitted = time.perf_counter()
+                    job.play = "waiting"
         except speech.Cancelled:
             job.stop.set()
         except Exception as error:

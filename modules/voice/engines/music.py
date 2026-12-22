@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import re
 import subprocess
 import sys
 import tempfile
@@ -26,6 +27,25 @@ def validate(data):
         elif field != "abc":
             raise InvalidInput(f"请填写{label}。")
     return request
+
+
+def reference_text(lyrics):
+    """Read at most two lyric lines, preferring the first chorus and skipping section tags."""
+    from ..server.voices import InvalidInput
+    chorus = re.search(r"\[\s*(?:chorus|副歌)[^]]*\]", lyrics, re.I)
+    for section in ([lyrics[chorus.end():], lyrics] if chorus else [lyrics]):
+        lines = []
+        for line in section.splitlines():
+            line = re.sub(r"\[[^]]*\]", "", line).strip()
+            if not any(c.isalnum() for c in line):
+                continue
+            line = re.sub(r"(?<=[一-鿿])\s+(?=[一-鿿])", "，", " ".join(line.split()))
+            lines.append(line if line[-1] in "。！？.!?" else line + ("。" if re.search("[一-鿿]", line) else "."))
+            if len(lines) == 2:
+                break
+        if lines:
+            return ("" if lines[0].endswith(("。", "！", "？")) else " ").join(lines)[:120]
+    raise InvalidInput("角色演唱需要可朗读的歌词，请加入实际唱词。")
 
 
 def release():

@@ -1,11 +1,12 @@
-import { $, request, sendSettings } from "./shared.js";
+import { $, request, sendSettings, voices } from "./shared.js";
 import { clock } from "./stream.js";
 
 export function createMusic(app) {
   const lyrics = $("#lyrics"), style = $("#songStyle"), score = $("#score");
   const action = $("#makeSong"), notice = $("#songNotice"), steps = $("#songSteps");
   const track = app.studio.makeTrack("yue2");
-  const stages = ["load", "plan", "song", "synthesize", "decode"];
+  const singer = $("#singer"), model = $("#singerModel"), hint = $("#singerHint");
+  const stages = ["load", "plan", "song", "synthesize", "decode", "separate", "reference", "sing", "mix"];
   let lastScore, active, started, timer;
   track.el.hidden = true;
   track.el.querySelector("dl > div:nth-child(2)").hidden = true;
@@ -20,17 +21,48 @@ export function createMusic(app) {
     update();
   }
 
+  function updateVoices(options) {
+    const selected = singer.value;
+    singer.replaceChildren(new Option("YuE2 原唱", ""),
+      ...[...options].filter(o => o.value).map(o => new Option(o.text, o.value)));
+    if (selected && ![...singer.options].some(o => o.value === selected)) {
+      singer.add(new Option("音色已失效", selected));
+    }
+    singer.value = selected;
+  }
+
+  function missingModel() {
+    return singer.value && app.state?.models.yue2.status === "ready" ? "soulx-singer" : "yue2";
+  }
+
   function update() {
-    const state = app.state?.models.yue2;
+    if (!app.state) return;
+    const key = app.state.active;
+    const state = app.state.models[missingModel()];
     const ready = state?.status === "ready";
     const pending = ["queued", "downloading", "checking", "pausing", "cancelling"].includes(state?.status);
-    $("#musicState").textContent = ready ? "已就绪" : pending ? "安装中" : "待安装";
+    const role = singer.value;
+    const online = app.catalog[key]?.online;
+    model.hidden = !role;
+    model.textContent = app.catalog[key]?.name || "选择语音模型";
+    let issue = "";
+    if (role) {
+      if (!ready) issue = "需安装 " + app.catalog[missingModel()].name + "。";
+      else if (!key) issue = "请先到语音室选择模型。";
+      else if (online) issue = app.cloud.issue(app.state, key, role);
+      else if (!voices.has(role)) issue = "当前模型需要本机音色，请更换音色或语音模型。";
+    }
+    hint.classList.toggle("warn", !!issue || !!(role && online));
+    hint.querySelector("span").textContent = issue || (!role ? "按曲风生成原唱。选择音色可改由角色演唱。" :
+      online ? "将发送最多两行歌词给 Breeze 朗读，可能消耗积分。SoulX 在本机演唱。" :
+        "在本机朗读最多两行歌词，供 SoulX 演唱。");
+    $("#musicState").textContent = app.state.models.yue2.status === "ready" ? "已就绪" : pending ? "安装中" : "待安装";
     $("#lyricsCount").textContent = lyrics.value.length + " / 2000";
     $("#scoreMode").textContent = score.value.trim() ? "使用指定乐谱" : "自动编曲";
     $("#clearLyrics").disabled = !lyrics.value;
     $("#useScore").disabled = !lastScore;
     $("#clearScore").disabled = !score.value;
-    action.disabled = !app.connected || app.managing || (ready && (!style.value.trim() || !lyrics.value.trim()));
+    action.disabled = !app.connected || app.managing || (ready && (!!issue || !style.value.trim() || !lyrics.value.trim()));
     action.querySelector("span").textContent = ready ? "生成歌曲" : pending ? "查看安装进度" : "前往模型库";
     action.querySelector("use").setAttribute("href", ready ? "#musicNote" : "#layers");
   }
@@ -38,13 +70,14 @@ export function createMusic(app) {
   function library(event) {
     event.preventDefault();
     location.hash = "library";
-    setTimeout(() => $("#songs .action").focus(), 0);
+    setTimeout(() => app.library.focus(missingModel()), 0);
   }
 
   function tick() {
     const {stage, done, total} = active.progress;
     const current = stages.indexOf(stage);
     Array.from(steps.children).forEach((step, i) => {
+      step.hidden = !active.voice && i >= 5;
       step.className = i < current ? "done" : i === current ? "current" : "";
     });
     const label = current < 0 ? "准备中" : steps.children[current].textContent + "中";
@@ -83,10 +116,11 @@ export function createMusic(app) {
   }
 
   async function generate(event) {
-    if (app.state.models.yue2.status !== "ready") return library(event);
+    if (app.state.models[missingModel()].status !== "ready") return library(event);
     $("#songError").textContent = "";
     try {
-      await sendSettings("music", {model: "yue2", style: style.value.trim(), lyrics: lyrics.value.trim(), abc: score.value.trim()});
+      await sendSettings("music", {model: "yue2", style: style.value.trim(), lyrics: lyrics.value.trim(),
+        abc: score.value.trim(), singer: singer.value || undefined, voiceModel: singer.value ? app.state.active : undefined});
       if (!active) notice.textContent = "已加入任务列表";
     } catch (error) {
       $("#songError").textContent = error instanceof TypeError ? "连接中断，请检查启动窗口。" : error.message;
@@ -107,7 +141,8 @@ export function createMusic(app) {
   };
   $("#clearScore").onclick = () => { score.value = ""; update(); };
   lyrics.oninput = style.oninput = score.oninput = update;
+  singer.onchange = update;
   action.onclick = generate;
   example();
-  return {update, sync, pause: () => track.audio.pause()};
+  return {update, updateVoices, sync, pause: () => track.audio.pause()};
 }

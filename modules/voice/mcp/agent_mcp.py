@@ -50,14 +50,14 @@ def audio_result(data, task_id=None):
     ])
 
 
-def call(action, scope="", text=None, scene=None, task_id=None, *, performance=None):
+def call(action, scope="", text=None, scene=None, task_id=None, *, performance=None, lyrics=None, style=None):
     timeout = 1 if action in ("heartbeat", "disconnect", "release") else 300 if text is not None else 10
     connection = http.client.HTTPConnection("127.0.0.1", PORT, timeout=timeout)
     try:
         body = json.dumps({"action": action, "text": text, "scene": scene, "supportsAuto": True,
                            "supportsResults": True, "supportsTaskFiles": True, "supportsPerformance": True,
-                           "task_id": task_id,
-                           "performance": performance,
+                           "supportsSinging": True, "task_id": task_id,
+                           "performance": performance, "lyrics": lyrics, "style": style,
                            "scope": scope, "sessions": len(leases)},
                           ensure_ascii=False).encode()
         connection.request("POST", "/api/mcp", body, {
@@ -75,7 +75,7 @@ def call(action, scope="", text=None, scene=None, task_id=None, *, performance=N
                 result.content.append(TextContent(type="text", text=PERFORMANCE_NOTICE))
             return result
         result = json.loads(data)
-        if action in ("auto", "reply", "file", "result"):
+        if action in ("auto", "reply", "file", "result", "sing"):
             message = result.get("message") or data.decode()
             return CallToolResult(content=[TextContent(type="text", text=message)], structured_content=result)
         return result
@@ -150,7 +150,7 @@ mcp = MCPServer("DSS 本地语音", log_level="WARNING", lifespan=lifespan, exte
 
 @mcp.tool()
 async def avatar_capabilities(ctx: Context) -> dict:
-    """查看连接、配置音色、模型、表演控制支持情况、回复方式、自动频率及本会话在途和最近的文件任务号。无需每轮查询。"""
+    """查看连接、音色、语音模型、演唱模型安装情况、表演控制、回复方式、自动频率及本会话文件任务号。无需每轮查询。"""
     return await asyncio.to_thread(call, "status", session(ctx))
 
 
@@ -174,14 +174,20 @@ async def avatar_voice_message(ctx: Context, text: str, performance: str | None 
 
 
 @mcp.tool(structured_output=False)
+async def avatar_sing(ctx: Context, lyrics: str, style: str) -> CallToolResult:
+    """仅在明确要求唱歌或生成歌曲时提交一次。歌词最多 2000 字，曲风最多 500 字。用宿主音色和模型朗读最多两行作参考，在线朗读可能扣积分。接收任务号后勿重发，仅允许返回文件时由本会话取件。"""
+    return await asyncio.to_thread(call, "sing", session(ctx), lyrics=lyrics, style=style)
+
+
+@mcp.tool(structured_output=False)
 async def avatar_voice_result(ctx: Context, task_id: str) -> CallToolResult:
-    """按任务号查看本会话的文件状态，完成时取回同一份 WAV。不会再次合成，请勿循环调用。"""
+    """按任务号取回本会话的语音或歌曲 WAV 和本机链接。不会再次合成，请勿循环调用。"""
     return await asyncio.to_thread(call, "result", session(ctx), task_id=task_id)
 
 
 @mcp.tool()
 async def avatar_stop(ctx: Context, task_id: str | None = None) -> dict:
-    """停止本会话语音，可指定任务号只停一项。未区分会话的宿主按连接停止。"""
+    """停止本会话语音或歌曲，可指定任务号只停一项。未区分会话的宿主按连接停止。"""
     return await asyncio.to_thread(call, "stop", session(ctx), task_id=task_id)
 
 

@@ -124,7 +124,8 @@ export function createAgent(app) {
         client.host === "Codex" && client.sessions == null ? " · 重连后可尝试共享" : "";
       row.querySelector("small").textContent = label + " · " + time + " 接入" + shared +
         (!client.supportsAuto ? " · 需重连以启用自动语音" :
-          client.supportsPerformance === false ? " · 重连后可传表演控制" : "");
+          client.supportsPerformance === false ? " · 重连后可传表演控制" :
+            client.supportsSinging === false ? " · 重连后可点歌" : "");
       const toggle = row.querySelector(".outline"), remove = row.querySelector(".destructive");
       toggle.textContent = client.disconnected ? "恢复" : "断开";
       for (const button of [toggle, remove]) button.setAttribute("aria-label", button.textContent + " " + client.host + " " + label);
@@ -161,7 +162,7 @@ export function createAgent(app) {
     if (cloud) {
       const item = app.state.online.bindings[agentVoice.value];
       $("#agentOnline span").textContent = [item?.name, app.cloud.summary(app.state.online),
-        "在线朗读按台词计费，发送台词和可选读法。"].filter(Boolean).join(" · ");
+        "在线朗读会发送台词和可选读法，按台词计费。点歌会发送最多两行歌词作参考。"].filter(Boolean).join(" · ");
     }
     host.disabled = model.disabled = !app.connected;
     agentVoice.disabled = !app.connected || !agentVoice.querySelector("option:not([disabled])");

@@ -1,6 +1,7 @@
 """Install only explicitly requested models, using the same manifest for manual imports."""
 import hashlib
 import http.client
+import importlib.util
 import ipaddress
 import json
 import os
@@ -19,9 +20,9 @@ from functools import lru_cache
 from pathlib import Path
 
 from ..config import CACHE, KITTEN_ENV, MODEL_ROOT, MODELS_DIR, MODULE, PORTABLE, PROJECT, SETTINGS, YUE_ENV
-from .catalog import (ARCHIVE, CATALOG, DECODER, DECODER_REV, DRAMA, DRAMA_ENV, DRAMA_FILES,
+from .catalog import (ARCHIVE, AUDIO_ARCHIVE, AUDIO_ENV, CATALOG, DECODER, DECODER_REV, DRAMA, DRAMA_ENV, DRAMA_FILES,
                       DRAMA_PARTS, DRAMA_PYTHON, KITTEN_WHEELS, LIBRARY, ONLINE, RELEASE, UV_WHEEL,
-                      YUE_REV, YUE_SOURCE, YUE_TORCH)
+                      SOULX_ENV, YUE_REV, YUE_SOURCE, YUE_TORCH)
 
 PROXY_FILE = SETTINGS / "download-proxy.txt"
 UV_EXE_HASH = "36d6a6f3f23f538a97159440df12708d52759a2725080fba6799436688edb17e"
@@ -137,6 +138,36 @@ def needs_yue_runtime():
     return False
 
 
+def needs_soulx_packages():
+    check_location(SOULX_ENV, PROJECT / ".runtime")
+    packages = ("scipy", "onnxruntime", "pyloudnorm")
+    if not SOULX_ENV.exists():
+        return any(importlib.util.find_spec(name) is None for name in packages)
+    for name in packages:
+        path = SOULX_ENV / name / "__init__.py"
+        check_location(path, SOULX_ENV)
+        if not path.is_file():
+            raise InstallError("角色演唱依赖不完整，请检查 .runtime/soulx-python。")
+    return False
+
+
+def audio_ready(folder=AUDIO_ENV):
+    check_location(folder, PROJECT / ".runtime")
+    if not folder.exists():
+        return False
+    # Verify the complete set of executables and Vulkan/CPU libraries used by this release.
+    manifest = hashlib.sha256()
+    for file in sorted(folder.iterdir()):
+        if file.suffix.lower() in (".exe", ".dll"):
+            check_location(file, folder)
+            stat = file.stat()
+            sha = digest(file, (stat.st_ino, stat.st_ctime_ns, stat.st_mtime_ns, stat.st_size))
+            manifest.update(f"{file.name}:{sha}".encode())
+    if manifest.hexdigest() != "1484a78e43a8c21a98555baf216b3b9e9d9ca3d15a8706f57aa655a5ef08592f":
+        raise InstallError("audio.cpp 运行库校验失败，请检查 .runtime 下的 " + AUDIO_ENV.name + "。")
+    return True
+
+
 def file_state(key):
     files = CATALOG[key].files
     missing = [f for f in files if not present(f)]
@@ -145,6 +176,8 @@ def file_state(key):
         missing.append(ARCHIVE)
         total += ARCHIVE.size
     if not missing:
+        if key == "soulx-singer" and (not audio_ready() or needs_soulx_packages()):
+            return {"status": "runtime", "runtimeOnly": True, "detail": "模型文件已齐，还需安装角色演唱运行库。"}
         if key == "yue2" and needs_yue_runtime():
             return {"status": "runtime", "runtimeOnly": True, "detail": "歌曲模型文件已齐，安装独立运行库后即可使用。"}
         if key == "drama3-w4a8":
@@ -335,14 +368,34 @@ def install_runtime(client, progress):
         raise InstallError("Breeze 运行库安装失败，请手动安装。")
 
 
+def install_audio(client, progress):
+    if not present(AUDIO_ARCHIVE, CACHE):
+        fetch(client, AUDIO_ARCHIVE, progress, CACHE)
+        publish(AUDIO_ARCHIVE)
+    with tempfile.TemporaryDirectory(dir=AUDIO_ENV.parent, prefix=".audio-") as temp:
+        stage = Path(temp) / "audio"
+        stage.mkdir()
+        with zipfile.ZipFile(AUDIO_ARCHIVE.path) as archive:
+            for entry in archive.namelist():
+                check_running()
+                name = Path(entry).name
+                if re.fullmatch(r"audiocpp_cli\.exe|[\w.-]+\.dll|LICENSE", name):
+                    with (stage / name).open("xb") as stream:
+                        stream.write(archive.read(entry))
+        audio_ready(stage)
+        check_running()
+        stage.rename(AUDIO_ENV)
+
+
 def needs_packages(key):
-    return (key == "kitten" and needs_kitten_runtime()) or (key == "yue2" and needs_yue_runtime())
+    return ((key == "kitten" and needs_kitten_runtime()) or (key == "yue2" and needs_yue_runtime())
+            or (key == "soulx-singer" and needs_soulx_packages()))
 
 
 def install_packages(key, client, proxy):
     music = key == "yue2"
-    name = "YuE2" if music else "Kitten"
-    target = YUE_ENV if music else KITTEN_ENV
+    name, target = {"yue2": ("YuE2", YUE_ENV), "kitten": ("Kitten", KITTEN_ENV),
+                    "soulx-singer": ("SoulX-Singer", SOULX_ENV)}[key]
 
     def note(message):
         with downloads:
@@ -358,6 +411,10 @@ def install_packages(key, client, proxy):
         requirements = MODULE / "engines/yue2-requirements.txt"
         wheels = [YUE_TORCH]
         assets = [UV_WHEEL, YUE_SOURCE, *wheels]
+    elif key == "soulx-singer":
+        requirements = MODULE / "engines/soulx-requirements.txt"
+        wheels = []
+        assets = [UV_WHEEL]
     else:
         requirements = PROJECT / "tools/kitten-requirements.txt"
         pins = set(requirements.read_text(encoding="ascii").splitlines())
@@ -454,7 +511,7 @@ def install(key):
         install_packages(key, client, proxy)
         with downloads:
             check_running()
-            if states[key].get("runtimeOnly"):
+            if states[key].get("runtimeOnly") and key != "soulx-singer":
                 scan(key)
                 return
     started = time.monotonic()
@@ -473,6 +530,11 @@ def install(key):
                            "done": completed + count, "total": total,
                            "speed": round(transferred / max(.01, time.monotonic() - started))}
 
+    if key == "soulx-singer" and not audio_ready():
+        total += AUDIO_ARCHIVE.size
+        progress(0)
+        install_audio(client, progress)
+        completed += AUDIO_ARCHIVE.size
     if key == "drama3-w4a8" and not drama_ready():
         total += sum(part.size for part in DRAMA_PARTS)
         progress(0)
@@ -504,6 +566,8 @@ def stop_transfer(key, cancel):
             dependencies = DRAMA_PARTS
         if key == "yue2":
             dependencies = [YUE_TORCH, YUE_SOURCE]
+        if key == "soulx-singer":
+            dependencies = [AUDIO_ARCHIVE]
         for asset in files + dependencies:
             part = partial_path(asset)
             check_location(part, CACHE if asset in dependencies else MODEL_ROOT)
