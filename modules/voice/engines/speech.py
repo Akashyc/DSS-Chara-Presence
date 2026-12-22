@@ -9,7 +9,7 @@ from contextlib import nullcontext
 from ..server import online, voices
 from ..server.catalog import MODELS, ONLINE
 from ..server.voices import InvalidInput
-from . import drama, kitten
+from . import drama, kitten, ming
 
 SAMPLE = "欢迎回来。窗边那本书，还翻在昨天那一页呢。"
 
@@ -121,6 +121,9 @@ def synthesize(data, emit=None, stop=None, *, want_wav=True):
         elif key == "drama3-w4a8":
             kitten.release()
             loading, elapsed = drama.generate(text, path, transcript, deliver, check)
+        elif key.startswith("ming-"):
+            release()
+            loading, elapsed = ming.generate(key, text, path, transcript, direction, deliver, check)
         else:
             release()
             from . import breeze

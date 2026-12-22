@@ -255,7 +255,7 @@
         <input id="performance" type="text" maxlength="120" autocomplete="off" spellcheck="false"
                aria-describedby="directionCount" placeholder="留空自然朗读，试试「声音放轻，句尾慢一点」" disabled>
         <span id="directionCount">0 / 120</span>
-        <span id="directionHint" role="status" hidden>当前模型按原方式朗读，Breeze 可选读法。</span>
+        <span id="directionHint" role="status" hidden>当前模型按原方式朗读，Breeze 和 Ming 可选读法。</span>
       </div>
       <div class="row compose-actions">
         <div class="model-picker">
@@ -266,7 +266,7 @@
           </div>
           <a href="#library" id="openLibrary">模型库</a>
         </div>
-        <label id="liveOption" title="Breeze 按音频块播放，Kitten 和 Drama 3 按句段播放"><input type="checkbox" id="stream" checked>边生成边播</label>
+        <label id="liveOption" title="Breeze 和 Ming 按音频块播放，Kitten 和 Drama 3 按句段播放"><input type="checkbox" id="stream" checked>边生成边播</label>
         <div class="tools"><span id="counter">0 / 120</span>
           <button id="clearBtn"><svg aria-hidden="true"><use href="#clear"/></svg>清空</button>
         </div>
@@ -358,8 +358,9 @@
     </div>
     <div class="edition"><h2>实验版</h2><p>Breeze 的 dd 版本适合短对白。连续朗读超过约 45 秒，声音可能逐渐发闷。</p></div>
     <div class="card shelf" id="experimental"></div>
-    <p class="foot">Breeze 使用 Vulkan 加速，便携包已含共享运行库。Kitten 的大小已含解码器，便携包首次安装 Kitten 还需联网下载专用依赖。<br>
+    <p class="foot">首次安装 Ming 需另下载约 38 MB 的共享运行库。便携包已含 Breeze 运行库，首次安装 Kitten 需联网下载专用依赖。<br>
       <a href="https://github.com/HoppouAI/Breeze-TTS-2.cpp#weights" target="_blank" rel="noreferrer">Breeze-TTS-2.cpp</a> ·
+      <a href="https://huggingface.co/audio-cpp/Ming-3.0-TTS-0.5B-GGUF" target="_blank" rel="noreferrer">Ming 3.0 TTS</a> ·
       <a href="https://github.com/KittenML/KittenTTS" target="_blank" rel="noreferrer">Powered by KittenML</a> ·
       <a href="https://huggingface.co/fishaudio/drama-3" target="_blank" rel="noreferrer">Built with Fish Audio</a> ·
       <a href="https://github.com/nkxx188/Drama3-Studio" target="_blank" rel="noreferrer">Drama 3 Studio</a>
@@ -586,17 +587,17 @@
   <p>在「语音室」选音色，切换模型会保留当前音色。点「克隆音色」，导入本人或获授权的录音，核对逐字稿后保存。模型会根据录音和逐字稿合成新台词，无需训练。每份音色单独保存在项目的 data/voices 文件夹下。</p>
   <h3>生成语音</h3>
   <p>选择示例或输入 1 至 120 字，点「生成语音」。每次试听和作曲都有独立编号，切回原音色可听最近一次结果。</p>
-  <p>使用本地或在线 Breeze 时，可在「表演控制」写一行读法，例如「带一点惊喜，第一句后停一下」。留空自然朗读。这一栏只用于手动试听，不会传给 Agent。</p>
+  <p>使用 Breeze 或 Ming 时，可在「表演控制」写一行读法，例如「带一点惊喜，第一句后停一下」。留空自然朗读。这一栏只用于手动试听，不会传给 Agent。</p>
   <p>Drama 3 W4A8 支持在台词中写入表演提示，例如「[sighs] 差一点就赶上了。」首次生成需要加载模型和编译算子，可能要等几分钟。切换到其他模型可释放显存。</p>
   <h3>下载慢怎么办</h3>
   <p>在模型库打开「下载代理」，留空测试当前线路，或填入其他 HTTP 代理地址对比。测速包含连接耗时，实际下载还会并行读取多个分段。</p>
   <h3>边生成边播</h3>
-  <p>Breeze 收到一小段音频后开播，Kitten 和 Drama 3 按句段播放。合成跟不上时会等下一段。首播是从点击生成到浏览器安排第一段播放的时间，包含载入和缓冲。可暂停、继续或停止。取消勾选后仍可等整段生成再手动播放。</p>
+  <p>Breeze 和 Ming 收到一小段音频后开播，Kitten 和 Drama 3 按句段播放。合成跟不上时会等下一段。首播是从点击生成到浏览器安排第一段播放的时间，包含载入和缓冲。可暂停、继续或停止。取消勾选后仍可等整段生成再手动播放。</p>
   <h3>让 Agent 开口</h3>
   <p>在「Agent 连接」复制 MCP 配置。选择宿主，分别保存音色、语音模型、回复方式和自动语音频率。未单独设置的宿主沿用通用设置。「跟随语音室」使用试听模型，指定模型只影响这个宿主。电脑每次只合成一条语音。</p>
   <p>保存后连接即可使用。顶部只切换所选宿主的回复方式。仅播放也会保存 WAV，Agent 只收到回执。选择返回文件后，Agent 可将同一份 WAV 发到会话里。排队较久时，原会话可凭任务号用 avatar_voice_result 取回。旧连接可能只收到本机文件链接，重连 MCP 后可直接接收音频。</p>
   <p>普通对话由 Agent 主动提交一句口语，语音室再按频率决定是否开口。支持共享的 Codex 按会话分别计次和停止，其他客户端按连接处理。明确要求朗读时直接发，要求安静时跳过。</p>
-  <p>使用 Breeze 时，Agent 可根据角色和上下文决定语气，优先遵从指定的读法。升级后请在宿主重连 MCP，以加载演唱等新工具。若 Agent 没有主动调用，可从「MCP 连接配置」选择「自动语音规则」，复制给 Agent。</p>
+  <p>使用 Breeze 或 Ming 时，Agent 可根据角色和上下文决定语气，优先遵从指定的读法。升级后请在宿主重连 MCP，以加载演唱等新工具。若 Agent 没有主动调用，可从「MCP 连接配置」选择「自动语音规则」，复制给 Agent。</p>
   <h3>任务与退出</h3>
   <p>点播放器右侧「任务」可查看进度、取消排队或停止一项。点「固定」可在页面中展开。语音依次播放，暂停时仍可生成后续语音。浏览器阻止自动播放时，点「点击开始播放」。</p>
   <p>所有完成的语音、手动试听、歌曲和对应的 ABC 乐谱都保存在 data/outputs/。在「本次记录」可重听语音和歌曲，或下载一份副本。</p>
@@ -608,7 +609,7 @@
   <p>点顶部的扬声器调节语音总音量、单个音色和音乐，0% 为静音。音色音量叠加在语音总音量上，切换模型时保留。设置由当前浏览器记住。恢复默认只重置面板中显示的设置。</p>
   <p>自动均衡会平缓调整过轻或过响的语音。关闭均衡仍保留峰值保护。拖动波形可定位。保存、下载或返回给 Agent 的 WAV 均保持原始音量。</p>
   <h3>怎么看耗时</h3>
-  <p>载入是准备模型的时间。合成耗时包含参考音处理，实时率越低，生成同样时长的语音就越快。Breeze 在每段合成后释放模型，Kitten 和 Drama 3 在切换前复用。</p>
+  <p>载入是准备模型的时间。合成耗时包含参考音处理，实时率越低，生成同样时长的语音就越快。Breeze 和 Ming 在每段合成后释放模型，Kitten 和 Drama 3 在切换前复用。</p>
   <h3>怎么看资源占用</h3>
   <p>「Agent 连接」显示整机 CPU、物理内存、NVIDIA 显卡和显存的使用情况，底部单列试听服务的 CPU 和驻留内存。Breeze 用 CPU 处理文字，优先用显卡生成声音。Kitten 使用 CPU。</p>
 </dialog>

@@ -20,7 +20,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from ..config import CACHE, KITTEN_ENV, MODEL_ROOT, MODELS_DIR, MODULE, PORTABLE, PROJECT, SETTINGS, YUE_ENV
-from .catalog import (ARCHIVE, AUDIO_ARCHIVE, AUDIO_ENV, CATALOG, DECODER, DECODER_REV, DRAMA, DRAMA_ENV, DRAMA_FILES,
+from .catalog import (ARCHIVE, CATALOG, DECODER, DECODER_REV, DRAMA, DRAMA_ENV, DRAMA_FILES,
                       DRAMA_PARTS, DRAMA_PYTHON, KITTEN_WHEELS, LIBRARY, ONLINE, RELEASE, UV_WHEEL,
                       SOULX_ENV, YUE_REV, YUE_SOURCE, YUE_TORCH)
 
@@ -151,7 +151,8 @@ def needs_soulx_packages():
     return False
 
 
-def audio_ready(folder=AUDIO_ENV):
+def audio_ready(runtime, folder=None):
+    folder = folder or runtime.folder
     check_location(folder, PROJECT / ".runtime")
     if not folder.exists():
         return False
@@ -163,8 +164,8 @@ def audio_ready(folder=AUDIO_ENV):
             stat = file.stat()
             sha = digest(file, (stat.st_ino, stat.st_ctime_ns, stat.st_mtime_ns, stat.st_size))
             manifest.update(f"{file.name}:{sha}".encode())
-    if manifest.hexdigest() != "1484a78e43a8c21a98555baf216b3b9e9d9ca3d15a8706f57aa655a5ef08592f":
-        raise InstallError("audio.cpp 运行库校验失败，请检查 .runtime 下的 " + AUDIO_ENV.name + "。")
+    if manifest.hexdigest() != runtime.manifest:
+        raise InstallError("audio.cpp 运行库校验失败，请检查 .runtime 下的 " + runtime.folder.name + "。")
     return True
 
 
@@ -176,8 +177,9 @@ def file_state(key):
         missing.append(ARCHIVE)
         total += ARCHIVE.size
     if not missing:
-        if key == "soulx-singer" and (not audio_ready() or needs_soulx_packages()):
-            return {"status": "runtime", "runtimeOnly": True, "detail": "模型文件已齐，还需安装角色演唱运行库。"}
+        runtime = CATALOG[key].audio_runtime
+        if runtime and (not audio_ready(runtime) or needs_packages(key)):
+            return {"status": "runtime", "runtimeOnly": True, "detail": f"模型文件已齐，还需安装 {CATALOG[key].name} 运行库。"}
         if key == "yue2" and needs_yue_runtime():
             return {"status": "runtime", "runtimeOnly": True, "detail": "歌曲模型文件已齐，安装独立运行库后即可使用。"}
         if key == "drama3-w4a8":
@@ -368,23 +370,24 @@ def install_runtime(client, progress):
         raise InstallError("Breeze 运行库安装失败，请手动安装。")
 
 
-def install_audio(client, progress):
-    if not present(AUDIO_ARCHIVE, CACHE):
-        fetch(client, AUDIO_ARCHIVE, progress, CACHE)
-        publish(AUDIO_ARCHIVE)
-    with tempfile.TemporaryDirectory(dir=AUDIO_ENV.parent, prefix=".audio-") as temp:
+def install_audio(runtime, client, progress):
+    asset = runtime.archive
+    if not present(asset, CACHE):
+        fetch(client, asset, progress, CACHE)
+        publish(asset)
+    with tempfile.TemporaryDirectory(dir=runtime.folder.parent, prefix=".audio-") as temp:
         stage = Path(temp) / "audio"
         stage.mkdir()
-        with zipfile.ZipFile(AUDIO_ARCHIVE.path) as archive:
+        with zipfile.ZipFile(asset.path) as archive:
             for entry in archive.namelist():
                 check_running()
                 name = Path(entry).name
                 if re.fullmatch(r"audiocpp_cli\.exe|[\w.-]+\.dll|LICENSE", name):
                     with (stage / name).open("xb") as stream:
                         stream.write(archive.read(entry))
-        audio_ready(stage)
+        audio_ready(runtime, stage)
         check_running()
-        stage.rename(AUDIO_ENV)
+        stage.rename(runtime.folder)
 
 
 def needs_packages(key):
@@ -530,11 +533,12 @@ def install(key):
                            "done": completed + count, "total": total,
                            "speed": round(transferred / max(.01, time.monotonic() - started))}
 
-    if key == "soulx-singer" and not audio_ready():
-        total += AUDIO_ARCHIVE.size
+    runtime = CATALOG[key].audio_runtime
+    if runtime and not audio_ready(runtime):
+        total += runtime.archive.size
         progress(0)
-        install_audio(client, progress)
-        completed += AUDIO_ARCHIVE.size
+        install_audio(runtime, client, progress)
+        completed += runtime.archive.size
     if key == "drama3-w4a8" and not drama_ready():
         total += sum(part.size for part in DRAMA_PARTS)
         progress(0)
@@ -566,8 +570,10 @@ def stop_transfer(key, cancel):
             dependencies = DRAMA_PARTS
         if key == "yue2":
             dependencies = [YUE_TORCH, YUE_SOURCE]
-        if key == "soulx-singer":
-            dependencies = [AUDIO_ARCHIVE]
+        runtime = CATALOG[key].audio_runtime
+        if runtime and not any(other != key and CATALOG[other].audio_runtime == runtime
+                               and state["status"] in installing for other, state in states.items()):
+            dependencies = [runtime.archive]
         for asset in files + dependencies:
             part = partial_path(asset)
             check_location(part, CACHE if asset in dependencies else MODEL_ROOT)

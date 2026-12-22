@@ -142,12 +142,27 @@ KITTEN_FILES.append(Asset(
     f"https://huggingface.co/ResembleAI/chatterbox-turbo/resolve/{DECODER_REV}/s3gen_meanflow.safetensors"))
 
 
+class AudioRuntime(NamedTuple):
+    folder: Path
+    archive: Asset
+    manifest: str
+
+
 SOULX_ENV = PROJECT / ".runtime/soulx-python"
 AUDIO_ENV = PROJECT / ".runtime/audio-cpp-v0.9.9"
 AUDIO_ARCHIVE = Asset(CACHE / "audio-v0.9.9-bin-windows-x64-vulkan-portable.zip", 59411087,
                       "99e8a05111441e504b9c3df7a4f8c4a3d79abc3fd2c4ea14e50d09e11718295f",
                       "https://github.com/0xShug0/audio.cpp/releases/download/v0.9.9/"
                       "audio-v0.9.9-bin-windows-x64-vulkan-portable.zip")
+SINGER_RUNTIME = AudioRuntime(AUDIO_ENV, AUDIO_ARCHIVE,
+                              "1484a78e43a8c21a98555baf216b3b9e9d9ca3d15a8706f57aa655a5ef08592f")
+MING_RUNTIME = AudioRuntime(
+    PROJECT / ".runtime/audio-cpp-lib-v0.9.9",
+    Asset(CACHE / "audio-v0.9.9-lib-windows-x64-vulkan-portable.zip", 37539093,
+          "dc7f26aae76fb0bb75e70c136e607ad21b472e71d5abb80aa5266b2ce05d8935",
+          "https://github.com/0xShug0/audio.cpp/releases/download/v0.9.9/"
+          "audio-v0.9.9-lib-windows-x64-vulkan-portable.zip"),
+    "432c1f65f1e972e3245c870dd407008e94b09c44102fc0a1c4fcd06d4dac2ec3")
 SOULX_MODEL = Asset(MUSIC_DIR / "SoulX-Singer/soulx-singer-svc-q8_0.gguf", 1593903776,
                     "1ed47055d338ddaadd7951fd8e19057fb9c367725c91e21b1b3761515db39bbb",
                     "https://huggingface.co/audio-cpp/SoulX-Singer-GGUF/resolve/"
@@ -167,6 +182,7 @@ class Model(NamedTuple):
     music: bool = False
     gpu_gib: float = 0
     performance: bool = False
+    audio_runtime: AudioRuntime | None = None
 
 
 def breeze(variant, size, sha, free_vram, advice):
@@ -174,6 +190,18 @@ def breeze(variant, size, sha, free_vram, advice):
     return Model("Breeze " + variant, advice, f"8 线程 CPU · 16 GB 内存 · 空闲显存 {free_vram} GB",
                  [Asset(FOLDER / name, size, sha, BREEZE_URL + name)], "-dd" in variant,
                  gpu_gib=free_vram, performance=True)
+
+
+def ming(variant, size, sha, free_vram, advice):
+    url = "https://huggingface.co/audio-cpp/Ming-3.0-TTS-0.5B-GGUF/resolve/2eb8d37c7f10672e69c8aa33091baa04c461b66c/"
+    folder = MODELS_DIR / "ming-3.0-tts-0.5b" / variant.lower()
+    name = f"ming-3.0-tts-0.5b-{variant.lower()}.gguf"
+    files = [Asset(folder / name, size, sha, url + name),
+             Asset(folder / "LICENSE", 1068, "3a55f3df052c2a5f943704ef18aa499afe376fe92893828c5de4602e6dabb396",
+                   url + "LICENSE")]
+    return Model("Ming 3.0 · 0.5B " + variant, advice,
+                 f"Windows x64 · Vulkan 显卡 · 建议空闲显存 {free_vram} GB", files,
+                 gpu_gib=free_vram, performance=True, audio_runtime=MING_RUNTIME)
 
 
 # Free VRAM includes headroom over the upstream weight estimates. These are not hard limits.
@@ -186,13 +214,18 @@ CATALOG = {
     "yue2": Model("YuE2 · 3B", "在音乐室用歌词和曲风生成歌曲。首次另下载约 2.94 GB 运行库，建议预留 22 GB 磁盘空间。",
                   "Windows x64 · 建议 32 GB 内存 · NVIDIA RTX 30 系或更新，8 GB 显存起", YUE_FILES, music=True, gpu_gib=8),
     "soulx-singer": Model("SoulX-Singer · Q8", "角色演唱。配合 YuE2 和当前语音模型使用，含 Kim Vocal 2 人声分离。",
-                          "Windows x64 · Vulkan 显卡 · 另需 YuE2", [SOULX_MODEL, VOCAL_MODEL], music=True),
+                          "Windows x64 · Vulkan 显卡 · 另需 YuE2", [SOULX_MODEL, VOCAL_MODEL], music=True,
+                          audio_runtime=SINGER_RUNTIME),
+    "ming-q8": ming("Q8_0", 1742280896, "fcf2aa25e8e9cf2065a936e506581735c64d6255fb7869f09fbb61a2dde09aa1",
+                    3, "轻量版，支持本机音色克隆。部分音色可能带有电流声。"),
+    "ming-bf16": ming("BF16", 2998284288, "43f108a4e6bb54af13071d0cb345a094e0b011b3b8318d8fb2c61753733f5312",
+                      4, "原始精度版，适合对比同一音色的语气和音质。"),
     "breeze-q8": breeze("Q8_0", 3568844480, "a02bcc4b69b0601032727f8040c4942149b1b73aa0f69022fe5aaa6a8f0ef879",
                         5, "日常对白首选，兼顾音质和速度。"),
     "breeze-q6": breeze("Q6_K", 3069969664, "0eb51de6cbccd54b1c408198797254ac46b3cbd55ca1174c630eaac6d01064d3",
                         4, "适合同时运行桌面角色，给渲染留出显存。"),
     "breeze-q4": breeze("Q4_K", 2538909376, "483418fbbb438f5f1c08dbe2b017e42db0f1d126765cd3f772d8622a30a4915c",
-                        3.5, "常规版中体积最小，适合显存紧张时使用。"),
+                        3.5, "Breeze 常规版中体积最小，适合显存紧张时使用。"),
     "breeze-f16": breeze("F16", 6279630784, "db740cd464d75f2635a891586f083c5b466fd63542bebd957fe7890324b04c35",
                          8, "高精度音质参照，适合细听音色和气息。"),
     "kitten": Model("KittenTTS 2", "适合没有独显或希望把显卡留给其他程序的电脑。",

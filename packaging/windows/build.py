@@ -18,7 +18,8 @@ DIST = PROJECT / "dist"
 NAME = "DSS-Voice-Windows-x64"
 APP_FILES = (
     "config.py", "requirements.txt", "mcp/agent_mcp.py",
-    "engines/breeze.py", "engines/breeze_blue.py", "engines/drama.py", "engines/kitten.py", "engines/speech.py",
+    "engines/breeze.py", "engines/breeze_blue.py", "engines/drama.py", "engines/kitten.py", "engines/ming.py",
+    "engines/speech.py",
     "engines/music.py", "engines/yue2-requirements.txt", "engines/singing.py", "engines/soulx-requirements.txt",
     "server/agent_audio.py", "server/app.py", "server/catalog.py", "server/prepare.py", "server/voices.py",
     "server/resources.py", "server/tasks.py", "server/session.py", "server/online.py",

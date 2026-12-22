@@ -199,7 +199,7 @@ export function createAgent(app) {
   function showAgentConfig() {
     if ($("#clientFormat").value === "rule") {
       $("#agentConfig").textContent = autoRule;
-      $("#connectHelp").textContent = "Breeze 支持 Agent 按语境选择读法。升级后请在宿主重连 MCP，必要时把规则发到当前对话。";
+      $("#connectHelp").textContent = "Breeze 和 Ming 支持 Agent 按语境选择读法。升级后请在宿主重连 MCP，必要时把规则发到当前对话。";
       $("#copyAgent span").textContent = "复制规则";
       return;
     }

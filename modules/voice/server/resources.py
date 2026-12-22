@@ -7,7 +7,7 @@ from typing import NamedTuple
 import psutil
 import pynvml as nv
 
-from ..engines import drama, kitten, music
+from ..engines import drama, kitten, ming, music
 from .catalog import CATALOG
 
 GiB = 2**30
@@ -39,7 +39,7 @@ def usage():
     # Each HTTP request has its own thread. Sample both CPU counters over the same interval.
     processes = [psutil.Process()]
     pids = {kitten.pid}
-    for process in (drama.worker, music.worker):
+    for process in (drama.worker, ming.worker, music.worker):
         if process and process.poll() is None:
             pids.add(process.pid)
     for pid in pids - {None}:
@@ -98,16 +98,23 @@ def capacity():
 
 
 def resident(job):
-    """Breeze uses Vulkan in this process. CUDA models each have a dedicated worker."""
-    if job.song or job.model == "drama3-w4a8":
-        worker = music.worker if job.song else drama.worker
+    """Breeze uses Vulkan in this process. Ming and CUDA models have dedicated workers."""
+    engine = None
+    if job.song:
+        engine = music
+    elif job.model == "drama3-w4a8":
+        engine = drama
+    elif job.model.startswith("ming-"):
+        engine = ming
+    if engine:
+        worker = engine.worker
         if not worker or worker.poll() is not None:
             return 0, 0
         pid = worker.pid
-        processes = nv.nvmlDeviceGetComputeRunningProcesses
     else:
         pid = os.getpid()
-        processes = nv.nvmlDeviceGetGraphicsRunningProcesses
+    processes = (nv.nvmlDeviceGetComputeRunningProcesses if engine in (music, drama)
+                 else nv.nvmlDeviceGetGraphicsRunningProcesses)
     try:
         ram = psutil.Process(pid).memory_info().rss
     except psutil.Error:
