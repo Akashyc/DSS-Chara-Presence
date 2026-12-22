@@ -1,0 +1,164 @@
+import io
+import json
+import tempfile
+import threading
+import unittest
+import wave
+from email.message import Message
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+from modules.voice import config
+from modules.voice.engines import breeze_blue
+from modules.voice.server import agent_audio, online, tasks, voices
+
+MODEL = "breeze-tts-2"
+MULTI = "breeze-tts-2-multilingual"
+PCM = b"\xff\x7f\x00\x80\x10\x00" * 8000
+
+
+class Platform:
+    """Exercise the actual request writer and audio reader without Windows credentials or network."""
+    def __init__(self):
+        self.balance = 30
+        self.remaining = None
+        self.identity = "key_fixture"
+        self.status = 200
+        self.calls = []
+        self.read = None
+        self.socket = MagicMock()
+
+    def connect(self, host, timeout):
+        assert host == "api.breeze.blue"
+        conn = MagicMock(sock=self.socket)
+        conn.getresponse.side_effect = lambda: self.response(*conn.request.call_args.args)
+        return conn
+
+    def response(self, method, url, body, headers):
+        assert headers["xi-api-key"] == "fixture-only"
+        self.calls.append((method, url, json.loads(body) if body else None))
+        reply = MagicMock()
+        reply.__enter__.return_value = reply
+        reply.headers = Message()
+        reply.status = 200
+        if method == "POST":
+            reply.status = self.status
+            reply.headers["Content-Type"] = "audio/pcm"
+            reply.getheader.return_value = "15"
+            reply.length = 0
+            reply.read1.side_effect = self.read or [PCM[:1], PCM[1:119], PCM[119:], b""]
+        else:
+            row = {"voice_id": "default-1", "name": "清风", "language_code": "zh"}
+            data = {
+                "/v1/api-keys/current": {"api_key": {"id": self.identity, "status": "active",
+                                                     "credit_remaining": self.remaining}},
+                "/v1/balance": {"balance": self.balance},
+                "/v1/entitlements": {"commercial_use_allowed": False},
+                "/v1/models": [{"model_id": key, "languages": [{"language_id": lang} for lang in languages]}
+                               for key, languages in [(MODEL, ["zh", "en"]), (MULTI, ["zh", "en", "ja"])]],
+                "/v1/usage": {"summary": {"total_cost": 5.4}},
+                "/v1/voices": {"voices": [row], "has_more": False},
+            }
+            reply.read.return_value = json.dumps(data[url.split("?")[0]]).encode()
+        return reply
+
+    @property
+    def sent(self):
+        return [pair[1:] for pair in self.calls if pair[0] == "POST"]
+
+
+class OnlineTest(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.enterContext(patch.object(config, "OUTPUT", root / "outputs"))
+        self.platform = Platform()
+        self.enterContext(patch.object(breeze_blue.http.client, "HTTPSConnection", self.platform.connect))
+        self.key = self.enterContext(patch.object(breeze_blue, "credential", return_value="fixture-only"))
+        self.account = online.Account(root / "connection.json")
+        self.enterContext(patch.object(online, "account", self.account))
+        self.queue = tasks.TaskQueue()
+        self.addCleanup(self.queue.close)
+        self.request = {"voice": "demo", "model": MODEL, "text": "你好！", "performance": "轻声"}
+
+    def enable(self):
+        self.account.configure("test", {})
+        self.account.configure("enable", {})
+        self.assertEqual(self.account.snapshot()["error"], "")
+        self.account.configure("bind", {"role": "demo", "model": MODEL, "voice": "default-1", "language": "zh"})
+
+    def run_job(self):
+        job = self.queue.submit(tasks.Job(self.request, "preview"))
+        self.assertTrue(job.done.wait(3))
+        return job
+
+    def test_offline_and_one_stream_for_play_and_file(self):
+        self.account.start()
+        self.key.assert_not_called()
+        with self.assertRaises(voices.InvalidInput):
+            tasks.Job(self.request, "preview")
+        self.enable()
+        self.assertFalse(self.platform.sent)
+        self.assertNotIn("fixture-only", self.account.path.read_text("utf-8") + str(self.account.snapshot()))
+        self.assertEqual(online.estimate("欢迎回来。窗边那本书，还翻在昨天那一页呢。"), 3.9)
+        agent = agent_audio.AgentAudio(tasks=self.queue)
+        agent.connection("a", True)
+        with patch.object(voices, "reference", side_effect=AssertionError):
+            agent.settings({"voice": "demo", "model": None, "replyMode": "both"}, MODEL)
+            agent.settings({"autoReply": {"mode": "off", "value": 0}}, MODEL)
+            self.assertIsNone(agent.begin("a", "auto", MODEL, "你好！", "answer"))
+            job = agent.begin("a", "reply", MODEL, "你好！", performance="轻声")
+        self.assertTrue(job.done.wait(3))
+        self.assertEqual(job.error, "")
+        self.assertEqual(job.pcm, PCM)
+        with wave.open(io.BytesIO(job.path.read_bytes())) as wav:
+            self.assertEqual(wav.readframes(wav.getnframes()), PCM)
+        self.assertEqual(self.platform.sent, [("/v1/text-to-speech/default-1/stream?output_format=pcm",
+                                             {"model_id": MODEL, "language_code": "zh", "text": "你好！",
+                                              "instructions": "轻声", "voice_settings": {
+                                                  "use_speaker_boost": True, "guidance_scale": 1.0}})])
+        self.account.configure("disable", {})
+        self.assertFalse(self.account.snapshot()["connected"])
+
+    def test_platform_credit_language_and_account_mismatch(self):
+        self.enable()
+        self.platform.balance = .4
+        self.assertIn("账户可用积分不足", self.run_job().error)
+        self.platform.balance, self.platform.remaining = 30, 0
+        self.assertIn("密钥剩余额度不足", self.run_job().error)
+        self.account.configure("bind", {"role": "demo", "model": MULTI, "voice": "default-1", "language": "ja"})
+        with self.assertRaises(voices.InvalidInput):
+            tasks.Job(self.request, "preview")
+        self.request["model"] = MULTI
+        self.platform.remaining, self.platform.identity = None, "key_other"
+        self.assertIn("凭据已更换", self.run_job().error)
+        self.assertFalse(self.platform.sent)
+        self.assertFalse(self.account.snapshot()["connected"])
+        self.account.configure("test", {})
+        self.account.configure("enable", {})
+        self.assertEqual(self.account.snapshot()["bindings"], {})
+
+    def test_stop_and_rate_limit_do_not_resend(self):
+        self.enable()
+        started, interrupted = threading.Event(), threading.Event()
+        self.platform.socket.shutdown.side_effect = lambda _: interrupted.set()
+
+        def blocked(_):
+            started.set()
+            interrupted.wait(3)
+            raise OSError
+
+        self.platform.read = blocked
+        job = self.queue.submit(tasks.Job(self.request, "speak"))
+        self.assertTrue(started.wait(3))
+        self.queue.cancel(job.id)
+        self.assertTrue(job.done.wait(2))
+        self.assertTrue(interrupted.is_set())
+        self.assertEqual(job.state, "stopped")
+        self.platform.read = [b"\x10\x01\x01", b""]
+        self.assertIn("不完整", self.run_job().error)
+        self.platform.status = 429
+        self.assertIn("15 秒", self.run_job().error)
+        with self.assertRaises(breeze_blue.Limited):
+            tasks.Job(self.request, "preview")
+        self.assertEqual(len(self.platform.sent), 3)
+        self.assertFalse(config.OUTPUT.exists())

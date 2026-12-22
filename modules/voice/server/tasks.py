@@ -8,8 +8,8 @@ from pathlib import Path
 
 from .. import config
 from ..engines import drama, music, speech
-from . import prepare, resources
-from .catalog import CATALOG
+from . import online, prepare, resources
+from .catalog import CATALOG, ONLINE
 from .voices import InvalidInput
 
 
@@ -46,6 +46,8 @@ class Job:
         self.data = self.data.copy()
         self.model = self.data["model"]
         self.voice = self.data.get("voice")
+        if self.model in ONLINE:
+            self.data["binding"] = online.account.binding(self.model, self.voice)
         self.notice = ""
         if (self.data.get("performance") or "").strip() and not CATALOG[self.model].performance:
             self.notice = config.PERFORMANCE_NOTICE
@@ -201,6 +203,8 @@ class TaskQueue:
                 job.error = error
                 if job in self.running.values():
                     job.state = "stopping"
+                    if job.model in ONLINE:
+                        online.account.interrupt(job.stop)
                 else:
                     job.state = "failed" if error else "stopped"
                     job.data.clear()
@@ -306,7 +310,7 @@ class TaskQueue:
                         self.budget.block(job.model, job.peer)
             else:
                 job.error = f"生成中断（{type(error).__name__}），请检查本机模型和运行环境。"
-            if not job.song:
+            if not job.song and job.model not in ONLINE:
                 speech.release()
         finally:
             with self.changed:

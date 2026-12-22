@@ -19,6 +19,15 @@ KITTEN_ENV = PROJECT / ".runtime/kitten"
 YUE_ENV = PROJECT / ".runtime/yue2-1116bea-cu128"
 
 
+def save_settings(path, values):
+    if path:
+        temp = path.with_suffix(".new")
+        if path.resolve() != path or temp.resolve() != temp:
+            raise OSError("请使用项目内的设置文件。")
+        temp.write_text(json.dumps(values, ensure_ascii=False, indent=2), encoding="utf-8")
+        temp.replace(path)
+
+
 def task_file(task_id):
     if not isinstance(task_id, str) or not re.fullmatch("[0-9a-f]{32}", task_id):
         raise ValueError("语音任务编号无效。")

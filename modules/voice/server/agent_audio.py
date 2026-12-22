@@ -6,9 +6,10 @@ import threading
 import time
 from dataclasses import dataclass, field
 
+from ..config import save_settings
 from ..engines import speech
-from . import voices
-from .catalog import MODELS
+from . import online, voices
+from .catalog import MODELS, ONLINE
 from .tasks import Job, TaskQueue
 
 FREQUENCIES = {"off": (0, 0), "interval": (1, 100), "probability": (0, 100), "content": (1, 3)}
@@ -38,15 +39,6 @@ def validate_profile(profile):
     low, high = FREQUENCIES[kind]
     if type(value) is not int or not low <= value <= high:
         raise voices.InvalidInput(f"请输入 {low} 到 {high} 之间的整数。")
-
-
-def save_settings(path, values):
-    if path:
-        temp = path.with_suffix(".new")
-        if path.resolve() != path or temp.resolve() != temp:
-            raise OSError("请使用项目内的 MCP 设置文件。")
-        temp.write_text(json.dumps(values, ensure_ascii=False, indent=2), encoding="utf-8")
-        temp.replace(path)
 
 
 @dataclass
@@ -152,7 +144,7 @@ class AgentAudio:
     def _profile(self, host):
         return self.profiles.get(host, self.profiles["*"])
 
-    def settings(self, data):
+    def settings(self, data, active=None):
         with self.lock:
             if not data:
                 return
@@ -162,7 +154,11 @@ class AgentAudio:
             old = self._profile(host)
             profile = {key: data.get(key, old[key]) for key in DEFAULTS}
             validate_profile(profile)
-            voices.reference(profile["voice"])
+            model = profile["model"] or active
+            if model in ONLINE:
+                online.account.binding(model, profile["voice"])
+            else:
+                voices.reference(profile["voice"])
             if self.profiles.get(host) != profile:
                 updated = {**self.profiles, host: profile}
                 save_settings(self.profiles_path, updated)

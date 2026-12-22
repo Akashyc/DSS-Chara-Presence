@@ -150,12 +150,18 @@ export function createLibrary(app) {
       }
     }
     $("#installed").textContent = "已安装 " + installedCount + " / " + rows.size + (pending ? " · " + pending + " 个任务" : "");
+    app.cloud.render();
+    for (const [key, model] of Object.entries(app.catalog)) {
+      if (model.online && app.state.models[key].status === "ready") ready.push(key);
+    }
     $("#scan").disabled = $("#manualScan").disabled = blocked;
-    const signature = ready.join(",") + (app.state.active ? "" : ",none");
+    const missing = app.state.active && !ready.includes(app.state.active) ? app.state.active : "";
+    const signature = ready.join(",") + (app.state.active ? "," + missing : ",none");
     if (picker.dataset.options !== signature) {
       picker.dataset.options = signature;
       picker.replaceChildren();
-      if (!app.state.active) picker.add(new Option(ready.length ? "选择模型" : "尚未安装模型", ""));
+      if (!app.state.active) picker.add(new Option(ready.length ? "选择模型" : "暂无可用模型", ""));
+      if (missing) picker.add(new Option(app.catalog[missing].name + "（不可用）", missing));
       for (const key of ready) picker.add(new Option(app.catalog[key].name, key));
     }
     picker.value = app.state.active || "";
@@ -177,7 +183,7 @@ export function createLibrary(app) {
       const result = await response.json();
       app.applyState(result);
       if (action === "rescan") {
-        message.textContent = "扫描完成，已安装 " + Object.values(result.models).filter(m => m.status === "ready").length + " 个模型。";
+        message.textContent = "扫描完成，已安装 " + [...rows.keys()].filter(k => result.models[k].status === "ready").length + " 个模型。";
       } else if (action === "select") {
         message.textContent = "当前使用 " + app.catalog[key].name + "。";
       } else {
@@ -268,9 +274,9 @@ export function createLibrary(app) {
 
   function load() {
     const bySize = Object.entries(app.catalog).sort(([, a], [, b]) => a.size - b.size);
-    for (const [key, model] of bySize) makeRow(key, model);
+    for (const [key, model] of bySize) if (!model.online) makeRow(key, model);
     $("#proxy").disabled = false;
   }
 
-  return {load, onState, render: renderLibrary};
+  return {load, onState, render: renderLibrary, select: key => manage("select", key)};
 }

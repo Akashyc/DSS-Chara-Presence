@@ -116,6 +116,7 @@
           <label>语音模型<select id="profileModel" disabled></select></label>
         </div>
         <p id="profileIssue" role="alert" hidden></p>
+        <p id="agentOnline" hidden><span></span> <a href="#studio">管理在线音色</a></p>
         <fieldset id="replyModes">
           <legend>回复方式</legend>
           <label><input type="radio" name="replyMode" value="speak" checked>在本页播放<small>边生成边播，可暂停</small></label>
@@ -142,7 +143,7 @@
           <p id="autoReconnect" role="status" hidden></p>
         </div>
         <p>设置按宿主保存，MCP 连接后即可使用。关闭本页将退出语音室。</p>
-        <p id="noVoices" hidden>请先到<a href="#studio">语音室</a>克隆音色。</p>
+        <p id="noVoices" hidden>请到<a href="#studio">语音室</a>克隆本地音色，或在<a href="#library">模型库</a>连接 Breeze 在线。</p>
         <div class="confirm-actions">
           <span role="status" id="profileStatus"></span>
           <button type="button" id="saveProfile" disabled class="primary">保存设置</button>
@@ -198,9 +199,14 @@
         </div>
         <span id="reference"></span>
         <button id="clone" class="outline" disabled><svg aria-hidden="true"><use href="#plus"/></svg>克隆音色</button>
+        <button id="bindOnline" class="outline" hidden>绑定音色</button>
       </div>
     </div>
     <p id="problem" role="alert" hidden></p>
+    <div id="onlinePreview" hidden>
+      <span id="voiceSource"></span>
+      <span id="voiceCost" role="status"></span>
+    </div>
     <section class="composer" aria-label="试听台词">
       <canvas id="ribbon" aria-hidden="true"></canvas>
       <div class="row">
@@ -241,7 +247,7 @@
         <span id="notice" role="status"></span>
       </div>
       <div id="tracks"></div>
-      <p id="empty" hidden>选择已安装的模型，或到<a href="#library">模型库</a>下载一个模型，即可试听。</p>
+      <p id="empty" hidden>请到<a href="#library">模型库</a>选择本地模型或连接 Breeze 在线，即可试听。</p>
     </section>
     <p class="foot">实时率 = 合成耗时 ÷ 音频时长。小于 1 时，合成速度快于播放速度。</p>
   </section>
@@ -294,6 +300,16 @@
     </div>
     <p class="hint">可安装多个模型，切换只影响新任务。下方为单路合成的建议配置，显存按可用余量估算。</p>
     <p id="libraryStatus" role="status"></p>
+    <section id="breezePanel" class="card" aria-labelledby="breezeTitle">
+      <div class="row">
+        <div>
+          <h2 id="breezeTitle">Breeze 在线 <span id="cloudStatus" role="status">未启用</span></h2>
+          <p id="cloudSummary" class="hint">使用 Breeze 账户积分，无需下载模型或导入录音。</p>
+        </div>
+        <button id="cloudSettings" class="outline" aria-haspopup="dialog" disabled>连接设置</button>
+      </div>
+      <div id="cloudModels" hidden></div>
+    </section>
     <div class="edition"><h2>常规版</h2></div>
     <div class="card shelf" id="standard"></div>
     <div id="musicModels" hidden>
@@ -429,9 +445,59 @@
   <div id="folders"></div>
   <button class="outline" id="manualScan"><svg aria-hidden="true"><use href="#reset"/></svg>重新扫描</button>
 </dialog>
+<dialog class="settings" id="cloudDialog" aria-labelledby="cloudTitle">
+  <div class="row">
+    <h2 id="cloudTitle">Breeze 在线</h2>
+    <button class="close" aria-label="关闭"><svg aria-hidden="true"><use href="#close"/></svg></button>
+  </div>
+  <p>使用当前 Windows 用户的普通凭据。测试连接只查账户信息和模型，不合成语音。</p>
+  <details id="cloudGuide">
+    <summary>如何配置凭据</summary>
+    <p>打开「凭据管理器 → Windows 凭据 → 添加普通凭据」。网络地址填 <code>DSS-Voice-BreezeBlue</code>，用户名填 Breeze，密码栏在 Windows 里填写自己的 API 密钥。</p>
+    <p>仅在本机系统设置中操作，勿将密钥发给 Agent。<a href="https://docs.breezeblue.ai/authentication" target="_blank" rel="noreferrer">官方说明</a></p>
+  </details>
+  <div id="creditDetails" hidden>
+    <div class="row"><span>凭据编号</span><strong id="cloudAccount"></strong></div>
+    <div class="row"><span>账户可用积分</span><strong id="cloudBalance"></strong></div>
+    <div class="row"><span>密钥剩余额度</span><strong id="cloudRemaining"></strong></div>
+    <div class="row" id="cloudUsageRow"><span>密钥近 30 天用量</span><strong id="cloudUsage"></strong></div>
+    <p id="cloudTerms"></p>
+  </div>
+  <p class="cloud-note">仅在线模型会将台词、可选读法和合成参数发送至 Breeze。停止后已提交的请求仍可能计费。平台可能保留<a href="https://docs.breezeblue.ai/guides/managing-history" target="_blank" rel="noreferrer">合成历史</a>，退出训练仅影响生效后提交的内容。使用前请核对<a href="https://breezeblue.ai/legal/privacy" target="_blank" rel="noreferrer">隐私设置</a>和<a href="https://breezeblue.ai/legal/terms" target="_blank" rel="noreferrer">商用条款</a>。</p>
+  <p id="cloudMessage" role="status"></p>
+  <div class="confirm-actions">
+    <button class="destructive" id="disableCloud" hidden>停用在线</button>
+    <button class="outline" id="testCloud">测试连接</button>
+    <button class="primary" id="enableCloud" disabled>启用在线</button>
+  </div>
+</dialog>
+<dialog class="settings" id="bindingDialog" aria-labelledby="bindingTitle">
+  <div class="row">
+    <h2 id="bindingTitle">绑定在线音色</h2>
+    <button class="close" aria-label="关闭"><svg aria-hidden="true"><use href="#close"/></svg></button>
+  </div>
+  <p id="bindingHint"></p>
+  <form id="bindingForm">
+    <label for="bindingRole">角色名称<span>本机标识，不发送到 Breeze</span></label>
+    <input id="bindingRole" type="text" list="roleNames" maxlength="32" placeholder="输入新名称，或选择已有角色" required autocomplete="off">
+    <datalist id="roleNames"></datalist>
+    <label for="officialVoice">官方音色</label>
+    <select id="officialVoice" required></select>
+    <label for="cloudLanguage">朗读语言</label>
+    <select id="cloudLanguage" required></select>
+    <p class="cloud-note">绑定后，使用该角色和在线模型的宿主可直接合成。跟随语音室的宿主也会随模型切换。解绑只移除本机关联。</p>
+    <p id="bindingMessage" role="status"></p>
+    <div class="confirm-actions">
+      <button class="destructive" type="button" id="unbindRole" hidden>解除绑定</button>
+      <button type="button" id="newBinding" class="outline">新建绑定</button>
+      <button class="primary" id="saveBinding">保存绑定</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="helpDialog" aria-labelledby="helpTitle">
   <div class="row"><h2 id="helpTitle">使用说明</h2><button class="close" aria-label="关闭"><svg aria-hidden="true"><use href="#close"/></svg></button></div>
   <h3>选择和下载模型</h3>
+  <p>使用 Breeze 在线时，在模型库打开「连接设置」测试并启用，切换到在线模型后到语音室绑定官方音色并选择朗读语言。在线合成按账户积分计费。下载、重播同一条结果不重复合成。</p>
   <p>在模型库点「一键下载」，多个任务会依次下载。也可用「手动安装」查看下载链接和存放目录。下载完成后点「切换使用」，或从编辑区下方选择已安装的模型。选择会在本机保存。已排队的任务继续使用提交时的模型。</p>
   <h3>生成歌曲</h3>
   <p>在模型库的「音乐生成」安装 YuE2。进入音乐室，填写歌词和曲风，点「生成歌曲」。无需安装 ComfyUI 或导入音色。建议先试一段主歌和副歌。生成后可下载立体声 WAV，也可在「旋律与和弦」载入乐谱，修改后再生成。</p>
@@ -441,7 +507,7 @@
   <p>在「语音室」选音色，切换模型会保留当前音色。点「克隆音色」，导入本人或获授权的录音，核对逐字稿后保存。模型会根据录音和逐字稿合成新台词，无需训练。每份音色单独保存在项目的 data/voices 文件夹下。</p>
   <h3>生成语音</h3>
   <p>选择示例或输入 1 至 120 字，点「生成语音」。每次试听和作曲都有独立编号，切回原音色可听最近一次结果。</p>
-  <p>使用本地 Breeze 时，可在「表演控制」写一行读法，例如「带一点惊喜，第一句后停一下」。留空自然朗读。这一栏只用于手动试听，不会传给 Agent。</p>
+  <p>使用本地或在线 Breeze 时，可在「表演控制」写一行读法，例如「带一点惊喜，第一句后停一下」。留空自然朗读。这一栏只用于手动试听，不会传给 Agent。</p>
   <p>Drama 3 W4A8 支持在台词中写入表演提示，例如「[sighs] 差一点就赶上了。」首次生成需要加载模型和编译算子，可能要等几分钟。切换到其他模型可释放显存。</p>
   <h3>下载慢怎么办</h3>
   <p>在模型库打开「下载代理」，留空测试当前线路，或填入其他 HTTP 代理地址对比。测速包含连接耗时，实际下载还会并行读取多个分段。</p>

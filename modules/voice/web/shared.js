@@ -5,8 +5,9 @@ export const voices = new Map();
 
 export function addVoice(item) {
   voices.set(item.id, item);
-  voice.add(new Option(item.name, item.id));
-  agentVoice.add(new Option(item.name, item.id));
+  for (const picker of [voice, agentVoice]) {
+    if (!picker.dataset.online) picker.add(new Option(item.name, item.id));
+  }
 }
 
 let pageKey = "";

@@ -9,6 +9,7 @@ export function createStudio(app) {
   const exampleButtons = [...document.querySelectorAll("#examples button")];
   const tracks = new Map();
   let currentTrack = null;
+  let localVoice = "", onlineVoice = "";
   script.value = examples[0];
 
   // Decorative standing waves in the editor. The playback waveform uses PCM samples.
@@ -41,12 +42,23 @@ export function createStudio(app) {
       currentTrack.audio.pause();
       currentTrack.el.hidden = true;
     }
-    const item = voices.get(voice.value), key = app.state.active;
+    const key = app.state.active, cloud = !!app.catalog[key]?.online;
+    const options = app.cloud.roles(app.state, key);
+    if (cloud || voice.dataset.online) {
+      if (!voice.dataset.online) localVoice = voice.value;
+      const next = cloud ? onlineVoice || voice.value : localVoice;
+      voice.dataset.online = cloud ? "1" : "";
+      voice.replaceChildren(...[...options.values()].map(item => new Option(item.name, item.id)));
+      if (options.has(next)) voice.value = next;
+    }
+    const item = options.get(voice.value);
+    $("#onlinePreview").hidden = $("#bindOnline").hidden = !cloud;
+    $("#clone").hidden = cloud;
     const canDirect = !!app.catalog[key]?.supportsPerformance;
     direction.disabled = !canDirect;
     direction.hidden = $("#directionCount").hidden = !!key && !canDirect;
     $("#directionHint").hidden = !direction.hidden;
-    $("#reference").textContent = item ? item.seconds.toFixed(2) + " 秒" : "";
+    $("#reference").textContent = item && !cloud ? item.seconds.toFixed(2) + " 秒" : "";
     $("#problem").hidden = !!item;
     $("#problem").textContent = item ? "" : "还没有可用的音色，请先点「克隆音色」导入录音。";
     $("#empty").hidden = !!key;
@@ -75,7 +87,9 @@ export function createStudio(app) {
 
   const preference = "dss.voice.studio";
   function remember() {
-    try { localStorage.setItem(preference, JSON.stringify({voice: voice.value, stream: $("#stream").checked})); }
+    if (voice.dataset.online) onlineVoice = voice.value;
+    else localVoice = voice.value;
+    try { localStorage.setItem(preference, JSON.stringify({voice: localVoice, onlineVoice, stream: $("#stream").checked})); }
     catch { /* Browser storage is optional. */ }
   }
   voice.onchange = () => { remember(); showTrack(); update(); };
@@ -162,7 +176,7 @@ export function createStudio(app) {
     el.dataset.model = key;
     el.setAttribute("aria-label", name);
     find("h3").textContent = name;
-    find(".variant").textContent = song ? "48 kHz · 立体声" : key === "kitten" ? "CPU" : "CPU + GPU";
+    find(".variant").textContent = song ? "48 kHz · 立体声" : app.catalog[key].online ? "在线" : key === "kitten" ? "CPU" : "CPU + GPU";
     play.setAttribute("aria-label", "播放 " + name);
     seek.setAttribute("aria-label", name + " 播放进度");
     save.setAttribute("aria-label", "下载 " + name + " WAV");
@@ -208,9 +222,10 @@ export function createStudio(app) {
     $("#directionCount").textContent = direction.value.length + " / 120";
     $("#clearBtn").disabled = !script.value && !direction.value;
     exampleButtons.forEach((button, i) => button.setAttribute("aria-pressed", text === examples[i]));
-    voice.disabled = app.managing || !voices.size;
+    voice.disabled = app.managing || !voice.options.length;
     $("#clone").disabled = !app.connected || app.managing;
-    generate.disabled = !app.connected || app.managing || !currentTrack || !text;
+    const issue = voice.dataset.online && app.cloud.preview(app.state.active, text);
+    generate.disabled = !app.connected || app.managing || !currentTrack || !text || !!issue;
     for (const {el, lastText} of tracks.values()) {
       el.querySelector(".caption").textContent = lastText && lastText !== text ? "上次结果 · " + lastText : "";
     }
@@ -376,6 +391,7 @@ export function createStudio(app) {
     try {
       const saved = JSON.parse(localStorage.getItem(preference));
       if (voices.has(saved?.voice)) voice.value = saved.voice;
+      onlineVoice = saved?.onlineVoice || "";
       if (!$("#liveOption").hidden && typeof saved?.stream === "boolean") $("#stream").checked = saved.stream;
     } catch { /* Use the default voice and playback mode. */ }
   }

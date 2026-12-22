@@ -1,12 +1,13 @@
 """Shared text validation, streaming and WAV output for the selected engine."""
 import io
 import re
+import time
 import unicodedata
 import wave
 from contextlib import nullcontext
 
-from ..server import voices
-from ..server.catalog import MODELS
+from ..server import online, voices
+from ..server.catalog import MODELS, ONLINE
 from ..server.voices import InvalidInput
 from . import drama, kitten
 
@@ -48,11 +49,19 @@ def validate(data):
         or any(unicodedata.category(ch) in ("Cc", "Cf", "Cs", "Zl", "Zp") for ch in direction)
     ):
         raise InvalidInput("表演控制请写在一行内，最多 120 字，不含控制字符。")
-    return key, text.strip(), voices.reference(data.get("voice", voices.DEFAULT)), (direction or "").strip()
+    voice = data.get("voice", voices.DEFAULT)
+    if key in ONLINE:
+        if any(unicodedata.category(ch) == "Cs" for ch in text):
+            raise InvalidInput("台词包含无效字符。")
+        online.validate_role(voice)
+        reference = None
+    else:
+        reference = voices.reference(voice)
+    return key, text.strip(), reference, (direction or "").strip()
 
 
 def synthesize(data, emit=None, stop=None, *, want_wav=True):
-    key, text, (path, transcript, _), direction = validate(data)
+    key, text, reference, direction = validate(data)
     import numpy as np
 
     def check():
@@ -65,21 +74,39 @@ def synthesize(data, emit=None, stop=None, *, want_wav=True):
         if wav is not None:
             wav.setparams((1, 2, 24000, 0, "NONE", ""))
 
-        def deliver(samples, rate):
-            nonlocal audible
+        def write_pcm(pcm):
             check()
-            samples = np.asarray(samples, dtype=np.float32)
-            if rate != 24000 or samples.ndim != 1 or not samples.size or not np.isfinite(samples).all():
-                raise RuntimeError("Invalid audio")
-            audible = audible or np.abs(samples).max() >= .0001
-            pcm = (np.clip(samples, -1, 1) * 32767).astype("<i2").tobytes()
             if wav is not None:
                 wav.writeframesraw(pcm)
             if emit is not None:
                 emit(pcm)
 
+        def deliver(samples, rate):
+            nonlocal audible
+            samples = np.asarray(samples, dtype=np.float32)
+            if rate != 24000 or samples.ndim != 1 or not samples.size or not np.isfinite(samples).all():
+                raise RuntimeError("Invalid audio")
+            audible = audible or np.abs(samples).max() >= .0001
+            write_pcm((np.clip(samples, -1, 1) * 32767).astype("<i2").tobytes())
+
+        def receive(pcm):
+            nonlocal audible
+            samples = np.frombuffer(pcm, dtype="<i2")
+            audible = audible or samples.min() < -3 or samples.max() > 3
+            write_pcm(pcm)
+
         check()
-        if key == "kitten":
+        if reference is not None:
+            path, transcript, _ = reference
+        if key in ONLINE:
+            started = time.monotonic()
+            try:
+                online.account.generate(data, text, direction, receive, stop, check)
+            except InvalidInput:
+                check()
+                raise
+            loading, elapsed = 0, time.monotonic() - started
+        elif key == "kitten":
             drama.release()
             loading = elapsed = 0
             for phrase in phrases(text) if emit is not None else [text]:

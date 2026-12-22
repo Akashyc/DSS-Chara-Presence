@@ -4,6 +4,7 @@ import { createAgent } from "./agent.js";
 import { createStudio } from "./studio.js";
 import { createLibrary } from "./library.js";
 import { createTasks } from "./tasks.js";
+import { createOnline } from "./online.js";
 
 const app = {connected: false, managing: false, revision: 0, applyState};
 
@@ -26,11 +27,12 @@ document.querySelectorAll("dialog .close").forEach(btn => btn.onclick = () => bt
 
 function applyState(next) {
   const changed = !app.state || app.state.active !== next.active;
+  const bindingsChanged = JSON.stringify(next.online?.bindings) !== JSON.stringify(app.state?.online?.bindings);
   app.library.onState(next, changed);
-  app.agent.onState(next);
+  app.agent.onState(next, changed || bindingsChanged);
   app.state = next;
   app.agent.render();
-  if (changed) app.studio.showTrack();
+  if (changed || (bindingsChanged && app.catalog[next.active]?.online)) app.studio.showTrack();
   app.library.render();
   app.studio.update();
 }
@@ -55,6 +57,7 @@ function setOnline(online) {
   $("#online").textContent = online ? "本机服务在线" : "本机服务中断";
   $("#online").classList.toggle("ok", online);
   if (app.state) {
+    app.cloud.render();
     app.agent.render();
     app.studio.update();
   }
@@ -107,6 +110,7 @@ async function init() {
     const data = await response.json();
     app.catalog = data.catalog;
     app.runtime = data.runtime;
+    app.cloud = createOnline(app, data.doubleUnits);
     if (data.catalog.yue2) {
       const {createMusic} = await import("./music.js");
       app.music = createMusic(app);

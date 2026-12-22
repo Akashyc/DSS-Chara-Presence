@@ -20,7 +20,7 @@ from pathlib import Path
 
 from ..config import CACHE, KITTEN_ENV, MODEL_ROOT, MODELS_DIR, MODULE, PORTABLE, PROJECT, SETTINGS, YUE_ENV
 from .catalog import (ARCHIVE, CATALOG, DECODER, DECODER_REV, DRAMA, DRAMA_ENV, DRAMA_FILES,
-                      DRAMA_PARTS, DRAMA_PYTHON, KITTEN_WHEELS, LIBRARY, RELEASE, UV_WHEEL,
+                      DRAMA_PARTS, DRAMA_PYTHON, KITTEN_WHEELS, LIBRARY, ONLINE, RELEASE, UV_WHEEL,
                       YUE_REV, YUE_SOURCE, YUE_TORCH)
 
 PROXY_FILE = SETTINGS / "download-proxy.txt"
@@ -183,7 +183,8 @@ def scan(key):
 def catalog_info():
     return {
         key: {"name": model.name, "hardware": model.hardware, "advice": model.advice,
-              "experimental": model.experimental, "music": model.music, "supportsPerformance": model.performance,
+              "experimental": model.experimental, "music": model.music, "online": key in ONLINE,
+              "supportsPerformance": model.performance,
               "size": sum(f.size for f in model.files),
               "files": [{"folder": str(f.path.parent), "name": f.path.name, "url": f.url}
                         for f in model.files]}
@@ -587,5 +588,6 @@ def start():
         check_location(folder, folder)
         folder.mkdir(parents=True, exist_ok=True)
     for key in CATALOG:
-        scan(key)
+        if key not in ONLINE:
+            scan(key)
     threading.Thread(target=worker, daemon=True).start()

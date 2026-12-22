@@ -1,0 +1,195 @@
+"""Breeze Blue HTTPS client. Only this module handles the Windows credential."""
+import ctypes
+import http.client
+import json
+import math
+import re
+import socket
+import time
+from contextlib import contextmanager
+from ctypes import wintypes
+from email.utils import parsedate_to_datetime
+from urllib.parse import quote, urlencode
+
+from ..server.catalog import ONLINE
+from ..server.voices import InvalidInput
+
+TARGET = "DSS-Voice-BreezeBlue"
+INVALID_REPLY = "Breeze 在线返回的数据不完整，请稍后重新测试连接。"
+
+
+class CredentialError(InvalidInput):
+    pass
+
+
+class _Credential(ctypes.Structure):
+    # The portion of CREDENTIALW through CredentialBlob.
+    _fields_ = [("flags", wintypes.DWORD), ("kind", wintypes.DWORD),
+                ("target", wintypes.LPWSTR), ("comment", wintypes.LPWSTR), ("last", wintypes.FILETIME),
+                ("size", wintypes.DWORD), ("blob", ctypes.c_void_p)]
+
+
+def credential():
+    credential_ptr = ctypes.POINTER(_Credential)()
+    win = ctypes.WinDLL("Advapi32.dll", use_last_error=True)
+    win.CredReadW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(type(credential_ptr)))
+    win.CredReadW.restype = wintypes.BOOL
+    win.CredFree.argtypes = (ctypes.c_void_p,)
+    win.CredFree.restype = None
+    if not win.CredReadW(TARGET, 1, 0, ctypes.byref(credential_ptr)):  # CRED_TYPE_GENERIC
+        raise CredentialError(f"请在 Windows 凭据管理器中配置普通凭据 {TARGET}。")
+    try:
+        record = credential_ptr.contents
+        if record.blob and 0 < record.size <= 2560 and record.size % 2 == 0:
+            value = ctypes.string_at(record.blob, record.size).decode("utf-16-le", "replace").rstrip("\0")
+            if re.fullmatch(r"[!-~]+", value):
+                return value
+        raise CredentialError("Breeze 凭据格式无效，请在 Windows 凭据管理器中更新。")
+    finally:
+        win.CredFree(credential_ptr)
+
+
+def credit(value):
+    if type(value) not in (int, float) or not math.isfinite(value):
+        raise InvalidInput(INVALID_REPLY)
+    return max(0, value)
+
+
+def retry_seconds(value):
+    try:
+        delay = int(value) if value.isdigit() else parsedate_to_datetime(value).timestamp() - time.time()
+        return max(1, math.ceil(delay))
+    except (ValueError, TypeError, OverflowError, OSError):
+        return 60
+
+
+class Limited(InvalidInput):
+    def __init__(self, seconds):
+        self.seconds = seconds
+        super().__init__(f"Breeze 在线暂时限流，请在 {seconds} 秒后再试。")
+
+
+class Client:
+    def __init__(self):
+        self._key = credential()
+        self._socket = None
+
+    def interrupt(self):
+        # Closing HTTPConnection alone cannot unblock a response already being read.
+        sock = self._socket
+        if sock:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    @contextmanager
+    def request(self, path, body=None, before_send=None):
+        headers = {"xi-api-key": self._key}
+        payload = None
+        if body is not None:
+            payload = json.dumps(body, ensure_ascii=False).encode()
+            headers["Content-Type"] = "application/json"
+        conn = http.client.HTTPSConnection("api.breeze.blue", timeout=12)
+        try:
+            conn.connect()
+            self._socket = conn.sock
+            if payload:
+                conn.sock.settimeout(60)
+                before_send()
+            conn.request("POST" if payload else "GET", "/v1/" + path, payload, headers)
+            with conn.getresponse() as response:
+                if response.status in (401, 403):
+                    raise CredentialError("Breeze 凭据无效或没有访问权限，请检查后重新测试。")
+                if response.status == 402:
+                    raise InvalidInput("Breeze 余额或密钥额度不足，请在模型库核对。")
+                if response.status == 429 or (response.status == 503 and response.getheader("Retry-After")):
+                    raise Limited(retry_seconds(response.getheader("Retry-After", "")))
+                if response.status in (400, 404, 422):
+                    raise InvalidInput("Breeze 不接受当前请求，请核对模型、语言和音色。")
+                if response.status != 200:
+                    raise InvalidInput(f"Breeze 服务暂不可用（HTTP {response.status}），未自动重试。")
+                yield response
+        except (OSError, http.client.HTTPException):
+            raise InvalidInput("Breeze 在线连接中断或超时，未自动重试。已提交的生成可能计费。") from None
+        finally:
+            self._socket = None
+            conn.close()
+
+    def get(self, path):
+        with self.request(path) as response:
+            raw = response.read(2 * 1024 * 1024)
+        try:
+            return json.loads(raw)
+        except (ValueError, RecursionError):
+            raise InvalidInput(INVALID_REPLY) from None
+
+    def balance(self):
+        key = self.get("api-keys/current")["api_key"]
+        if key.get("status") not in ("active", "expiring"):
+            raise CredentialError("Breeze 凭据未启用。")
+        identity = key["id"]
+        if not isinstance(identity, str) or not re.fullmatch(r"[-A-Za-z0-9_]{1,128}", identity):
+            raise InvalidInput(INVALID_REPLY)
+        remaining = key["credit_remaining"]
+        balance = self.get("balance")
+        return {"id": identity, "remaining": None if remaining is None else credit(remaining),
+                "balance": credit(balance["balance"]), "pending": balance.get("settlement_pending") is True}
+
+    def inspect(self):
+        account = self.balance()
+        rights = self.get("entitlements")
+        models = {}
+        for model in self.get("models"):
+            key = model["model_id"]
+            if key in ONLINE:
+                languages = [lang["language_id"] for lang in model["languages"]]
+                models[key] = [lang for lang in languages if re.fullmatch("[a-z]{2}", lang)]
+        return {**account, "models": {k: v for k, v in models.items() if v},
+                "commercial": rights["commercial_use_allowed"] is True}
+
+    def voices(self):
+        items = {}
+        query = {"voice_type": "default", "page_size": 100}
+        seen = set()
+        while True:
+            page = self.get("voices?" + urlencode(query))
+            for item in page["voices"]:
+                if item.get("voice_type", "default") != "default":
+                    continue
+                key = item["voice_id"]
+                name = item["name"]
+                language = item["language_code"]
+                if (isinstance(key, str) and 0 < len(key) <= 200 and key.isprintable() and key not in (".", "..")
+                        and isinstance(name, str) and name.strip() and re.fullmatch("[a-z]{2}", language)):
+                    items[key] = {"name": name[:100], "language": language}
+            if not page["has_more"]:
+                return items
+            token = page["next_page_token"]
+            if not isinstance(token, str) or not token or token in seen or len(token) > 2048:
+                raise InvalidInput(INVALID_REPLY)
+            query["next_page_token"] = token
+            seen.add(token)
+
+    def usage(self, identity):
+        query = urlencode({"days": 30, "api_key_id": identity, "page_size": 1})
+        return credit(self.get("usage?" + query)["summary"]["total_cost"])
+
+    def generate(self, model, voice, language, text, direction, deliver, before_send):
+        payload = {"model_id": model, "language_code": language, "text": text,
+                   "voice_settings": {"use_speaker_boost": True, "guidance_scale": 1.0}}
+        if direction:
+            payload["instructions"] = direction
+        path = "text-to-speech/" + quote(voice, safe="") + "/stream?output_format=pcm"
+        with self.request(path, payload, before_send) as response:
+            if response.headers.get_content_type() != "audio/pcm":
+                raise InvalidInput("Breeze 未返回预期的 PCM 语音。")
+            tail = b""
+            while chunk := response.read1(16384):
+                pcm = tail + chunk
+                end = len(pcm) & ~1
+                if end:
+                    deliver(pcm[:end])
+                tail = pcm[end:]
+            if tail or response.length:
+                raise InvalidInput("Breeze 返回的语音不完整，未保存残缺文件。")

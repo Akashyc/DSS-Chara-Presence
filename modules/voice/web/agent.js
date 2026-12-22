@@ -150,13 +150,22 @@ export function createAgent(app) {
       [...hosts].map(([name, count]) => count > 1 ? name + " × " + count : name).join("、") : "";
     if (clientsDialog.open) renderClients(clients);
     const active = current.model || app.state.active;
+    const choice = model.value || app.state.active;
+    const cloud = !!app.catalog[choice]?.online;
+    const options = app.cloud.roles(app.state, choice);
     $("#receiver").textContent = app.connected && info.connected ? "本页接收" : "未连接";
     $("#profileVoice").textContent = hostName(host.value) + " · " + voiceName(current.voice);
     $("#agentModel").textContent = active ? app.catalog[active].name +
-      (app.state.models[active]?.status === "ready" ? "" : "（未安装）") : "选择模型";
-    $("#noVoices").hidden = !!voices.size;
+      (app.state.models[active]?.status === "ready" ? "" : app.catalog[active].online ? "（未连接）" : "（未安装）") : "选择模型";
+    $("#noVoices").hidden = cloud || !!voices.size;
+    $("#agentOnline").hidden = !cloud;
+    if (cloud) {
+      const item = options.get(agentVoice.value);
+      $("#agentOnline span").textContent = [item?.source, app.cloud.summary(app.state.online),
+        "在线朗读按台词计费，发送台词和可选读法。"].filter(Boolean).join(" · ");
+    }
     host.disabled = model.disabled = !app.connected;
-    agentVoice.disabled = !voices.size || !app.connected;
+    agentVoice.disabled = !options.size || !app.connected;
     quickReply.hidden = $("#quickHost").hidden = !current.voice;
     $("#quickHost").textContent = hostName(host.value);
     quickReply.value = current.replyMode;
@@ -171,7 +180,8 @@ export function createAgent(app) {
     const reminder = $("#autoReconnect");
     reminder.hidden = !app.connected || auto.mode === "off" || !outdated;
     if (!reminder.hidden) reminder.textContent = `${outdated} 个连接还没有自动语音工具，请在对应的 Agent 中重新连接 MCP。`;
-    const issue = voices.size && !voices.has(agentVoice.value) ? "原音色不可用，请重新选择音色。" :
+    const issue = cloud ? app.cloud.issue(app.state, choice, agentVoice.value) :
+      voices.size && !voices.has(agentVoice.value) ? "原音色不可用，请重新选择音色。" :
       model.value && app.state.models[model.value]?.status !== "ready" ? "这个模型尚未安装，请重新选择或到模型库安装。" : "";
     const hint = issue || (!model.value && !app.state.active ? "跟随语音室时，请先选择试听模型。" : "");
     $("#profileIssue").hidden = !hint;
@@ -212,16 +222,28 @@ export function createAgent(app) {
     return {voice: agentVoice.value, model: model.value || null, replyMode: selectedMode(), autoReply: selectedAuto()};
   }
 
+  function fillVoices(next, key, saved) {
+    const items = app.cloud.roles(next, key);
+    agentVoice.dataset.online = app.catalog[key]?.online ? "1" : "";
+    agentVoice.replaceChildren(...[...items.values()].map(item => new Option(item.name, item.id)));
+    if (!items.size || (saved && !items.has(saved))) {
+      const placeholder = new Option("请选择音色", "");
+      placeholder.disabled = true;
+      agentVoice.add(placeholder, 0);
+      agentVoice.value = "";
+    } else agentVoice.value = saved || items.keys().next().value;
+  }
+
   function fillEditor(next) {
     const value = drafts.get(host.value) || profile(next.agent);
-    agentVoice.value = value.voice || voices.keys().next().value || "";
+    fillVoices(next, value.model || next.active, value.voice);
     const choices = [new Option("跟随语音室", "")];
     const entries = Object.entries(app.catalog).sort(([, a], [, b]) => a.size - b.size);
     for (const [key, item] of entries) {
       if (item.music) continue;
       const ready = next.models[key]?.status === "ready";
       if (!ready && key !== value.model) continue;
-      const option = new Option(item.name + (ready ? "" : "（未安装）"), key);
+      const option = new Option(item.name + (ready ? "" : item.online ? "（未连接）" : "（未安装）"), key);
       option.disabled = !ready;
       choices.push(option);
     }
@@ -244,7 +266,11 @@ export function createAgent(app) {
     showAuto();
     renderAgent();
   }
-  $("#autoReply").oninput = agentVoice.onchange = model.onchange = replyModes.onchange = returnAudio.onchange = edit;
+  $("#autoReply").oninput = agentVoice.onchange = replyModes.onchange = returnAudio.onchange = edit;
+  model.onchange = () => {
+    fillVoices(app.state, model.value || app.state.active, agentVoice.value);
+    edit();
+  };
   host.onchange = () => {
     try { localStorage.setItem(preference, host.value); } catch { /* Browser storage is optional. */ }
     fillEditor(app.state);
@@ -280,7 +306,7 @@ export function createAgent(app) {
     } catch { $("#copyAgent span").textContent = "请手动复制"; }
   };
 
-  function onState(next) {
+  function onState(next, selectionChanged) {
     const previous = app.state;
     const info = next.agent;
     const previousHost = host.value;
@@ -292,7 +318,7 @@ export function createAgent(app) {
       host.replaceChildren(...info.hosts.map(name => new Option(hostName(name), name)));
       host.value = info.hosts.includes(key) ? key : info.clients.find(c => !c.disconnected)?.host || info.hosts[0];
     }
-    if (!previous || previousHost !== host.value || JSON.stringify(profile(previous.agent)) !== JSON.stringify(profile(info)) ||
+    if (!previous || selectionChanged || previousHost !== host.value || JSON.stringify(profile(previous.agent)) !== JSON.stringify(profile(info)) ||
         Object.keys(next.models).some(key => next.models[key].status !== previous.models[key]?.status)) {
       fillEditor(next);
     }

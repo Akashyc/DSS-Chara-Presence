@@ -1,4 +1,4 @@
-"""Pinned files and hardware guidance for the local speech library."""
+"""Pinned local assets and supported online speech models."""
 from pathlib import Path
 from typing import NamedTuple
 
@@ -161,7 +161,12 @@ def breeze(variant, size, sha, free_vram, advice):
 
 
 # Free VRAM includes headroom over the upstream weight estimates. These are not hard limits.
+ONLINE = {
+    "breeze-tts-2": Model("Breeze 在线 · 中英", "中文、英语", "无需下载", [], performance=True),
+    "breeze-tts-2-multilingual": Model("Breeze 在线 · 多语种", "按账户可用语言选择", "无需下载", [], performance=True),
+}
 CATALOG = {
+    **ONLINE,
     "yue2": Model("YuE2 · 3B", "在音乐室用歌词和曲风生成歌曲。首次另下载约 2.94 GB 运行库，建议预留 22 GB 磁盘空间。",
                   "Windows x64 · 建议 32 GB 内存 · NVIDIA RTX 30 系或更新，8 GB 显存起", YUE_FILES, music=True, gpu_gib=8),
     "breeze-q8": breeze("Q8_0", 3568844480, "a02bcc4b69b0601032727f8040c4942149b1b73aa0f69022fe5aaa6a8f0ef879",

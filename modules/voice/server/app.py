@@ -16,25 +16,27 @@ import psutil
 from ..config import AUTO_RULE, MCP_NAME, MODULE, PORT, PROJECT, SETTINGS
 from ..engines import drama, kitten, music, speech
 from ..engines.speech import SAMPLE
-from . import agent_audio, prepare, resources, session, voices
+from . import agent_audio, online, prepare, resources, session, voices
 from .tasks import Job, TaskQueue
-from .catalog import CATALOG, FOLDER, LIBRARY, MODELS
+from .catalog import CATALOG, FOLDER, LIBRARY, MODELS, ONLINE
 from .voices import InvalidInput, sample_path
 
 ADDRESS = ("127.0.0.1", PORT)
 HOST = "%s:%d" % ADDRESS
 URL = "http://" + HOST
 WEB = MODULE / "web"
+LOCAL_MODELS = tuple(model for model in MODELS if model not in ONLINE)
 SAMPLES = {f"/sample/{quote(voice)}/{model}": (voice, model)
-           for voice in voices.NAMES for model in MODELS}
+           for voice in voices.NAMES for model in LOCAL_MODELS}
 if voices.LEGACY_SAMPLE:
-    for model in MODELS:
+    for model in LOCAL_MODELS:
         SAMPLES["/sample/" + model] = (voices.LEGACY_SAMPLE, model)
     SAMPLES["/sample/" + quote(voices.LEGACY_SAMPLE)] = (voices.LEGACY_SAMPLE, "kitten")
 FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/studio.css": ("studio.css", "text/css"), "/font.css": ("font.css", "text/css"),
          "/OFL.txt": ("OFL.txt", "text/plain")}
-for script in ("app.js", "studio.js", "music.js", "library.js", "agent.js", "stream.js", "shared.js", "tasks.js"):
+for script in ("app.js", "studio.js", "music.js", "library.js", "agent.js", "stream.js", "shared.js", "tasks.js",
+               "online.js"):
     FILES["/" + script] = (script, "text/javascript")
 
 FILE_WAIT = 240
@@ -54,16 +56,23 @@ def initialize():
     global active
     print("正在校验本机语音模型…", flush=True)
     prepare.start()
+    online.account.start()
     try:
         saved = selection.read_text(encoding="ascii").strip()
     except (OSError, UnicodeError):
         saved = None
-    if saved in MODELS and prepare.states[saved]["status"] == "ready":
+    if ((saved in ONLINE and online.account.settings["enabled"])
+            or (saved in LOCAL_MODELS and prepare.states[saved]["status"] == "ready")):
         active = saved
 
 
 def snapshot():
-    return {"active": active, "models": prepare.states.copy(), "agent": agent.info()}
+    cloud = online.account.snapshot()
+    models = prepare.states.copy()
+    for model in ONLINE:
+        available = cloud["connected"] and model in cloud["models"]
+        models[model] = {"status": "ready" if available else "offline"}
+    return {"active": active, "models": models, "online": cloud, "agent": agent.info()}
 
 
 def select(key):
@@ -88,6 +97,11 @@ def scan(key):
 
 
 def check_speech_model(key):
+    if key in ONLINE:
+        cloud = online.account.snapshot()
+        if not cloud["connected"] or key not in cloud["models"]:
+            raise InvalidInput(cloud["error"] or "请在模型库连接 Breeze 在线，选择账户可用的模型。")
+        return
     if prepare.states.get(key, {}).get("status") in prepare.installing:
         raise InvalidInput("宿主所选模型正在安装，请稍后重试。")
     scan(key)
@@ -105,7 +119,8 @@ def example():
     items = voices.available()
     for item in items:
         key = item["id"]
-        item["samples"] = [model for model in MODELS if key in voices.NAMES and has_sample(model, key)]
+        item["localOnly"] = key in voices.NAMES
+        item["samples"] = [model for model in LOCAL_MODELS if key in voices.NAMES and has_sample(model, key)]
     default = items[0] if items else {}
     return {"text": SAMPLE, "voice": default.get("name"), "seconds": default.get("seconds"),
             "models": MODELS, "voices": items}
@@ -114,11 +129,11 @@ def example():
 def library():
     catalog = prepare.catalog_info()
     for key, info in catalog.items():
-        info["sample"] = bool(key in MODELS and voices.LEGACY_SAMPLE and has_sample(key, voices.LEGACY_SAMPLE))
+        info["sample"] = bool(key in LOCAL_MODELS and voices.LEGACY_SAMPLE and has_sample(key, voices.LEGACY_SAMPLE))
     catalog["yue2"]["warning"] = resources.music_warning()
     return {"catalog": catalog, "runtime": {"folder": str(FOLDER), "url": LIBRARY.url,
                                             "bundled": LIBRARY.path.is_file()},
-            "state": snapshot(), "autoRule": AUTO_RULE, "mcpName": MCP_NAME,
+            "state": snapshot(), "autoRule": AUTO_RULE, "mcpName": MCP_NAME, "doubleUnits": online.DOUBLE,
             "mcp": {"command": sys.executable, "cwd": str(PROJECT), "args": [
                 "-B", "-X", "utf8", str(MODULE / "mcp" / "agent_mcp.py")]}}
 
@@ -340,6 +355,11 @@ class Studio(BaseHTTPRequestHandler):
             return self.send_json({**resources.usage(), "state": snapshot()})
         if self.path == "/api/models":
             return self.send_json(library())
+        if self.path == "/api/online/voices":
+            account = online.account
+            with account.lock:
+                items = account.voices if account.connected else {}
+            return self.send_json(items)
         if self.path == "/api/example":
             return self.send_json(example())
         if self.path == "/api/proxy":
@@ -374,7 +394,7 @@ class Studio(BaseHTTPRequestHandler):
         if self.path not in ("/api/speech", "/api/music", "/api/select", "/api/download", "/api/rescan",
                              "/api/pause", "/api/cancel", "/api/delete", "/api/voices",
                              "/api/proxy", "/api/probe", "/api/stop", "/api/mcp", "/api/agent",
-                             "/api/page", "/api/leave", "/api/playback", "/api/agent/connection"):
+                             "/api/page", "/api/leave", "/api/playback", "/api/agent/connection", "/api/online"):
             return self.reply(404, "没有这个接口。")
         if self.headers.get_content_type() != "application/json":
             return self.reply(415, "请求格式有误。")
@@ -421,14 +441,28 @@ class Studio(BaseHTTPRequestHandler):
             try:
                 model = data.get("model")
                 if model is not None and (not isinstance(model, str) or model not in MODELS or
-                                          prepare.states.get(model, {}).get("status") != "ready"):
+                                          model not in ONLINE and prepare.states.get(model, {}).get("status") != "ready"):
                     raise InvalidInput("请先在模型库安装这个模型。")
-                agent.settings(data)
+                with models_lock:
+                    agent.settings(data, active)
             except InvalidInput as error:
                 return self.reply(400, str(error))
             except OSError:
                 return self.reply(500, "语音设置保存失败，请检查 data/settings 的写入权限。")
             return self.send_json(snapshot())
+        if self.path == "/api/online":
+            try:
+                action = data.get("action")
+                online.account.configure(action, data)
+                if action == "disable":
+                    with models_lock:
+                        if active in ONLINE:
+                            select(None)
+                return self.send_json(snapshot())
+            except InvalidInput as error:
+                return self.reply(400, str(error))
+            except OSError:
+                return self.reply(500, "在线设置保存失败，请检查 data/settings 的写入权限。")
         if self.path == "/api/voices":
             try:
                 return self.send_json(voices.create(data))
@@ -449,6 +483,8 @@ class Studio(BaseHTTPRequestHandler):
         key = data.get("model")
         if self.path != "/api/rescan" and (not isinstance(key, str) or key not in CATALOG):
             return self.reply(400, "请选择模型库中的模型。")
+        if self.path != "/api/rescan" and key in ONLINE and self.path not in ("/api/select", "/api/speech"):
+            return self.reply(400, "在线模型无需安装或删除，请在模型库管理连接。")
         if self.path in ("/api/select", "/api/speech") and key not in MODELS:
             return self.reply(400, "请在音乐室使用歌曲模型。")
         if self.path == "/api/music" and key != "yue2":
@@ -475,18 +511,21 @@ class Studio(BaseHTTPRequestHandler):
     def model_call(self, key, data):
         if self.path == "/api/rescan":
             with prepare.downloads:
-                for model in CATALOG:
+                for model in prepare.states:
                     if prepare.states[model]["status"] not in prepare.installing:
                         scan(model)
         else:
             if self.path == "/api/speech" and key != active:
                 return self.reply(409, "当前模型已更改，请确认选择后再生成。")
-            allowed = ("ready", "runtime") if self.path == "/api/delete" else ("ready",)
-            if prepare.states[key]["status"] not in allowed:
-                return self.reply(409, "请先安装模型或重新扫描本地文件。")
-            scan(key)
-            if prepare.states[key]["status"] not in allowed:
-                return self.reply(409, "模型文件已更改，请重新扫描。")
+            if key in ONLINE:
+                check_speech_model(key)
+            else:
+                allowed = ("ready", "runtime") if self.path == "/api/delete" else ("ready",)
+                if prepare.states[key]["status"] not in allowed:
+                    return self.reply(409, "请先安装模型或重新扫描本地文件。")
+                scan(key)
+                if prepare.states[key]["status"] not in allowed:
+                    return self.reply(409, "模型文件已更改，请重新扫描。")
             if self.path == "/api/select":
                 select(key)
             elif self.path == "/api/delete":
