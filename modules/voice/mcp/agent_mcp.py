@@ -1,4 +1,4 @@
-"""stdio tools for the running DSS studio. Only explicit WAV replies reach disk."""
+"""stdio tools for the running DSS studio. The studio owns the saved task files."""
 import asyncio
 import http.client
 import json
@@ -17,7 +17,7 @@ from mcp_types import CallToolResult, EmptyResult, RequestParams, TextContent
 # The host launches this file by absolute path from its own working directory.
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-from modules.voice.config import AUTO_RULE, OUTPUT, PERFORMANCE_NOTICE, PORT, agent_file
+from modules.voice.config import AUTO_RULE, OUTPUT, PERFORMANCE_NOTICE, PORT, task_file
 
 bridge = uuid.uuid4().hex
 leases = set()
@@ -31,7 +31,9 @@ def audio_result(data, task_id=None):
         raise ValueError("请使用项目内的语音输出目录。")
     try:
         if task_id is not None:
-            path = agent_file(task_id)
+            path = task_file(task_id)
+            if not path.exists():  # A running older studio still uses the previous directory.
+                path = OUTPUT / "agent-voice" / path.name
             if path.resolve() != path or not path.is_file():
                 raise ValueError("语音文件已经移动，请检查语音室输出目录。")
         else:
@@ -53,7 +55,8 @@ def call(action, scope="", text=None, scene=None, task_id=None, *, performance=N
     connection = http.client.HTTPConnection("127.0.0.1", PORT, timeout=timeout)
     try:
         body = json.dumps({"action": action, "text": text, "scene": scene, "supportsAuto": True,
-                           "supportsResults": True, "supportsPerformance": True, "task_id": task_id,
+                           "supportsResults": True, "supportsTaskFiles": True, "supportsPerformance": True,
+                           "task_id": task_id,
                            "performance": performance,
                            "scope": scope, "sessions": len(leases)},
                           ensure_ascii=False).encode()

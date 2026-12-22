@@ -1,4 +1,4 @@
-"""Route each Agent reply to the studio player, WAV output, or both."""
+"""Route each saved reply to the studio player, the requesting Agent, or both."""
 import json
 import random
 import re
@@ -203,7 +203,7 @@ class AgentAudio:
             elif owner in connected:
                 result["connection"] = {"host": self.clients[owner].host, "pid": self.clients[owner].pid,
                                         "id": owner[:8]}
-                files = [j for j in jobs if j.mode != "speak" and not j.legacy]
+                files = [j for j in jobs if j.returns_file and not j.legacy]
                 result["fileTasks"] = [{"task_id": j.id, "status": j.status, "ready": bool(j.path)}
                                        for i, j in enumerate(files) if j.active or i >= len(files) - 20]
             return result
@@ -223,7 +223,7 @@ class AgentAudio:
         with self.lock, self.tasks.changed:
             job = self.tasks.jobs.get(task_id)
             if (owner in self.clients and owner not in self.restrictions and job and not job.revoked
-                    and (owner, scope) == (job.owner, job.scope) and job.mode != "speak"
+                    and (owner, scope) == (job.owner, job.scope) and job.returns_file
                     and job.legacy == legacy):
                 return job
 

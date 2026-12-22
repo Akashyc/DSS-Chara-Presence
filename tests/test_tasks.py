@@ -18,8 +18,8 @@ class TasksTest(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.cache = Path(folder.name)
-        self.enterContext(patch.object(config, "CACHE", self.cache))
+        self.output = Path(folder.name).resolve()
+        self.enterContext(patch.object(config, "OUTPUT", self.output))
         self.queue = TaskQueue()
         self.addCleanup(self.queue.close)
 
@@ -29,10 +29,11 @@ class TasksTest(unittest.TestCase):
         self.addCleanup(gate.set)
 
         def generate(data, emit, stop, *, want_wav):
+            self.assertTrue(want_wav)
             started.append(data["text"])
             emit(b"ab")
             gate.wait(3)
-            return None, .1, .2
+            return b"audio", .1, .2
 
         self.enterContext(patch.object(tasks.speech, "synthesize", generate))
         first = self.queue.submit(voice("first"))
@@ -52,12 +53,12 @@ class TasksTest(unittest.TestCase):
         self.queue.playback(first.id, "ended", 1)
         self.assertIs(self.queue.head(), second)
         self.assertTrue(first.info()["replayable"])
-        self.assertFalse(first.info()["download"])
-        self.assertEqual(first.pcm, b"ab")
-        self.assertFalse(list(self.cache.iterdir()))
-        self.queue.close()
+        self.assertTrue(first.info()["download"])
         self.assertFalse(first.pcm)
-        self.assertFalse(first.replayable)
+        self.assertEqual(set(self.output.iterdir()), {first.path, second.path})
+        self.queue.close()
+        self.assertFalse(second.pcm)
+        self.assertEqual(first.path.read_bytes(), b"audio")
 
     @patch.object(resources, "resident", return_value=(0, 0))
     def test_vram_admission(self, resident):
@@ -104,7 +105,7 @@ class TasksTest(unittest.TestCase):
 
         self.enterContext(patch.object(resources, "capacity", return_value=start))
         self.enterContext(patch.object(tasks.music, "generate", generate))
-        self.enterContext(patch.object(tasks.speech, "synthesize", return_value=(None, .1, .2)))
+        self.enterContext(patch.object(tasks.speech, "synthesize", return_value=(b"voice", .1, .2)))
         self.queue.submit(song)
         self.queue.submit(other)
         self.assertTrue(other.done.wait(2))
@@ -112,10 +113,14 @@ class TasksTest(unittest.TestCase):
         gate.set()
         self.assertTrue(song.done.wait(2))
         self.assertEqual((song.path.read_bytes(), song.score), (b"stereo", "C"))
+        self.queue.close()
+        score = song.path.with_suffix(".abc")
+        self.assertEqual(score.read_text(), "C")
+        self.assertEqual(set(self.output.iterdir()), {song.path, score, other.path})
 
     def test_parallel_failure_only_blocks_on_memory_shortage(self):
         self.enterContext(patch.object(resources, "capacity", return_value=Capacity(None, 0, 32 * GiB)))
-        self.enterContext(patch.object(tasks.speech, "synthesize", return_value=(None, .1, .2)))
+        self.enterContext(patch.object(tasks.speech, "synthesize", return_value=(b"voice", .1, .2)))
         for failure in (tasks.InvalidInput("请检查歌词"), MemoryError()):
             speech = Job({"model": "kitten"}, "speak")
 
@@ -135,7 +140,7 @@ class TasksTest(unittest.TestCase):
         gate = threading.Event()
         self.addCleanup(gate.set)
         self.enterContext(patch.object(resources, "capacity", return_value=Capacity(None, 0, 32 * GiB)))
-        self.enterContext(patch.object(tasks.speech, "synthesize", return_value=(None, .1, .2)))
+        self.enterContext(patch.object(tasks.speech, "synthesize", return_value=(b"voice", .1, .2)))
 
         def generate(request, stop, send, **kwargs):
             gate.wait(3)
@@ -153,8 +158,9 @@ class TasksTest(unittest.TestCase):
         self.assertTrue(last.done.wait(2))
         self.assertEqual(music.status, "failed")
         self.assertFalse(last.stop.is_set())
+        self.assertEqual(list(self.output.iterdir()), [last.path])
 
-    def test_session_results(self):
+    def test_persistent_results(self):
         self.enterContext(patch.object(tasks.speech, "synthesize", side_effect=[(b"a", 1, 2), (b"b", 2, 3)]))
         first, second = [self.queue.submit(voice("same", "preview")) for _ in range(2)]
         self.assertTrue(second.done.wait(2))
@@ -162,9 +168,24 @@ class TasksTest(unittest.TestCase):
         self.assertEqual(first.path.read_bytes(), b"a")
         self.assertEqual(second.path.read_bytes(), b"b")
         self.assertEqual(len(self.queue.snapshot()), 2)
-        saved = self.cache / "saved.wav"
+        saved = self.output / "saved.wav"
         saved.write_bytes(b"saved")
         self.queue.close()
-        self.assertFalse(first.path.exists())
-        self.assertFalse(second.path.exists())
+        self.assertEqual(set(self.output.iterdir()), {saved, first.path, second.path})
+        self.assertEqual(TaskQueue().snapshot(), [])
         self.assertEqual(saved.read_bytes(), b"saved")
+
+    def test_song_publish_does_not_overwrite_or_leave_orphans(self):
+        def generate(request, stop, send, destination):
+            destination.write_bytes(b"song")
+            send({"score": "C", "load": 1, "elapsed": 2})
+
+        song = Job({"model": "yue2"}, "song")
+        existing = config.task_file(song.id)
+        existing.write_bytes(b"saved")
+        with patch.object(tasks.music, "generate", generate):
+            self.assertTrue(self.queue.submit(song).done.wait(2))
+        self.assertEqual(song.status, "failed")
+        self.assertFalse(song.info()["download"])
+        self.assertEqual(list(self.output.iterdir()), [existing])
+        self.assertEqual(existing.read_bytes(), b"saved")

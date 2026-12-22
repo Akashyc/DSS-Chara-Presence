@@ -37,18 +37,19 @@ def release():
 
 def generate(request, stop, send, *, destination=None):
     global worker
-    from ..config import CACHE, MUSIC_DIR, YUE_ENV
+    from ..config import CACHE, MUSIC_DIR, OUTPUT, YUE_ENV
     from ..server.prepare import check_location
     from ..server.voices import InvalidInput
     from .drama import read_events
     from .speech import Cancelled
 
-    check_location(CACHE, CACHE)
-    CACHE.mkdir(parents=True, exist_ok=True)
+    if destination is None:
+        check_location(CACHE, CACHE)
+        CACHE.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
     with (tempfile.TemporaryDirectory(dir=CACHE, prefix="song-") if destination is None else nullcontext()) as folder:
         target = destination if destination is not None else Path(folder) / "song.wav"
-        check_location(target, CACHE)
+        check_location(target, OUTPUT if destination is not None else CACHE)
         events = queue.Queue()
         # On Windows the venv launcher would leave its CUDA child running after cancellation.
         worker = subprocess.Popen(

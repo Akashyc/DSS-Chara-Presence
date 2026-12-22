@@ -39,7 +39,7 @@ class DramaTest(unittest.TestCase):
         self.assertEqual(len(chunks), 2)
         return wav, chunks
 
-    def test_play_only_avoids_wav(self):
+    def test_raw_engine_stream_without_wav(self):
         with patch.object(wave, "open", side_effect=AssertionError("unexpected WAV")):
             wav, chunks = self.render(False)
         self.assertIsNone(wav)

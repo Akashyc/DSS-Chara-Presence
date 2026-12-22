@@ -1,7 +1,5 @@
 """One local queue for speech and music. Generation and playback finish independently."""
-import io
 import os
-import tempfile
 import threading
 import time
 import uuid
@@ -40,7 +38,6 @@ class Job:
     source: int = 0
     legacy: bool = False
     revoked: bool = False
-    memory: bytes | None = None
     stamp: os.stat_result | None = None
     truncated: bool = False
     submitted: float = field(default_factory=time.monotonic)
@@ -68,22 +65,23 @@ class Job:
         return not self.done.is_set() or bool(self.play)
 
     @property
+    def returns_file(self):
+        return self.mode in ("both", "message")
+
+    @property
     def replayable(self):
-        return (not self.song and self.status == "finished" and not self.active
-                and bool(self.pcm or self.path or self.memory))
+        return not self.song and self.path is not None and not self.active
 
     def info(self):
         return {"id": self.id, "host": self.host, "mode": self.mode, "model": self.model,
                 "voice": self.voice, "status": self.status, "generating": self.state == "generating",
                 "active": self.active, "play": self.play, "wait": self.wait, "progress": self.progress,
-                "error": self.error, "download": self.path is not None or self.memory is not None,
+                "error": self.error, "download": self.path is not None,
                 "source": self.source, "notice": self.notice, "replayable": self.replayable,
-                "unconfirmed": self.memory is not None, "score": bool(self.score),
+                "score": self.path is not None and bool(self.score),
                 "load": self.load, "elapsed": self.elapsed, "truncated": self.truncated}
 
     def audio(self):
-        if self.memory is not None:
-            return io.BytesIO(self.memory)
         if not self.path or self.path.resolve() != self.path or not self.stamp:
             raise FileNotFoundError
         stream = self.path.open("rb")
@@ -94,71 +92,46 @@ class Job:
             raise FileNotFoundError
         return stream
 
-    def save_agent(self, wav):
-        if self.legacy:
-            self.memory = wav
-            return
-        target = config.agent_file(self.id)
-        prepare.check_location(target, config.OUTPUT)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        part = target.with_suffix(".part")
-        with part.open("xb") as stream:
-            try:
-                stream.write(wav)
-                stream.flush()
-            except OSError:
-                stream.close()
-                part.unlink(missing_ok=True)
-                raise
-        try:
-            if target.exists():
-                raise FileExistsError
-            part.rename(target)
-            self.path = target
-        finally:
-            part.unlink(missing_ok=True)
 
-
-class Results:
-    """Only the files created for this run are eligible for removal."""
+class TaskFiles:
+    """Stage one task's files in the output directory, publishing the WAV last."""
 
     def __init__(self):
-        self.folder = None
         self.owned = {}
-        self.lock = threading.Lock()
 
-    def create(self, job):
-        with self.lock:
-            if self.folder is None:
-                prepare.check_location(config.CACHE, config.CACHE)
-                config.CACHE.mkdir(parents=True, exist_ok=True)
-                self.folder = Path(tempfile.mkdtemp(prefix="results-", dir=config.CACHE))
-            path = self.folder / (job.id + ".wav")
-            prepare.check_location(path, self.folder)
-            with path.open("xb") as stream:
-                self.owned[path] = os.fstat(stream.fileno())
-            return path
+    def stage(self, target, data=None):
+        prepare.check_location(target, config.OUTPUT)
+        config.OUTPUT.mkdir(parents=True, exist_ok=True)
+        part = target.with_suffix(target.suffix + ".part")
+        with part.open("xb") as stream:
+            self.owned[part] = os.fstat(stream.fileno())
+            if data is not None:
+                stream.write(data)
+        return part
 
-    def remove(self, path):
-        try:
-            current = path.lstat()
-            if (path.resolve() != path or path.parent != self.folder or current.st_nlink != 1
-                    or not os.path.samestat(self.owned[path], current)):
-                raise OSError("文件归属已变化")
-            path.unlink()
-            del self.owned[path]
-        except OSError as error:
-            print(f"已保留临时结果 {path.name}（{error}）。", flush=True)
+    def check(self, path):
+        current = path.lstat()
+        if (path.resolve() != path or current.st_nlink != 1
+                or not os.path.samestat(self.owned[path], current)):
+            raise OSError("文件归属已变化")
+        return current
 
-    def close(self):
-        if self.folder:
-            for path in list(self.owned):
-                self.remove(path)
+    def publish(self):
+        for part in reversed(list(self.owned)):
+            target = part.with_suffix("")
+            self.check(part)
+            if target.exists() or target.is_symlink():
+                raise FileExistsError
+            part.rename(target)
+            self.owned[target] = self.owned.pop(part)
+
+    def discard(self):
+        for path in self.owned:
             try:
-                if self.folder.resolve() == self.folder:
-                    self.folder.rmdir()
+                self.check(path)
+                path.unlink()
             except OSError as error:
-                print(f"临时目录仍有文件，已保留（{error}）。", flush=True)
+                print(f"已保留未完成的结果 {path.name}（{error}）。", flush=True)
 
 
 class TaskQueue:
@@ -166,7 +139,6 @@ class TaskQueue:
         self.changed = threading.Condition()
         self.jobs = {}
         self.running = {}
-        self.results = Results()
         self.budget = resources.Budget()
         self.enabled = True
         self.closed = False
@@ -208,8 +180,7 @@ class TaskQueue:
                 if not job.done.is_set() or job.offset * 2 < len(job.pcm):
                     raise InvalidInput("当前语音尚未播放完毕。")
                 job.play = ""
-                if job.mode != "speak":
-                    job.pcm.clear()
+                job.pcm.clear()
             elif state == "failed":
                 self.cancel(job.id, error="网页播放失败，请检查音频设备。")
             else:
@@ -296,33 +267,30 @@ class TaskQueue:
                     return
                 self.budget.start = None
                 job.peer, running.peer = running.model, job.model
-        path = None
+        files = TaskFiles()
         try:
             if job.stop.is_set():
                 raise speech.Cancelled
             def emit(item):
                 self._emit(job, item)
 
+            path = config.task_file(job.id)
             if job.song:
-                path = self.results.create(job)
                 job.progress = {"stage": "load"}
                 music.generate({k: v for k, v in job.data.items() if k != "model"}, job.stop,
-                               emit, destination=path)
+                               emit, destination=files.stage(path))
+                if job.score:
+                    files.stage(path.with_suffix(".abc"), job.score.encode("utf-8"))
             else:
                 wav, job.load, job.elapsed = speech.synthesize(
-                    job.data, emit if job.play else None, job.stop, want_wav=job.mode != "speak")
-                if job.mode == "preview" and not job.stop.is_set():
-                    path = self.results.create(job)
-                    path.write_bytes(wav)
+                    job.data, emit if job.play else None, job.stop, want_wav=True)
+                files.stage(path, wav)
             with self.changed:
                 if job.stop.is_set():
                     raise speech.Cancelled
-                if job.mode in ("message", "both"):
-                    job.save_agent(wav)
-                else:
-                    job.path = path
-                if job.path:
-                    job.stamp = job.path.stat()
+                files.publish()
+                job.stamp = files.check(path)
+                job.path = path
                 job.state = "finished"
         except speech.Cancelled:
             job.stop.set()
@@ -344,8 +312,8 @@ class TaskQueue:
             with self.changed:
                 del self.running[job.song]
                 if job.stop.is_set() or job.error:
-                    if path and not job.path:
-                        self.results.remove(path)
+                    if not job.path:
+                        files.discard()
                     job.state = "failed" if job.error else "stopped"
                     job.play = job.score = ""
                     job.pcm.clear()
@@ -367,4 +335,3 @@ class TaskQueue:
             self.changed.wait_for(lambda: not self.running)
             for job in self.jobs.values():
                 job.pcm.clear()
-        self.results.close()

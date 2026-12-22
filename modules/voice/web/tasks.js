@@ -129,8 +129,7 @@ export function createTasks(app) {
     el.querySelector(".jobDownload").hidden = !job.download;
     el.querySelector(".jobScore").hidden = !job.score;
     const note = el.querySelector(".jobNote");
-    note.textContent = job.error || (job.unconfirmed ? "文件交付未确认，请下载保存并更新 MCP。" :
-      job.truncated ? "歌曲达到生成长度上限，可能未唱完。" : job.notice || "");
+    note.textContent = job.error || (job.truncated ? "歌曲达到生成长度上限，可能未唱完。" : job.notice || "");
     note.hidden = !note.textContent;
     return el;
   }

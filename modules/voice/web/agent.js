@@ -163,8 +163,9 @@ export function createAgent(app) {
     quickReply.title = "更改 " + hostName(host.value) + " 的回复方式";
     quickReply.setAttribute("aria-label", quickReply.title);
     const mode = selectedMode();
-    $("#returnOption").hidden = $("#playHint").hidden = mode === "message";
-    $("#fileHint").hidden = mode === "speak";
+    $("#returnOption").hidden = mode === "message";
+    $("#deliveryHint").textContent = mode === "speak" ? "仅播放时，Agent 只收到回执。" :
+      "同一份 WAV 会返回给 Agent，供其在会话中发送。";
     const auto = selectedAuto();
     const outdated = info.clientCount - info.autoClientCount;
     const reminder = $("#autoReconnect");

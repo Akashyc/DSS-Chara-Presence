@@ -33,13 +33,13 @@ class DeliveryTest(unittest.TestCase):
         self.synth = self.enterContext(patch.object(speech, "synthesize", return_value=(self.wav, 1, 2)))
         self.agent.settings({"voice": "demo", "model": "breeze-q4", "replyMode": "message"})
 
-    def call(self, action="reply", owner="a", scope="b", modern=True, **args):
+    def call(self, action="reply", owner="a", scope="b", modern=True, task_files=True, **args):
         handler = app.Studio.__new__(app.Studio)
         handler.identify_bridge = lambda: ("Codex", 123)
         handler.send_json = lambda data: (200, data, {})
         handler.reply = lambda code, data, *_, **headers: (code, data, headers)
         return handler.mcp_call({"action": action, "scope": scope * 32, "text": "早安。",
-                                 "supportsResults": modern, **args}, owner * 64)
+                                 "supportsResults": modern, "supportsTaskFiles": task_files, **args}, owner * 64)
 
     def test_owner_only_result(self):
         code, data, headers = self.call()
@@ -67,21 +67,26 @@ class DeliveryTest(unittest.TestCase):
         self.agent.settings({"replyMode": "speak"})
 
         def speak(data, emit, stop, *, want_wav):
-            self.assertFalse(want_wav)
+            self.assertTrue(want_wav)
             emit(b"cd")
-            return None, 1, 2
+            return self.wav[:-2] + b"cd", 1, 2
 
         self.synth.side_effect = speak
         _, response, _ = self.call()
         key = response["task_id"]
+        self.assertEqual(response["status"], "accepted")
+        self.assertNotIn("path", response)
         self.assertTrue(self.tasks.jobs[key].done.wait(2))
         self.assertEqual(handler.replay(key)[0], 404)
         self.tasks.playback(key, "ended", 1)
+        self.assertFalse(self.tasks.jobs[key].pcm)
+        self.assertEqual(config.task_file(key).read_bytes(), self.wav[:-2] + b"cd")
         self.assertEqual(handler.replay(key), (200, b"cd"))
         self.assertEqual(handler.replay(key), (200, b"cd"))
         self.assertEqual(self.call("result", task_id=key)[0], 404)
+        self.assertNotIn(key, str(self.call("status")[1]["fileTasks"]))
         self.assertEqual(self.synth.call_count, 2)
-        self.assertEqual(len(list(self.output.iterdir())), 1)
+        self.assertEqual(len(list(self.output.iterdir())), 2)
 
     def test_performance_stays_with_one_request(self):
         inputs = []
@@ -143,13 +148,15 @@ class DeliveryTest(unittest.TestCase):
 
     def test_legacy_single_writer(self):
         code, data, headers = self.call(modern=False)
-        self.assertEqual((code, data), (200, self.wav))
+        self.assertEqual((code, data["status"]), (200, "finished"))
         self.assertNotIn("X-DSS-Task", headers)
-        self.assertFalse(self.output.exists())
         job = next(iter(self.tasks.jobs.values()))
-        self.assertTrue(job.info()["unconfirmed"])
-        self.assertEqual(job.audio().read(), data)
+        self.assertIn(job.path.name, data["message"])
+        self.assertEqual(job.path.read_bytes(), self.wav)
         self.assertEqual(self.call("result", task_id=job.id)[0], 404)
+        _, older, _ = self.call(task_files=False)
+        self.assertIn(config.task_file(older["task_id"]).name, older["message"])
+        self.assertEqual(self.call("result", task_id=older["task_id"], task_files=False)[1], older)
         gate = threading.Event()
         self.addCleanup(gate.set)
         self.synth.side_effect = lambda *a, **kw: (gate.wait(3) and self.wav, 1, 2)
@@ -159,4 +166,4 @@ class DeliveryTest(unittest.TestCase):
         self.assertIn("本次记录", pending["message"])
         gate.set()
         self.assertTrue(self.tasks.jobs[pending["task_id"]].done.wait(2))
-        self.assertFalse(self.output.exists())
+        self.assertEqual(len(list(self.output.iterdir())), 3)

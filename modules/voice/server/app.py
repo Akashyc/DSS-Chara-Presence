@@ -221,8 +221,9 @@ class Studio(BaseHTTPRequestHandler):
             return self.send_json({**info, "model": model,
                                    "supportsPerformance": supports_performance and model in MODELS
                                    and CATALOG[model].performance})
+        task_files = data.get("supportsTaskFiles") is True
         if action == "result":
-            return self.file_reply(owner, scope, task_id)
+            return self.file_reply(owner, scope, task_id, task_files=task_files)
 
         legacy = data.get("supportsResults") is not True
         try:
@@ -234,13 +235,13 @@ class Studio(BaseHTTPRequestHandler):
             return self.skip_auto() if action == "auto" else self.reply(400, str(error))
         if not job:
             return self.skip_auto()
-        if job.mode == "speak":
+        if not job.returns_file:
             return self.send_json({"success": True, "status": "accepted", "mode": job.mode, "task_id": job.id,
                                    "message": "已加入本页播放队列，仅播放，不返回 WAV，无需重发。" + job.notice})
         job.done.wait(max(0, deadline - time.monotonic()))
-        return self.file_reply(owner, scope, job.id, legacy)
+        return self.file_reply(owner, scope, job.id, legacy, task_files=task_files)
 
-    def file_reply(self, owner, scope, task_id, legacy=False):
+    def file_reply(self, owner, scope, task_id, legacy=False, *, task_files):
         job = agent.result(owner, scope, task_id, legacy)
         if not job:
             return self.reply(404, "当前会话没有该文件任务。")
@@ -249,14 +250,19 @@ class Studio(BaseHTTPRequestHandler):
                    "稍后在原会话用 avatar_voice_result(task_id) 取回，无需再次生成。")
             return self.send_json({"success": True, "status": job.status, "task_id": job.id,
                                    "message": f"语音任务 {job.id} 尚未完成。{how}" + job.notice})
-        if not job.path and job.memory is None:
+        if not job.path:
             return self.reply(409, job.error or "本次语音已停止。")
         try:
             with job.audio() as stream:
+                # Old bridges either look under agent-voice or save a second copy on audio/wav.
+                if not task_files or legacy:
+                    link = quote(job.path.as_posix(), safe="/:")
+                    return self.send_json({"success": True, "status": "finished", "task_id": job.id,
+                                           "message": f"[语音文件 WAV]({link})" + job.notice})
                 wav = stream.read()
         except OSError:
             return self.reply(404, "这份 WAV 已被移动或修改，请检查语音输出目录。")
-        headers = {} if legacy else {"X-DSS-Task": job.id}
+        headers = {"X-DSS-Task": job.id}
         if job.notice:
             headers["X-DSS-Performance"] = "unsupported"
         return self.reply(200, wav, "audio/wav", **headers)
@@ -284,13 +290,11 @@ class Studio(BaseHTTPRequestHandler):
             job = tasks.jobs.get(task_id)
             if not job or not job.replayable:
                 return self.reply(404, "这条语音暂时无法重播。")
-            pcm = bytes(job.pcm)
-        if not pcm:
-            try:
-                with job.audio() as stream, wave.open(stream, "rb") as wav:
-                    pcm = wav.readframes(wav.getnframes())
-            except (OSError, EOFError, wave.Error):
-                return self.reply(404, "无法播放这份 WAV，文件可能已移动。")
+        try:
+            with job.audio() as stream, wave.open(stream, "rb") as wav:
+                pcm = wav.readframes(wav.getnframes())
+        except (OSError, EOFError, wave.Error):
+            return self.reply(404, "无法播放这份 WAV，文件可能已移动。")
         return self.reply(200, pcm, "application/octet-stream")
 
     def download(self, task_id, score):

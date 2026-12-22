@@ -74,7 +74,7 @@ class SessionTest(unittest.TestCase):
         self.assertTrue(self.page.expire())
         self.assertFalse(self.page.expire())
 
-    def test_shutdown_cleanup(self):
+    def test_shutdown_preserves_finished_outputs(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(config, "OUTPUT", Path(tmp) / "voice"), \
                 patch.object(config, "CACHE", Path(tmp) / "cache"), \
                 patch.object(tasks.speech, "synthesize", return_value=(b"audio", 1, 2)):
@@ -85,7 +85,9 @@ class SessionTest(unittest.TestCase):
             self.assertTrue(saved.done.wait(2))
             self.page.detach(self.a)
             self.queue.close()
-            self.assertFalse(work.path.exists())
+            self.assertEqual(work.path.read_bytes(), b"audio")
+            self.assertEqual(work.path.parent, saved.path.parent)
+            self.assertFalse((Path(tmp) / "cache").exists())
             self.assertEqual(saved.path.read_bytes(), b"audio")
             self.assertFalse(work.active)
             self.assertFalse(saved.active)

@@ -78,7 +78,7 @@
       </div>
       <div id="taskItems"></div>
       <div class="taskFoot">
-        <span>本次语音可逐条重播。关闭后清理临时结果，请先保存需要的作品。</span>
+        <span>任务结果保存在 data/outputs/，关闭后仍保留。这里只显示本次运行的记录。</span>
         <button id="recent" aria-controls="historyFeed" aria-expanded="false">本次记录</button>
       </div>
       <div id="historyFeed" hidden></div>
@@ -119,10 +119,10 @@
         <fieldset id="replyModes">
           <legend>回复方式</legend>
           <label><input type="radio" name="replyMode" value="speak" checked>在本页播放<small>边生成边播，可暂停</small></label>
-          <label><input type="radio" name="replyMode" value="message">仅返回文件<small>生成 WAV，手动播放</small></label>
+          <label><input type="radio" name="replyMode" value="message">仅返回文件<small>交给 Agent，不自动播放</small></label>
         </fieldset>
-        <label class="consent" id="returnOption"><input id="returnAudio" type="checkbox">同时返回 WAV 文件</label>
-        <p id="fileHint" hidden>WAV 会返回给 Agent，并保存在 data/outputs/agent-voice。关闭语音室后文件仍保留。</p>
+        <label class="consent" id="returnOption"><input id="returnAudio" type="checkbox">同时将 WAV 文件返回给 Agent</label>
+        <p id="fileHint">所有语音都保存到 data/outputs/。<span id="deliveryHint">仅播放时，Agent 只收到回执。</span></p>
         <div id="autoReply" hidden>
           <label for="autoMode">自动语音</label>
           <select id="autoMode" aria-describedby="autoHint">
@@ -141,7 +141,7 @@
           <p id="autoHint" aria-live="polite"></p>
           <p id="autoReconnect" role="status" hidden></p>
         </div>
-        <p><span id="playHint">仅播放时不生成 WAV。</span>按宿主保存，MCP 连接后即可使用。关闭本页将退出语音室。</p>
+        <p>设置按宿主保存，MCP 连接后即可使用。关闭本页将退出语音室。</p>
         <p id="noVoices" hidden>请先到<a href="#studio">语音室</a>克隆音色。</p>
         <div class="confirm-actions">
           <span role="status" id="profileStatus"></span>
@@ -278,7 +278,7 @@
     <section class="card" id="songOutput" aria-label="歌曲试听">
       <div class="row"><h2>歌曲试听</h2><span id="songNotice" role="status">等待生成</span></div>
       <ol id="songSteps" hidden><li>载入</li><li>编曲</li><li>演唱</li><li>合成</li><li>解码</li></ol>
-      <p id="songEmpty">生成通常需要几分钟。歌曲和乐谱会保留到本次语音室关闭。</p>
+      <p id="songEmpty">生成通常需要几分钟。歌曲和同名乐谱会自动保存到 data/outputs/。</p>
       <p class="progress" id="songError" role="alert"></p>
       <div id="songTrack"></div>
     </section>
@@ -449,18 +449,18 @@
   <p>Breeze 收到一小段音频后开播，Kitten 和 Drama 3 按句段播放。合成跟不上时会等下一段。首播是从点击生成到浏览器安排第一段播放的时间，包含载入和缓冲。可暂停、继续或停止。取消勾选后仍可等整段生成再手动播放。</p>
   <h3>让 Agent 开口</h3>
   <p>在「Agent 连接」复制 MCP 配置。选择宿主，分别保存音色、语音模型、回复方式和自动语音频率。未单独设置的宿主沿用通用设置。「跟随语音室」使用试听模型，指定模型只影响这个宿主。电脑每次只合成一条语音。</p>
-  <p>保存后连接即可使用。顶部只切换所选宿主的回复方式。仅播放不创建 WAV。文件任务排队较久时，原会话可凭任务号用 avatar_voice_result 取回。旧版连接请先在「本次记录」下载，重连 MCP 后的新任务才支持取件。</p>
+  <p>保存后连接即可使用。顶部只切换所选宿主的回复方式。仅播放也会保存 WAV，Agent 只收到回执。选择返回文件后，Agent 可将同一份 WAV 发到会话里。排队较久时，原会话可凭任务号用 avatar_voice_result 取回。旧连接可能只收到本机文件链接，重连 MCP 后可直接接收音频。</p>
   <p>普通对话由 Agent 主动提交一句口语，语音室再按频率决定是否开口。支持共享的 Codex 按会话分别计次和停止，其他客户端按连接处理。明确要求朗读时直接发，要求安静时跳过。</p>
   <p>使用 Breeze 时，Agent 可根据角色和上下文决定语气，优先遵从指定的读法。升级后请在宿主重连 MCP。若 Agent 没有主动调用，可从「MCP 连接配置」选择「自动语音规则」，复制给 Agent。</p>
   <h3>任务与退出</h3>
   <p>点播放器右侧「任务」可查看进度、取消排队或停止一项。点「固定」可在页面中展开。语音依次播放，暂停时仍可生成后续语音。浏览器阻止自动播放时，点「点击开始播放」。</p>
-  <p>在「本次记录」点「播放」可单独重听某条语音，无需重新生成。「仅播放」的声音只保留在内存中。试听、歌曲和对应乐谱可下载。</p>
-  <p>只允许打开一个语音室。刷新后继续，关闭页面约 5 秒后服务退出，清理本次播放缓存、未另存的试听和歌曲。已保存的 Agent 文件和设置保留。</p>
+  <p>所有完成的语音、手动试听、歌曲和对应的 ABC 乐谱都保存在 data/outputs/。在「本次记录」可单独重听语音，或下载一份副本。</p>
+  <p>只允许打开一个语音室。刷新后继续，关闭页面约 5 秒后服务退出。再次启动时列表从空白开始，之前的文件仍在原目录。</p>
   <p>语音和音乐各自排队。可用资源充足时可以同时生成。缺少显存数据或余量不足时会等待，当前任务结束后再继续。</p>
   <h3>管理宿主连接</h3>
   <p>在「连接状态」点「管理」，按宿主名和 MCP 进程号区分连接。断开会停止该连接的语音，恢复后可继续使用。删除还会移除这条记录，需在宿主重新连接 MCP 才能再次接入。两种操作都保留宿主配置和已有文件。</p>
   <h3>试听与保存</h3>
-  <p>拖动波形可定位。试听会降低较响片段的音量，下载的 WAV 保持原始音量。需要长期保留的试听和歌曲，请在关闭页面前下载。</p>
+  <p>拖动波形可定位。试听会降低较响片段的音量，自动保存和下载的 WAV 均保持原始音量。</p>
   <h3>怎么看耗时</h3>
   <p>载入是准备模型的时间。合成耗时包含参考音处理，实时率越低，生成同样时长的语音就越快。Breeze 在每段合成后释放模型，Kitten 和 Drama 3 在切换前复用。</p>
   <h3>怎么看资源占用</h3>

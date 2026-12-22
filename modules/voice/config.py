@@ -12,14 +12,14 @@ MODELS_DIR = MODEL_ROOT / "voice"
 MUSIC_DIR = MODEL_ROOT / "music"
 SETTINGS = DATA / "settings"
 VOICES = DATA / "voices"
-OUTPUT = DATA / "outputs" / "agent-voice"
+OUTPUT = DATA / "outputs"
 CACHE = PROJECT / ".runtime" / "cache"
 PORTABLE = Path(sys.executable) == PROJECT / "tools/python/python.exe"
 KITTEN_ENV = PROJECT / ".runtime/kitten"
 YUE_ENV = PROJECT / ".runtime/yue2-1116bea-cu128"
 
 
-def agent_file(task_id):
+def task_file(task_id):
     if not isinstance(task_id, str) or not re.fullmatch("[0-9a-f]{32}", task_id):
         raise ValueError("语音任务编号无效。")
     return OUTPUT / f"DSS-{task_id}.wav"
