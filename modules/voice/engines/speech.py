@@ -1,6 +1,7 @@
 """Shared text validation, streaming and WAV output for the selected engine."""
 import io
 import re
+import unicodedata
 import wave
 from contextlib import nullcontext
 
@@ -41,11 +42,17 @@ def validate(data):
     text = data.get("text")
     if not isinstance(text, str) or not 1 <= len(text.strip()) <= 120 or "\x00" in text:
         raise InvalidInput("请填写 1 至 120 字的试听台词。")
-    return key, text.strip(), voices.reference(data.get("voice", voices.DEFAULT))
+    direction = data.get("performance")
+    if direction is not None and (
+        not isinstance(direction, str) or len(direction) > 120
+        or any(unicodedata.category(ch) in ("Cc", "Cf", "Cs", "Zl", "Zp") for ch in direction)
+    ):
+        raise InvalidInput("表演控制请写在一行内，最多 120 字，不含控制字符。")
+    return key, text.strip(), voices.reference(data.get("voice", voices.DEFAULT)), (direction or "").strip()
 
 
 def synthesize(data, emit=None, stop=None, *, want_wav=True):
-    key, text, (path, transcript, _) = validate(data)
+    key, text, (path, transcript, _), direction = validate(data)
     import numpy as np
 
     def check():
@@ -87,7 +94,7 @@ def synthesize(data, emit=None, stop=None, *, want_wav=True):
         else:
             release()
             from . import breeze
-            loading, elapsed = breeze.generate(key, text, path, transcript, deliver)
+            loading, elapsed = breeze.generate(key, text, path, transcript, deliver, performance=direction)
         check()
         if not audible:
             raise RuntimeError("Empty audio")

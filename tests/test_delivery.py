@@ -59,6 +59,57 @@ class DeliveryTest(unittest.TestCase):
         self.tasks.close()
         self.assertEqual(next(self.output.iterdir()).read_bytes(), self.wav)
 
+    def test_replay_uses_original_audio(self):
+        handler = app.Studio.__new__(app.Studio)
+        handler.reply = lambda code, data, *args: (code, data)
+        _, _, headers = self.call("file")
+        self.assertEqual(handler.replay(headers["X-DSS-Task"]), (200, b"ab"))
+        self.agent.settings({"replyMode": "speak"})
+
+        def speak(data, emit, stop, *, want_wav):
+            self.assertFalse(want_wav)
+            emit(b"cd")
+            return None, 1, 2
+
+        self.synth.side_effect = speak
+        _, response, _ = self.call()
+        key = response["task_id"]
+        self.assertTrue(self.tasks.jobs[key].done.wait(2))
+        self.assertEqual(handler.replay(key)[0], 404)
+        self.tasks.playback(key, "ended", 1)
+        self.assertEqual(handler.replay(key), (200, b"cd"))
+        self.assertEqual(handler.replay(key), (200, b"cd"))
+        self.assertEqual(self.call("result", task_id=key)[0], 404)
+        self.assertEqual(self.synth.call_count, 2)
+        self.assertEqual(len(list(self.output.iterdir())), 1)
+
+    def test_performance_stays_with_one_request(self):
+        inputs = []
+
+        def capture(data, *args, **kwargs):
+            inputs.append((data["text"], data.get("performance")))
+            return self.wav, 1, 2
+
+        self.synth.side_effect = capture
+        self.assertFalse(self.call("status")[1]["supportsPerformance"])
+        self.assertTrue(self.call("status", supportsPerformance=True)[1]["supportsPerformance"])
+        self.assertTrue(self.agent.info()["clients"][0]["supportsPerformance"])
+        self.agent.settings({"autoReply": {"mode": "interval", "value": 2}})
+        self.assertEqual(self.call("auto", scene="chat", performance="跳过")[1]["status"], "skipped")
+        self.call("auto", scene="chat", performance="轻声")
+        self.call("file", scope="c", performance="惊喜")
+        self.call()
+        self.assertEqual(inputs, [("早安。", "轻声"), ("早安。", "惊喜"), ("早安。", None)])
+        self.assertNotIn("轻声", str(self.tasks.snapshot()))
+        self.assertNotIn("performance", self.agent.info()["profiles"]["*"])
+        self.agent.settings({"model": "kitten"})
+        self.assertFalse(self.call("status", supportsPerformance=True)[1]["supportsPerformance"])
+        with patch.dict(app.prepare.states, {"kitten": {"status": "ready"}}):
+            code, wav, headers = self.call(performance="惊喜")
+        self.assertEqual((code, wav, headers["X-DSS-Performance"]), (200, self.wav, "unsupported"))
+        self.assertEqual(inputs[-1], ("早安。", None))
+        self.assertIn("不支持", self.tasks.snapshot()[-1]["notice"])
+
     def test_owner_released_during_admission(self):
         # The bridge was identified, but the model lock was busy when this chat closed.
         with patch.object(app, "models_lock") as lock:

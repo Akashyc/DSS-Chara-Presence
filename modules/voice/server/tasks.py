@@ -11,6 +11,7 @@ from pathlib import Path
 from .. import config
 from ..engines import drama, music, speech
 from . import prepare, resources
+from .catalog import CATALOG
 from .voices import InvalidInput
 
 
@@ -48,6 +49,10 @@ class Job:
         self.data = self.data.copy()
         self.model = self.data["model"]
         self.voice = self.data.get("voice")
+        self.notice = ""
+        if (self.data.get("performance") or "").strip() and not CATALOG[self.model].performance:
+            self.notice = config.PERFORMANCE_NOTICE
+            del self.data["performance"]
         self.song = self.mode == "song"
         if self.mode in ("speak", "both") or (self.mode == "preview" and self.data.get("stream")):
             self.play = "waiting"
@@ -62,12 +67,18 @@ class Job:
     def active(self):
         return not self.done.is_set() or bool(self.play)
 
+    @property
+    def replayable(self):
+        return (not self.song and self.status == "finished" and not self.active
+                and bool(self.pcm or self.path or self.memory))
+
     def info(self):
         return {"id": self.id, "host": self.host, "mode": self.mode, "model": self.model,
                 "voice": self.voice, "status": self.status, "generating": self.state == "generating",
                 "active": self.active, "play": self.play, "wait": self.wait, "progress": self.progress,
                 "error": self.error, "download": self.path is not None or self.memory is not None,
-                "source": self.source, "unconfirmed": self.memory is not None, "score": bool(self.score),
+                "source": self.source, "notice": self.notice, "replayable": self.replayable,
+                "unconfirmed": self.memory is not None, "score": bool(self.score),
                 "load": self.load, "elapsed": self.elapsed, "truncated": self.truncated}
 
     def audio(self):
@@ -197,7 +208,8 @@ class TaskQueue:
                 if not job.done.is_set() or job.offset * 2 < len(job.pcm):
                     raise InvalidInput("当前语音尚未播放完毕。")
                 job.play = ""
-                job.pcm.clear()
+                if job.mode != "speak":
+                    job.pcm.clear()
             elif state == "failed":
                 self.cancel(job.id, error="网页播放失败，请检查音频设备。")
             else:
@@ -353,4 +365,6 @@ class TaskQueue:
             for job in self.running.values():
                 job.done.set()
             self.changed.wait_for(lambda: not self.running)
+            for job in self.jobs.values():
+                job.pcm.clear()
         self.results.close()

@@ -123,7 +123,8 @@ export function createAgent(app) {
         client.sessions === 1 ? " · 1 个会话" :
         client.host === "Codex" && client.sessions == null ? " · 重连后可尝试共享" : "";
       row.querySelector("small").textContent = label + " · " + time + " 接入" + shared +
-        (client.supportsAuto ? "" : " · 需重连以启用自动语音");
+        (!client.supportsAuto ? " · 需重连以启用自动语音" :
+          client.supportsPerformance === false ? " · 重连后可传表演控制" : "");
       const toggle = row.querySelector(".outline"), remove = row.querySelector(".destructive");
       toggle.textContent = client.disconnected ? "恢复" : "断开";
       for (const button of [toggle, remove]) button.setAttribute("aria-label", button.textContent + " " + client.host + " " + label);
@@ -187,7 +188,7 @@ export function createAgent(app) {
   function showAgentConfig() {
     if ($("#clientFormat").value === "rule") {
       $("#agentConfig").textContent = autoRule;
-      $("#connectHelp").textContent = "若 Agent 没有主动发语音，请重新连接 MCP，再把这段规则发到当前对话。";
+      $("#connectHelp").textContent = "Breeze 支持 Agent 按语境选择读法。升级后请在宿主重连 MCP，必要时把规则发到当前对话。";
       $("#copyAgent span").textContent = "复制规则";
       return;
     }

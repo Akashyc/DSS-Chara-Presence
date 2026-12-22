@@ -38,7 +38,7 @@ def library():
     return dll
 
 
-def generate(model, text, path, transcript, emit):
+def generate(model, text, path, transcript, emit, *, performance=""):
     start = time.perf_counter()
     dll = library()
     # This DLL cannot open a UTF-8 absolute path containing Chinese folder names.
@@ -54,7 +54,8 @@ def generate(model, text, path, transcript, emit):
         if source_rate != rate:
             import soxr
             recording = soxr.resample(recording, source_rate, rate)
-        req = Request(text=text.encode(), ref_text=transcript.encode(), cfg_scale=1, seed=42,
+        req = Request(text=text.encode(), instruction=performance.encode() if performance else None,
+                      ref_text=transcript.encode(), cfg_scale=1, seed=42,
                       ref_audio=recording.ctypes.data_as(Floats), ref_audio_len=len(recording))
         failure = None
 

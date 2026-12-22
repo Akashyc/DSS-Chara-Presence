@@ -183,7 +183,8 @@ def scan(key):
 def catalog_info():
     return {
         key: {"name": model.name, "hardware": model.hardware, "advice": model.advice,
-              "experimental": model.experimental, "music": model.music, "size": sum(f.size for f in model.files),
+              "experimental": model.experimental, "music": model.music, "supportsPerformance": model.performance,
+              "size": sum(f.size for f in model.files),
               "files": [{"folder": str(f.path.parent), "name": f.path.name, "url": f.url}
                         for f in model.files]}
         for key, model in CATALOG.items()

@@ -143,6 +143,20 @@ h2 { font-size: 20px; font-weight: 650 }
 }
 #script:focus-visible { outline: none; box-shadow: 0 1px #898e90 }
 #script::placeholder { color: #a7afb4 }
+.direction {
+  display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: 14px;
+  margin-bottom: 16px; padding: 0 13px; border-radius: 9px; border: 1px solid #474f55;
+  background: #181e23e6; color: #edeff1; font-size: 14px;
+}
+.direction:focus-within { border-color: #ffa17c; box-shadow: 0 0 0 1px #ffa17c }
+.direction label { color: #ffb595 }
+#performance {
+  padding: 10px 0; min-width: 0; color: white; caret-color: #ff966e;
+  background: transparent; border: none; outline: none;
+}
+#performance::placeholder, #directionHint, #directionCount { color: #b4bec5 }
+#directionCount { font-size: 12px }
+#directionHint { grid-column: 2 / -1; padding: 10px 0 }
 .tools, #clearBtn { font-size: 13px; color: #c4c9cd }
 #clearBtn { margin-left: 18px; padding-left: 18px; border-left: 1px solid #555b60; border-radius: 0 }
 #clearBtn svg { width: 15px; height: 15px }
@@ -445,6 +459,9 @@ progress::-webkit-progress-value { background: #228477; border-radius: 4px }
   #examples { width: 100% }
   #examples button { flex: 1; padding: 7px 2px }
   #script { width: 100%; margin: 12px 0; height: 80px }
+  .direction { grid-template-columns: 1fr auto; padding: 10px 12px; gap: 6px; margin-bottom: 12px }
+  #directionCount { grid-row: 1; grid-column: 2 }
+  #performance, #directionHint { grid-column: 1 / -1; padding: 3px 0 }
   #ribbon { opacity: .32 }
   #clearBtn { margin-left: 10px; padding-left: 10px }
   .primary { padding: 0 14px; font-size: 14px }
@@ -647,7 +664,9 @@ body > #offline { max-width: 440px; margin: 22vh auto; padding: 28px; background
 .jobActions button { padding: 0 8px; min-height: 30px; font-size: 13px; border: 1px solid #d4ddda; white-space: nowrap; background: white }
 .jobActions button:hover { background: #edf8f5; border-color: #98c6bb }
 .jobActions .jobStop:hover { border-color: #df9479; background: #fff5ef; color: #9f3c16 }
-.jobDownload, .jobScore, #recent, #historyFeed > button { color: #11695e }
+.jobPlay, .jobDownload, .jobScore, #recent, #historyFeed > button { color: #11695e }
+.jobActions .jobPlay { background: #edf8f5; border-color: #bbddd5; font-weight: 600 }
+.jobActions .jobPlay.current, .jobActions .jobPlay:hover { color: white; background: #106e61; border-color: #106e61 }
 .taskFoot { justify-content: space-between; padding: 11px 20px; font-size: 12px; color: #616d6a; gap: 12px; border-top: 1px solid #e7efec }
 #recent { font-size: 13px; white-space: nowrap; min-height: 28px }
 #recent:hover { text-decoration: underline }

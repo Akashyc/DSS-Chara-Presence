@@ -25,9 +25,14 @@ def agent_file(task_id):
     return OUTPUT / f"DSS-{task_id}.wav"
 
 
+PERFORMANCE_NOTICE = "当前模型不支持表演控制，沿用原读法。"
+
 AUTO_RULE = (
     "每轮准备给用户最终答复时，即使用户没提语音，也主动调用一次 avatar_auto_reply(text, scene)。"
     "text 用一句自然口语概括答复，最多 120 字。scene 选 chat（闲聊与关心）、answer（简短问答）或 report（工作结论）。"
+    "按角色和当前语境判断这句话怎么说，优先遵从用户指定的读法。三个发声工具都可选填 performance。"
+    "用与台词相同的语言写一行简短读法（最多 120 字），只交代一两处语气、轻重、快慢或停顿。"
+    "自然朗读时留空。text 只写要说出口的话。读法里不要写对话背景、角色卡、推理或隐私。"
     "由语音室决定这次是否开口，不要自己抽签。skipped 时正常发文字，无需解释或重试。"
     "用户明确要语音时直接用 avatar_perform，明确要单独文件时用 avatar_voice_message，每轮只选一个发声工具。"
     "已入队的语音无需补发。文件仍在生成时保留任务号，稍后在原会话用 avatar_voice_result 取件，禁止循环查询。"

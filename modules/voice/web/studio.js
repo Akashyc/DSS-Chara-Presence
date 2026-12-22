@@ -2,7 +2,7 @@ import { $, request, sendSettings, voice, voices, notice, addVoice } from "./sha
 import { canvasSize, clock, draw, previewVolume } from "./stream.js";
 
 export function createStudio(app) {
-  const script = $("#script"), generate = $("#generate");
+  const script = $("#script"), direction = $("#performance"), generate = $("#generate");
   const examples = ["欢迎回来。窗边那本书，还翻在昨天那一页呢。",
     "等一下……这句再说一遍，我刚才差点笑出声。",
     "周三下午三点半，场景 B 的第 12 个镜头换成 Live2D。"];
@@ -42,6 +42,10 @@ export function createStudio(app) {
       currentTrack.el.hidden = true;
     }
     const item = voices.get(voice.value), key = app.state.active;
+    const canDirect = !!app.catalog[key]?.supportsPerformance;
+    direction.disabled = !canDirect;
+    direction.hidden = $("#directionCount").hidden = !!key && !canDirect;
+    $("#directionHint").hidden = !direction.hidden;
     $("#reference").textContent = item ? item.seconds.toFixed(2) + " 秒" : "";
     $("#problem").hidden = !!item;
     $("#problem").textContent = item ? "" : "还没有可用的音色，请先点「克隆音色」导入录音。";
@@ -201,7 +205,8 @@ export function createStudio(app) {
     app.music?.update();
     const text = script.value.trim();
     $("#counter").textContent = script.value.length + " / 120";
-    $("#clearBtn").disabled = !script.value;
+    $("#directionCount").textContent = direction.value.length + " / 120";
+    $("#clearBtn").disabled = !script.value && !direction.value;
     exampleButtons.forEach((button, i) => button.setAttribute("aria-pressed", text === examples[i]));
     voice.disabled = app.managing || !voices.size;
     $("#clone").disabled = !app.connected || app.managing;
@@ -328,7 +333,7 @@ export function createStudio(app) {
     const latest = jobs.findLast(job => sameTrack(job, track));
     if (!latest) return;
     const ready = jobs.findLast(job => job.download && sameTrack(job, track));
-    const live = app.tasks.live?.job;
+    const live = app.tasks.live?.replay ? null : app.tasks.live?.job;
     restore(track, sameTrack(live, track) ? jobs.find(job => job.id === live.id && job.download) : ready);
     const previous = ready && latest.id !== ready.id ? " · 已保留上次结果" : "";
     if (latest.id !== track.latest || latest.status !== track.phase) {
@@ -349,7 +354,8 @@ export function createStudio(app) {
     const track = currentTrack, text = script.value.trim();
     track.error.textContent = "";
     try {
-      const {id} = await sendSettings("speech", {model: track.key, voice: track.voice, text, stream: $("#stream").checked});
+      const {id} = await sendSettings("speech", {model: track.key, voice: track.voice, text,
+        performance: direction.disabled ? undefined : direction.value || undefined, stream: $("#stream").checked});
       (track.captions ||= new Map()).set(id, text);
       if (track === currentTrack) notice.textContent = "已加入任务列表";
     } catch (err) {
@@ -358,9 +364,9 @@ export function createStudio(app) {
   }
 
   generate.onclick = synthesize;
-  script.oninput = update;
+  script.oninput = direction.oninput = update;
   exampleButtons.forEach((button, i) => button.onclick = () => { script.value = examples[i]; update(); });
-  $("#clearBtn").onclick = () => { script.value = ""; update(); script.focus(); };
+  $("#clearBtn").onclick = () => { script.value = direction.value = ""; update(); script.focus(); };
 
   function load(example) {
     if (script.value === examples[0]) script.value = example.text;

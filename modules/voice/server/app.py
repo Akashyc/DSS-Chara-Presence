@@ -6,6 +6,7 @@ import sys
 import threading
 import time
 import urllib.request
+import wave
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import quote
@@ -203,8 +204,9 @@ class Studio(BaseHTTPRequestHandler):
         if action not in ("heartbeat", "disconnect", "release", "status", "stop", "result",
                           "auto", "reply", "speak", "file"):
             return self.reply(400, "不支持的语音操作。")
+        supports_performance = data.get("supportsPerformance") is True
         allowed = agent.connection(owner, action != "disconnect", data.get("supportsAuto") is True,
-                                   self.identify_bridge, sessions)
+                                   self.identify_bridge, sessions, supports_performance=supports_performance)
         if not allowed:
             if action == "auto":
                 return self.skip_auto()
@@ -215,7 +217,10 @@ class Studio(BaseHTTPRequestHandler):
             if action != "status":
                 agent.cancel(owner, scope, release=action == "release", task_id=task_id)
             info = agent.info(owner, scope)
-            return self.send_json({**info, "model": info["model"] or active})
+            model = info["model"] or active
+            return self.send_json({**info, "model": model,
+                                   "supportsPerformance": supports_performance and model in MODELS
+                                   and CATALOG[model].performance})
         if action == "result":
             return self.file_reply(owner, scope, task_id)
 
@@ -223,6 +228,7 @@ class Studio(BaseHTTPRequestHandler):
         try:
             with models_lock:
                 job = agent.begin(owner, action, active, data.get("text"), data.get("scene"), scope,
+                                  performance=data.get("performance"),
                                   legacy=legacy, check_model=check_speech_model)
         except InvalidInput as error:
             return self.skip_auto() if action == "auto" else self.reply(400, str(error))
@@ -230,7 +236,7 @@ class Studio(BaseHTTPRequestHandler):
             return self.skip_auto()
         if job.mode == "speak":
             return self.send_json({"success": True, "status": "accepted", "mode": job.mode, "task_id": job.id,
-                                   "message": "已加入本页播放队列，仅播放，不返回 WAV，无需重发。"})
+                                   "message": "已加入本页播放队列，仅播放，不返回 WAV，无需重发。" + job.notice})
         job.done.wait(max(0, deadline - time.monotonic()))
         return self.file_reply(owner, scope, job.id, legacy)
 
@@ -242,7 +248,7 @@ class Studio(BaseHTTPRequestHandler):
             how = ("请保持连接，生成完成后到语音室「本次记录」下载。本次无法用任务号取件，请勿重发。" if legacy else
                    "稍后在原会话用 avatar_voice_result(task_id) 取回，无需再次生成。")
             return self.send_json({"success": True, "status": job.status, "task_id": job.id,
-                                   "message": f"语音任务 {job.id} 尚未完成。{how}"})
+                                   "message": f"语音任务 {job.id} 尚未完成。{how}" + job.notice})
         if not job.path and job.memory is None:
             return self.reply(409, job.error or "本次语音已停止。")
         try:
@@ -250,7 +256,10 @@ class Studio(BaseHTTPRequestHandler):
                 wav = stream.read()
         except OSError:
             return self.reply(404, "这份 WAV 已被移动或修改，请检查语音输出目录。")
-        return self.reply(200, wav, "audio/wav", **({} if legacy else {"X-DSS-Task": job.id}))
+        headers = {} if legacy else {"X-DSS-Task": job.id}
+        if job.notice:
+            headers["X-DSS-Performance"] = "unsupported"
+        return self.reply(200, wav, "audio/wav", **headers)
 
     def listen(self, key, recovery):
         if not valid_id(key) or not valid_id(recovery):
@@ -269,6 +278,20 @@ class Studio(BaseHTTPRequestHandler):
             pass
         finally:
             page.detach(key)
+
+    def replay(self, task_id):
+        with tasks.changed:
+            job = tasks.jobs.get(task_id)
+            if not job or not job.replayable:
+                return self.reply(404, "这条语音暂时无法重播。")
+            pcm = bytes(job.pcm)
+        if not pcm:
+            try:
+                with job.audio() as stream, wave.open(stream, "rb") as wav:
+                    pcm = wav.readframes(wav.getnframes())
+            except (OSError, EOFError, wave.Error):
+                return self.reply(404, "无法播放这份 WAV，文件可能已移动。")
+        return self.reply(200, pcm, "application/octet-stream")
 
     def download(self, task_id, score):
         with tasks.changed:
@@ -305,6 +328,8 @@ class Studio(BaseHTTPRequestHandler):
             return self.reply(403, session.DUPLICATE)
         if self.path == "/api/tasks":
             return self.send_json(tasks.snapshot())
+        if self.path.startswith("/api/replay/"):
+            return self.replay(self.path.removeprefix("/api/replay/"))
         if self.path.startswith(("/api/result/", "/api/score/")):
             return self.download(self.path.split("/", 3)[-1], self.path.startswith("/api/score/"))
         if self.path == "/api/resources":
@@ -477,7 +502,8 @@ class Studio(BaseHTTPRequestHandler):
                 return self.send_json({"id": tasks.submit(job).id})
             else:
                 request = {"model": key, "voice": data.get("voice", voices.DEFAULT),
-                           "text": data.get("text"), "stream": data.get("stream") is True}
+                           "text": data.get("text"), "performance": data.get("performance"),
+                           "stream": data.get("stream") is True}
                 speech.validate(request)
                 return self.send_json({"id": tasks.submit(Job(request, "preview")).id})
         self.send_json(snapshot())

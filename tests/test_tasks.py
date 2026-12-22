@@ -48,10 +48,16 @@ class TasksTest(unittest.TestCase):
         self.assertEqual(first.status, "paused")
         self.assertIs(self.queue.head(), first)
         self.assertNotIn("second", str(self.queue.snapshot()))
+        self.assertFalse(first.replayable)
         self.queue.playback(first.id, "ended", 1)
         self.assertIs(self.queue.head(), second)
-        self.assertFalse(first.pcm)
+        self.assertTrue(first.info()["replayable"])
+        self.assertFalse(first.info()["download"])
+        self.assertEqual(first.pcm, b"ab")
         self.assertFalse(list(self.cache.iterdir()))
+        self.queue.close()
+        self.assertFalse(first.pcm)
+        self.assertFalse(first.replayable)
 
     @patch.object(resources, "resident", return_value=(0, 0))
     def test_vram_admission(self, resident):

@@ -17,7 +17,7 @@ from mcp_types import CallToolResult, EmptyResult, RequestParams, TextContent
 # The host launches this file by absolute path from its own working directory.
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-from modules.voice.config import AUTO_RULE, OUTPUT, PORT, agent_file
+from modules.voice.config import AUTO_RULE, OUTPUT, PERFORMANCE_NOTICE, PORT, agent_file
 
 bridge = uuid.uuid4().hex
 leases = set()
@@ -48,12 +48,13 @@ def audio_result(data, task_id=None):
     ])
 
 
-def call(action, scope="", text=None, scene=None, task_id=None):
+def call(action, scope="", text=None, scene=None, task_id=None, *, performance=None):
     timeout = 1 if action in ("heartbeat", "disconnect", "release") else 300 if text is not None else 10
     connection = http.client.HTTPConnection("127.0.0.1", PORT, timeout=timeout)
     try:
         body = json.dumps({"action": action, "text": text, "scene": scene, "supportsAuto": True,
-                           "supportsResults": True, "task_id": task_id,
+                           "supportsResults": True, "supportsPerformance": True, "task_id": task_id,
+                           "performance": performance,
                            "scope": scope, "sessions": len(leases)},
                           ensure_ascii=False).encode()
         connection.request("POST", "/api/mcp", body, {
@@ -66,7 +67,10 @@ def call(action, scope="", text=None, scene=None, task_id=None):
         if response.status != 200:
             raise ToolError("本机语音室没有完成请求，请检查启动窗口。")
         if action in ("auto", "reply", "file", "result") and response.getheader("Content-Type") == "audio/wav":
-            return audio_result(data, response.getheader("X-DSS-Task"))
+            result = audio_result(data, response.getheader("X-DSS-Task"))
+            if response.getheader("X-DSS-Performance") == "unsupported":
+                result.content.append(TextContent(type="text", text=PERFORMANCE_NOTICE))
+            return result
         result = json.loads(data)
         if action in ("auto", "reply", "file", "result"):
             message = result.get("message") or data.decode()
@@ -143,26 +147,27 @@ mcp = MCPServer("DSS 本地语音", log_level="WARNING", lifespan=lifespan, exte
 
 @mcp.tool()
 async def avatar_capabilities(ctx: Context) -> dict:
-    """查看连接、配置音色、模型、回复方式、自动频率及本会话在途和最近的文件任务号。无需每轮查询。"""
+    """查看连接、配置音色、模型、表演控制支持情况、回复方式、自动频率及本会话在途和最近的文件任务号。无需每轮查询。"""
     return await asyncio.to_thread(call, "status", session(ctx))
 
 
 @mcp.tool(structured_output=False)
-async def avatar_auto_reply(ctx: Context, text: str, scene: Literal["chat", "answer", "report"]) -> CallToolResult:
-    """普通对话每轮最终回复前调用一次，不等用户要求语音。传一句 120 字内的口语，标记闲聊 chat、简答 answer 或工作结论 report。要求静默时跳过。skipped 表示本轮只发文字，勿补发。"""
-    return await asyncio.to_thread(call, "auto", session(ctx), text, scene)
+async def avatar_auto_reply(ctx: Context, text: str, scene: Literal["chat", "answer", "report"],
+                            performance: str | None = None) -> CallToolResult:
+    """普通对话每轮最终回复前调用一次，不等用户要求语音。传一句 120 字内的口语，标记闲聊 chat、简答 answer 或工作结论 report。按语境自选 performance，场景不固定语气。要求静默时跳过。skipped 表示本轮只发文字，勿补发。"""
+    return await asyncio.to_thread(call, "auto", session(ctx), text, scene, performance=performance)
 
 
 @mcp.tool(structured_output=False)
-async def avatar_perform(ctx: Context, text: str) -> CallToolResult:
-    """用户明确要求说话或朗读时调用一次，不受自动频率限制。普通对话用 avatar_auto_reply。accepted 表示已接收，勿重发。"""
-    return await asyncio.to_thread(call, "reply", session(ctx), text)
+async def avatar_perform(ctx: Context, text: str, performance: str | None = None) -> CallToolResult:
+    """明确要求朗读时调用一次，按要求或语境选填 performance，text 只写台词。不受自动频率限制。普通对话用 avatar_auto_reply。accepted 表示已接收，勿重发。"""
+    return await asyncio.to_thread(call, "reply", session(ctx), text, performance=performance)
 
 
 @mcp.tool(structured_output=False)
-async def avatar_voice_message(ctx: Context, text: str) -> CallToolResult:
-    """仅用于单独发送 WAV。仅播放模式下按用户设置在本页朗读。已入队不要重发。"""
-    return await asyncio.to_thread(call, "file", session(ctx), text)
+async def avatar_voice_message(ctx: Context, text: str, performance: str | None = None) -> CallToolResult:
+    """仅用于单独发送 WAV。按要求或语境选填 performance，text 只写台词。仅播放模式下按用户设置在本页朗读。已入队不要重发。"""
+    return await asyncio.to_thread(call, "file", session(ctx), text, performance=performance)
 
 
 @mcp.tool(structured_output=False)

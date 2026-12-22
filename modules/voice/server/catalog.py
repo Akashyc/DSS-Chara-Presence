@@ -150,12 +150,14 @@ class Model(NamedTuple):
     experimental: bool = False
     music: bool = False
     gpu_gib: float = 0
+    performance: bool = False
 
 
 def breeze(variant, size, sha, free_vram, advice):
     name = f"breeze-tts-2-{variant.lower()}.gguf"
     return Model("Breeze " + variant, advice, f"8 线程 CPU · 16 GB 内存 · 空闲显存 {free_vram} GB",
-                 [Asset(FOLDER / name, size, sha, BREEZE_URL + name)], "-dd" in variant, gpu_gib=free_vram)
+                 [Asset(FOLDER / name, size, sha, BREEZE_URL + name)], "-dd" in variant,
+                 gpu_gib=free_vram, performance=True)
 
 
 # Free VRAM includes headroom over the upstream weight estimates. These are not hard limits.

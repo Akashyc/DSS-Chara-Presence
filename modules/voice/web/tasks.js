@@ -12,7 +12,7 @@ export function createTasks(app) {
   const player = $("#agentPlayer"), toggle = $("#agentPause");
   const preference = "dss.voice.pinned";
   let jobs = [], maxHistory = 20, pinned = false;
-  let live = null, last = null, context, timer, pending = [], sequence = 0;
+  let live = null, last = null, context, timer, pending = [], sequence = 0, loading;
 
   function show(value, fixed = pinned) {
     pinned = value && fixed;
@@ -63,6 +63,13 @@ export function createTasks(app) {
     button.disabled = true;
     error.textContent = "";
     try {
+      if (kind === "replay") return await playTask(job);
+      if (kind === "stop" && live?.replay && live.job.id === job.id) {
+        loading = null;
+        close();
+        flush();
+        return;
+      }
       if (kind === "stop") return await sendSettings("stop", {id: job.id});
       const response = await request("/api/" + kind + "/" + job.id);
       if (!response.ok) throw new Error(await response.text());
@@ -86,7 +93,8 @@ export function createTasks(app) {
       el.dataset.mode = job.mode;
       const icon = job.mode === "song" ? "musicNote" : job.host ? "link" : "wave";
       el.querySelector("use").setAttribute("href", "#" + icon);
-      for (const [selector, kind] of [[".jobStop", "stop"], [".jobDownload", "result"], [".jobScore", "score"]]) {
+      for (const [selector, kind] of [[".jobPlay", "replay"], [".jobStop", "stop"],
+                                      [".jobDownload", "result"], [".jobScore", "score"]]) {
         const button = el.querySelector(selector);
         button.onclick = () => handle(button, job, kind);
       }
@@ -97,7 +105,15 @@ export function createTasks(app) {
     const detail = app.catalog[job.model].name + " · " + modes[job.mode] + " · " + job.id.slice(0, 6);
     el.querySelector(".jobTxt small").textContent = detail;
     el.querySelector(".jobIdentity").title = title(job) + " · " + detail;
-    el.querySelector(".jobState span").textContent = label(job);
+    const current = live?.job.id === job.id;
+    const playing = current && !live.paused;
+    el.querySelector(".jobState span").textContent = current && live.replay ?
+      (playing ? "重播中" : "已暂停") : label(job);
+    const play = el.querySelector(".jobPlay");
+    play.hidden = !job.replayable && !current;
+    play.textContent = playing ? "暂停" : current ? "继续" : "播放";
+    play.setAttribute("aria-label", play.textContent + " " + title(job) + " " + job.id.slice(0, 6));
+    play.classList.toggle("current", current);
     const {stage, done, total} = job.progress;
     const percent = job.generating && total > 0 ? Math.min(1, done / total) : null;
     const bar = el.querySelector("progress");
@@ -107,14 +123,14 @@ export function createTasks(app) {
       stages[stage] + (bar.hidden ? "" : " " + Math.round(100 * percent) + "%") :
       job.generating && job.play && job.status !== "generating" ? "生成中" : "";
     const stop = el.querySelector(".jobStop");
-    stop.hidden = !job.active;
+    stop.hidden = !job.active && !current;
     stop.disabled = job.status === "stopping";
     stop.textContent = job.status === "queued" ? "取消" : "停止";
     el.querySelector(".jobDownload").hidden = !job.download;
     el.querySelector(".jobScore").hidden = !job.score;
     const note = el.querySelector(".jobNote");
     note.textContent = job.error || (job.unconfirmed ? "文件交付未确认，请下载保存并更新 MCP。" :
-      job.truncated ? "歌曲达到生成长度上限，可能未唱完。" : "");
+      job.truncated ? "歌曲达到生成长度上限，可能未唱完。" : job.notice || "");
     note.hidden = !note.textContent;
     return el;
   }
@@ -195,17 +211,23 @@ export function createTasks(app) {
     }
     if (clip.job.mode === "preview") app.studio.endLive(clip);
     status();
+    render();
   }
 
   function start(job, offset = 0, waited = 0, replay = false) {
-    context ||= new AudioContext({latencyHint: "interactive"});
+    loading = null;
+    if (!context) {
+      context = new AudioContext({latencyHint: "interactive"});
+      context.onstatechange = render;
+    }
     const clip = new LiveAudio(job, context, offset);
     live = Object.assign(clip, {replay, manualPause: !replay && job.play === "paused",
       started: performance.now() - waited * 1000});
-    if (job.mode === "preview") app.studio.sync(jobs);
+    if (job.mode === "preview" && !replay) app.studio.sync(jobs);
     if (!replay) last = null;
     if (clip.manualPause) context.suspend();
     else if (context.state === "suspended") context.resume().catch(status);
+    render();
     clip.drained.then(() => {
       if (clip === live) {
         close(true);
@@ -223,13 +245,39 @@ export function createTasks(app) {
     return clip;
   }
 
-  async function togglePlay() {
-    if (!live && last) {
-      if (manualPlaying()) return;
-      const previous = last;
-      const clip = start(previous.job, 0, 0, true);
-      clip.queue(previous.pcm, clip.started, true);
+  function replay(job, pcm) {
+    if (manualPlaying() || pending.length || (live && !live.replay)) {
+      throw new Error("请等待当前播放结束，或先暂停手动播放的音频。");
+    }
+    if (live) close();
+    const clip = start(job, 0, 0, true);
+    try {
+      clip.queue(pcm, clip.started, true);
       clip.finish(clip.started);
+      status();
+    } catch (err) {
+      close();
+      throw err;
+    }
+  }
+
+  async function playTask(job) {
+    if (live?.job.id === job.id) return togglePlay();
+    if (last?.job.id === job.id) return replay(job, last.pcm);
+    // A newer selection, including a cached clip, takes priority over a late response.
+    const token = loading = {};
+    const response = await request("/api/replay/" + job.id);
+    if (loading !== token) return;
+    if (!response.ok) throw new Error(await response.text());
+    const pcm = new Int16Array(await response.arrayBuffer());
+    if (loading === token) replay(job, pcm);
+  }
+
+  async function togglePlay() {
+    loading = null;
+    if (!live && last) {
+      if (manualPlaying() || pending.length) return;
+      replay(last.job, last.pcm);
     } else if (live) {
       const clip = live;
       clip.manualPause = !clip.paused;
@@ -283,6 +331,7 @@ export function createTasks(app) {
   }
 
   function detach() {
+    loading = null;
     pending = [];
     close();
   }
