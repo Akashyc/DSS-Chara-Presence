@@ -36,6 +36,17 @@ DAFEIYU = {
     "data/voices/大肥鱼/ref.wav": "0612d100901e1240b5d30ac8bda3503e562f5680d51caa503eb5f6e54658440f",
     "data/voices/大肥鱼/prompt.txt": "7238a3b60b0726b1555e5c2952ccb581f5eaa1558f039ae6e3f89a8a912270b4",
 }
+# The four-voice release uses a newer 大肥鱼 recording than the single-voice edition.
+FOUR_VOICES = {
+    "data/voices/克劳德/ref.wav": "624e4a18a3c8c1caa81e3ccef198a139fa94b6e0ebf873fb5768bec0319ba141",
+    "data/voices/克劳德/prompt.txt": "1251b52a3a800a30bae4b8b0544a752e6b63f3f82d29257eebb28cf1fc7204c7",
+    "data/voices/哈基米/ref.wav": "3198af0cb047f9d56f077fd9ebe03c036262b431ddeb71e528368eb9475b2de7",
+    "data/voices/哈基米/prompt.txt": "c517c3fb776c6919dab25f8acd664cdc4e20e35d0e882f3aefadb08305ed3641",
+    "data/voices/大肥鱼/ref.wav": "5ec7ad08878588fec03cabc804ac603ec6d79b26d279e7627f17d5bef75c08a4",
+    "data/voices/大肥鱼/prompt.txt": "d177b7776735e0d20e99a493da7e62f696de4ab9d5033d40f3b8fc255bd5aab4",
+    "data/voices/龙娘/ref.wav": "7839674230bd4ff07c2c9a1c3a722c61e9c20c7bed558a2fe619f8040a7a2eee",
+    "data/voices/龙娘/prompt.txt": "5f564874066541c36f5a28eeca2a8000f37aa8cf75f005964c00c143179d1938",
+}
 DOWNLOADS = {
     "licenses/antlr4.txt": (
         "https://raw.githubusercontent.com/antlr/antlr4/4.9.3/LICENSE.txt",
@@ -70,7 +81,7 @@ def public_file(path):
     return data
 
 
-def build(dafeiyu):
+def build(voices):
     files = {(MODULE / name).as_posix(): public_file(PROJECT / MODULE / name) for name in APP_FILES}
     files[(MODULE / "profile.json").as_posix()] = public_file(HERE / "profile.json")
     files["启动语音室.cmd"] = public_file(PROJECT / "start.cmd").decode().replace("\r\n", "\n").replace("\n", "\r\n").encode()
@@ -78,9 +89,9 @@ def build(dafeiyu):
     files["NOTICE.txt"] = public_file(HERE / "NOTICE.txt")
     with ThreadPoolExecutor(max_workers=3) as pool:
         files.update(pool.map(fetch, DOWNLOADS))
-    if dafeiyu:
+    if voices:
         files["data/settings/voices.json"] = '{"default":"大肥鱼"}\n'.encode()
-    for name, digest in (BREEZE | DAFEIYU if dafeiyu else BREEZE).items():
+    for name, digest in (BREEZE | (voices or {})).items():
         files[name] = public_file(ASSETS / name)
         if sha256(files[name]).hexdigest() != digest:
             raise ValueError(f"分发文件校验失败：{name}")
@@ -119,5 +130,9 @@ def build(dafeiyu):
 
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
-    parser.add_argument("--dafeiyu", action="store_true", help="仅带经校验的大肥鱼参考音和逐字稿，设为默认音色")
-    build(parser.parse_args().dafeiyu)
+    edition = parser.add_mutually_exclusive_group()
+    edition.add_argument("--dafeiyu", dest="voices", action="store_const", const=DAFEIYU,
+                         help="仅带原版大肥鱼的参考音和逐字稿")
+    edition.add_argument("--four-voices", dest="voices", action="store_const", const=FOUR_VOICES,
+                         help="带克劳德、哈基米、大肥鱼、龙娘的参考音和逐字稿，默认大肥鱼")
+    build(parser.parse_args().voices)

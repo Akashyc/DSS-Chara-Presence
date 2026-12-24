@@ -41,15 +41,15 @@
 
 选用 KittenTTS 2 时，模型库会先在包内安装专用依赖，已手动放齐模型文件时点「安装依赖」。安装工具与下载缓存位于 `.runtime/cache/`，专用依赖位于 `.runtime/kitten/`，只由 Kitten 推理进程加载。首次安装需要网络，建议给 Kitten 预留至少 5 GB 磁盘空间。下载代理同时用于模型和这些依赖。安装工具与四个大依赖合计约 261 MB，支持分段下载、暂停、继续和 SHA-256 校验。其余依赖由包内下载的 uv 按锁定版本安装。已安装的模型可离线使用。
 
-分发版使用独立的 `8727` 和 `dss_voice_demo`。在「Agent 连接」复制当前解压路径的配置。本地模式下，大肥鱼版默认用大肥鱼，空音色版请先导入录音。两版分别从自己的 `data/voices/` 读取本地音色。按宿主保存语音配置后，连接 MCP 即可使用。
+分发版使用独立的 `8727` 和 `dss_voice_demo`。在「Agent 连接」复制当前解压路径的配置。四音色版包含克劳德、哈基米、大肥鱼和龙娘，默认使用大肥鱼。各版从自己的 `data/voices/` 读取本地音色，空音色版请先导入录音。按宿主保存语音配置后，连接 MCP 即可使用。
 
-构建时用项目 `.runtime/python/` 下的 Windows x64 Python 3.12 创建开发环境，装好 [requirements.txt](modules/voice/requirements.txt) 和打包用的 `packaging`，并通过模型库准备好 Breeze 运行库。仓库根目录执行以下命令，去掉 `--dafeiyu` 即构建空音色版。
+构建时用项目 `.runtime/python/` 下的 Windows x64 Python 3.12 创建开发环境，装好 [requirements.txt](modules/voice/requirements.txt) 和打包用的 `packaging`，并通过模型库准备好 Breeze 运行库。仓库根目录执行以下命令构建四音色版。去掉 `--four-voices` 即构建空音色版。仅构建原版大肥鱼时改用 `--dafeiyu`，需要对应的旧版录音和逐字稿。
 
 ```powershell
-.\.runtime\venv\Scripts\python.exe -B packaging\windows\build.py --dafeiyu
+.\.runtime\venv\Scripts\python.exe -B packaging\windows\build.py --four-voices
 ```
 
-脚本使用[分发配置](packaging/windows/profile.json)，校验本地运行库、依赖文件与联网获取的许可文本。带音色时只读取核对过 SHA-256 的 `data/voices/大肥鱼/ref.wav` 和 `prompt.txt`，单独生成默认音色设置。不会打包其他录音、素材、样音、本机配置、模型权重或输出。脚本检查源码、私人标识和 ZIP 完整性后才替换同名产物，ZIP 不进入 Git。
+脚本使用[分发配置](packaging/windows/profile.json)，校验本地运行库、依赖文件与联网获取的许可文本。带音色时按[对应版本清单](packaging/windows/build.py)逐一核对每个音色的 `ref.wav` 和 `prompt.txt` 的 SHA-256，单独生成默认音色设置。四音色版使用 7.40 秒的大肥鱼，单音色版保留原有 6.167 秒录音的校验值。不会打包其他录音、素材、样音、本机配置、模型权重或输出。脚本检查源码、私人标识和 ZIP 完整性后才替换同名产物，ZIP 不进入 Git。
 
 ## Windows 启动与试听
 
