@@ -25,12 +25,16 @@ from .catalog import (ARCHIVE, CATALOG, DECODER, DECODER_REV, DRAMA, DRAMA_ENV, 
                       SOULX_ENV, YUE_REV, YUE_SOURCE, YUE_TORCH)
 
 PROXY_FILE = SETTINGS / "download-proxy.txt"
+DIGEST_CACHE_FILE = CACHE / "sha256-cache.json"
 UV_EXE_HASH = "36d6a6f3f23f538a97159440df12708d52759a2725080fba6799436688edb17e"
 states = {}
 pending = deque()
 downloads = threading.Condition()
 interrupted = threading.Event()
 installing = {"queued", "downloading", "checking", "pausing", "cancelling"}
+_digest_lock = threading.Lock()
+_digest_cache = None
+_digest_dirty = False
 
 
 class InstallError(ValueError):
@@ -51,11 +55,55 @@ def check_location(path, root=MODEL_ROOT):
         raise InstallError("请直接使用本项目的数据目录，不要使用链接。")
 
 
+def _load_digest_cache():
+    global _digest_cache
+    if _digest_cache is not None:
+        return _digest_cache
+    data = {}
+    try:
+        raw = json.loads(DIGEST_CACHE_FILE.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            data = raw
+    except (OSError, ValueError):
+        pass
+    _digest_cache = data
+    return _digest_cache
+
+
+def _save_digest_cache():
+    global _digest_dirty
+    with _digest_lock:
+        if not _digest_dirty or _digest_cache is None:
+            return
+        payload = json.dumps(_digest_cache, ensure_ascii=False)
+        _digest_dirty = False
+    try:
+        DIGEST_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        temp = DIGEST_CACHE_FILE.with_suffix(".new")
+        temp.write_text(payload, encoding="utf-8")
+        temp.replace(DIGEST_CACHE_FILE)
+    except OSError:
+        pass
+
+
 @lru_cache(maxsize=64)
 def digest(path, signature):
-    # Reuse a verified digest only while the file identity, timestamps and length match.
+    # Reuse a verified digest across restarts while file identity, timestamps and length match.
+    global _digest_dirty
+    key = str(path)
+    sig_list = list(signature)
+    with _digest_lock:
+        cache = _load_digest_cache()
+        entry = cache.get(key)
+        if isinstance(entry, dict) and entry.get("sig") == sig_list and isinstance(entry.get("sha256"), str):
+            return entry["sha256"]
     with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+        value = hashlib.file_digest(stream, "sha256").hexdigest()
+    with _digest_lock:
+        cache = _load_digest_cache()
+        cache[key] = {"sig": sig_list, "sha256": value}
+        _digest_dirty = True
+    return value
 
 
 def present(asset, root=MODEL_ROOT):
@@ -213,6 +261,8 @@ def scan(key):
         states[key] = {"status": "invalid", "detail": str(error)}
     except (OSError, UnicodeError):
         states[key] = {"status": "invalid", "detail": "无法读取模型，请检查目录和文件权限。"}
+    finally:
+        _save_digest_cache()
 
 
 def catalog_info():
@@ -657,7 +707,8 @@ def start():
     for folder in (MODELS_DIR, SETTINGS):
         check_location(folder, folder)
         folder.mkdir(parents=True, exist_ok=True)
-    for key in CATALOG:
-        if key not in ONLINE:
-            scan(key)
+    local_keys = [key for key in CATALOG if key not in ONLINE]
+    with ThreadPoolExecutor(max_workers=min(4, max(1, os.cpu_count() or 2))) as pool:
+        list(pool.map(scan, local_keys))
+    _save_digest_cache()
     threading.Thread(target=worker, daemon=True).start()
