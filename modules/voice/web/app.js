@@ -28,12 +28,13 @@ document.querySelectorAll("dialog .close").forEach(btn => btn.onclick = () => bt
 
 function applyState(next) {
   const changed = !app.state || app.state.active !== next.active;
-  const bindingsChanged = JSON.stringify(next.online?.bindings) !== JSON.stringify(app.state?.online?.bindings);
+  const voicesChanged = JSON.stringify(next.online.voices) !== JSON.stringify(app.state?.online.voices);
   app.library.onState(next, changed);
-  app.agent.onState(next, changed || bindingsChanged);
+  app.studio.restoreOnline(next);
+  app.agent.onState(next, changed || voicesChanged);
   app.state = next;
   app.agent.render();
-  if (changed || bindingsChanged) app.studio.showTrack();
+  if (changed || (voicesChanged && app.catalog[next.active]?.online)) app.studio.showTrack();
   app.library.render();
   app.studio.update();
 }

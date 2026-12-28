@@ -16,15 +16,21 @@ FREQUENCIES = {"off": (0, 0), "interval": (1, 100), "probability": (0, 100), "co
 SCENES = ("chat", "answer", "report")
 CLIENT_TTL = 12
 HOSTS = ("Codex", "DeepSeek Harness")
-DEFAULTS = {"voice": None, "model": None, "replyMode": "speak",
+DEFAULTS = {"voice": None, "onlineVoice": None, "model": None, "replyMode": "speak",
             "autoReply": {"mode": "content", "value": 2}}
 
 
+def selected_voice(profile, active):
+    return profile.get("onlineVoice") if (profile["model"] or active) in ONLINE else profile["voice"]
+
+
 def validate_profile(profile):
-    if not isinstance(profile, dict) or profile.keys() != DEFAULTS.keys():
+    if not isinstance(profile, dict) or (profile.keys() | {"onlineVoice"}) != DEFAULTS.keys():
         raise voices.InvalidInput("请检查宿主语音设置。")
     if profile["voice"] is not None and not voices.valid_name(profile["voice"]):
-        raise voices.InvalidInput("请选择有效音色。")
+        raise voices.InvalidInput("请选择有效的本地音色。")
+    if profile.get("onlineVoice") is not None and not online.valid_choice(profile["onlineVoice"]):
+        raise voices.InvalidInput("请选择有效的在线音色。")
     model = profile["model"]
     if model is not None and (not isinstance(model, str) or model not in MODELS):
         raise voices.InvalidInput("请选择有效模型。")
@@ -86,6 +92,16 @@ class AgentAudio:
                     for key, state in rules.items()):
                 raise ValueError("请检查 MCP 连接设置文件。")
             self.restrictions = rules
+
+    def upgrade_profiles(self):
+        # Persist migrated choices before a later account save drops the old aliases.
+        migrated = False
+        for profile in self.profiles.values():
+            if "onlineVoice" not in profile:
+                profile["onlineVoice"] = online.account.legacy_choice(profile["voice"])
+                migrated |= profile["onlineVoice"] is not None
+        if migrated:
+            save_settings(self.profiles_path, self.profiles)
 
     def connection(self, owner, active, supports_auto=False, identify=None, sessions=None, *,
                    supports_performance=False, supports_singing=False):
@@ -155,13 +171,15 @@ class AgentAudio:
             if host not in self._hosts():
                 raise voices.InvalidInput("请选择已识别的宿主。")
             old = self._profile(host)
-            profile = {key: data.get(key, old[key]) for key in DEFAULTS}
+            profile = {key: data.get(key, old.get(key)) for key in DEFAULTS}
             validate_profile(profile)
             model = profile["model"] or active
             if model in ONLINE:
-                online.account.binding(model, profile["voice"])
+                online.account.resolve(model, profile["onlineVoice"])
             else:
                 voices.reference(profile["voice"])
+            if profile["onlineVoice"] and (model in ONLINE or profile["onlineVoice"] != old.get("onlineVoice")):
+                online.account.remember(profile["onlineVoice"])
             if self.profiles.get(host) != profile:
                 updated = {**self.profiles, host: profile}
                 save_settings(self.profiles_path, updated)
@@ -170,12 +188,13 @@ class AgentAudio:
                 def affected(name):
                     return host == (name if name in updated else "*")
 
-                if old["voice"] != profile["voice"] or old["autoReply"] != profile["autoReply"]:
+                if (selected_voice(old, active) != selected_voice(profile, active)
+                        or old["autoReply"] != profile["autoReply"]):
                     for client in self.clients.values():
                         if affected(client.host):
                             client.counts.clear()
 
-    def info(self, owner=None, scope=""):
+    def info(self, owner=None, scope="", *, active=None):
         with self.lock, self.tasks.changed:
             cutoff = time.monotonic() - CLIENT_TTL
             for key, client in list(self.clients.items()):
@@ -191,14 +210,17 @@ class AgentAudio:
                       "clientCount": len(connected),
                       "autoClientCount": sum(self.clients[key].supports_auto for key in connected),
                       "status": job.status if job else "idle", "mode": job.mode if job else None}
+            if owner is not None:
+                result["voice"] = selected_voice(profile, active)
+                result.pop("onlineVoice", None)
             if owner is None:
                 result.update(hosts=self._hosts(), profiles=self.profiles, jobHost=job.host if job else None)
-                active = {j.owner for j in jobs if j.active}
+                running = {j.owner for j in jobs if j.active}
                 result["clients"] = [
                     {"id": key, "host": c.host, "pid": c.pid, "since": c.since, "sessions": c.sessions,
                      "disconnected": key not in connected, "supportsAuto": c.supports_auto,
                      "supportsPerformance": c.supports_performance, "supportsSinging": c.supports_singing,
-                     "active": key in active}
+                     "active": key in running}
                     for key, c in self.clients.items()]
             elif owner in connected:
                 result["connection"] = {"host": self.clients[owner].host, "pid": self.clients[owner].pid,
@@ -250,12 +272,13 @@ class AgentAudio:
                     return None
                 raise voices.InvalidInput("此 MCP 连接已停用或会话已结束，请在宿主重新连接。")
             profile = self._profile(client.host)
-            voice, mode, auto = profile["voice"], profile["replyMode"], profile["autoReply"]
+            voice, mode, auto = selected_voice(profile, model), profile["replyMode"], profile["autoReply"]
             model = profile["model"] or model
             if action == "auto" and (not voice or not model or auto["mode"] == "off" or not self.tasks.enabled):
                 return None
             if not voice:
-                raise voices.InvalidInput("请在「Agent 连接」中选择并保存宿主或通用音色。")
+                source = "在线" if model in ONLINE else "本地"
+                raise voices.InvalidInput(f"请在「Agent 连接」中选择并保存{source}音色。")
             if not model:
                 raise voices.InvalidInput("请先在「Agent 连接」或模型库选择已安装的模型。")
             if action == "speak" and mode != "speak":

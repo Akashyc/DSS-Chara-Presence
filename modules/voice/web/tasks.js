@@ -1,4 +1,4 @@
-import { $, request, sendSettings, voices, voice, agentVoice, fillVoices } from "./shared.js";
+import { $, request, sendSettings, voiceName, voice, agentVoice, fillVoices } from "./shared.js";
 import { LiveAudio, clock, draw, packetBytes, playbackOutput } from "./stream.js";
 
 const modes = {preview: "音色试听", clone: "在线克隆预览", song: "合成歌曲", speak: "仅播放", both: "播放并返回 WAV", message: "仅返回 WAV"};
@@ -62,7 +62,10 @@ async function createVolume(app) {
     panel.hidden = !visible;
     open.setAttribute("aria-expanded", visible);
     if (visible) {
-      fillVoices(picker, app.state, active?.id || ($("#agentView").hidden ? voice : agentVoice).value);
+      const inAgent = !$("#agentView").hidden;
+      const id = active?.id || (inAgent ? agentVoice : voice).value;
+      const key = (inAgent && $("#profileModel").value) || app.state.active;
+      fillVoices(picker, app.state, id, id ? id.startsWith("breeze:") : !!app.catalog[key]?.online);
       selectVoice();
       apply();
     } else if (panel.contains(document.activeElement)) open.focus();
@@ -100,7 +103,7 @@ async function createVolume(app) {
     if (audio && context?.state === "suspended") context.resume().catch(() => audio.pause());
     active = {id, audio, song};
     if (id && !panel.hidden) {
-      fillVoices(picker, app.state, id);
+      fillVoices(picker, app.state, id, id.startsWith("breeze:"));
       selectVoice();
     }
     apply(true);
@@ -157,7 +160,7 @@ export async function createTasks(app) {
     const multiple = job.host && jobs.some(j => j.host === job.host && j.source !== job.source);
     const song = job.mode === "song";
     const source = job.host ? job.host + (multiple ? " " + job.source : "") : song ? "音乐室" : "语音室";
-    const name = voices.get(job.voice)?.name || job.voice;
+    const name = job.voice && voiceName(app.state, job.voice);
     return source + " · " + (song ? name ? name + " 演唱" : "YuE2 原唱" : name);
   }
 

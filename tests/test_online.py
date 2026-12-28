@@ -31,6 +31,7 @@ class Platform:
         self.slots = 3
         self.verification = False
         self.personal = {"voice_id": "mine-1", "name": "已保存", "language_code": "zh", "voice_type": "personal"}
+        self.personal_page = [self.personal]
         self.socket = MagicMock()
 
     def connect(self, host, timeout):
@@ -85,7 +86,8 @@ class Platform:
                 "/v1/voices/mine-2": {**self.personal, "name": "演示", "voice_id": "mine-2"},
             }
             if query.get("voice_type") == ["personal"]:
-                data["/v1/voices"] = {"voices": [self.personal], "page": 1, "page_size": 100, "has_more": False, "total": 1}
+                data["/v1/voices"] = {"voices": self.personal_page, "page": 1, "page_size": 100, "has_more": False,
+                                      "total": len(self.personal_page)}
             reply.read.return_value = json.dumps(data[url.split("?")[0]]).encode()
         return reply
 
@@ -105,16 +107,19 @@ class OnlineTest(unittest.TestCase):
         self.enterContext(patch.object(online, "account", self.account))
         self.queue = tasks.TaskQueue()
         self.addCleanup(self.queue.close)
-        self.request = {"voice": "demo", "model": MODEL, "text": "你好！", "performance": "轻声"}
+        self.request = {"voice": None, "model": MODEL, "text": "你好！", "performance": "轻声"}
 
     def enable(self):
         self.account.configure("test", {})
         self.account.configure("enable", {})
         self.assertEqual(self.account.snapshot()["error"], "")
         self.account.voice_page(1)
-        self.account.configure("bind", {"role": "demo", "model": MODEL, "voice": "default-1", "language": "zh"})
+        self.request["voice"] = self.choose("default-1")
 
-    def test_connection_does_not_scan_catalog_and_restores_late_binding(self):
+    def choose(self, voice, language="zh", model=MODEL):
+        return self.account.configure("choose", {"voice": voice, "language": language, "model": model})
+
+    def test_connection_does_not_scan_catalog_and_restores_late_choice(self):
         self.account.configure("test", {})
         self.account.configure("enable", {})
         self.assertTrue(self.account.snapshot()["connected"])
@@ -122,9 +127,9 @@ class OnlineTest(unittest.TestCase):
         page = self.account.voice_page(142)
         self.assertEqual(page["pages"], 142)
         self.assertIn("default-last", page["voices"])
-        self.account.configure("bind", {"role": "demo", "model": MODEL, "voice": "default-last", "language": "zh"})
+        key = self.choose("default-last")
         self.account.configure("refresh", {})
-        self.assertEqual(self.account.snapshot()["bindings"]["demo"]["name"], "海风")
+        self.assertEqual(self.account.snapshot()["voices"][key]["name"], "海风")
         self.assertEqual(sum(url.startswith("/v1/voices?") for _, url, _ in self.platform.calls), 1)
         self.assertFalse(self.platform.sent)
 
@@ -135,7 +140,7 @@ class OnlineTest(unittest.TestCase):
             self.account.configure("refresh", {})
         self.assertRegex(logs.records[0].getMessage(), r"^Breeze usage \d+ ms ConnectionResetError$")
         self.assertIsNone(self.account.snapshot()["usage"])
-        self.assertEqual(self.account.binding(MULTI, "demo")[1], "default-1")
+        self.assertEqual(self.account.resolve(MULTI, self.request["voice"])[1], "default-1")
         self.assertEqual(self.run_job().error, "")
         self.platform.lookup_errors["/v1/balance"] = TimeoutError()
         with self.assertLogs(breeze_blue.__name__, "WARNING"):
@@ -146,39 +151,40 @@ class OnlineTest(unittest.TestCase):
             self.account.configure("refresh", {})
         self.assertFalse(self.account.connected)
 
-    def test_refresh_preserves_unverified_binding_and_other_voices(self):
-        local = self.local_role()
+    def test_refresh_preserves_unverified_choice_and_other_voices(self):
+        self.local_role()
         self.account.voice_page(1, "personal")
-        self.account.configure("bind", {**local, "role": "local-id", "voice": "mine-1"})
+        personal = self.choose("mine-1")
         self.enable()
         saved = self.account.path.read_bytes()
         agent = agent_audio.AgentAudio(tasks=self.queue)
         agent.connection("a", True)
-        agent.settings({"voice": "local-id", "model": MULTI}, MODEL)
-        queued = tasks.Job({**self.request, "voice": "local-id"}, "preview")
+        agent.settings({"onlineVoice": personal, "model": MULTI}, MODEL)
+        queued = tasks.Job({**self.request, "voice": personal}, "preview")
         self.platform.lookup_errors["/v1/voices/mine-1"] = TimeoutError("private response")
         with self.assertLogs(breeze_blue.__name__, "WARNING") as logs:
             self.account.configure("refresh", {})
         self.assertRegex(logs.records[0].getMessage(), r"^Breeze voices \d+ ms TimeoutError$")
         state = self.account.snapshot()
-        self.assertTrue(state["bindings"]["local-id"]["unverified"])
+        self.assertTrue(state["voices"][personal]["unverified"])
         self.assertEqual(state["usage"], 5.4)
-        self.assertEqual(self.account.binding(MULTI, "demo")[1], "default-1")
+        self.assertEqual(self.account.resolve(MULTI, self.request["voice"])[1], "default-1")
         with self.assertRaisesRegex(voices.InvalidInput, "暂未核验"):
             agent.begin("a", "reply", MULTI, "你好！")
         self.queue.submit(queued)
         self.assertTrue(queued.done.wait(3))
         self.assertIn("暂未核验", queued.error)
-        _, digest = self.account.source("local-id")
-        with self.assertRaisesRegex(voices.InvalidInput, "已绑定"):
-            tasks.Job({**local, "authorized": True, "sample": digest}, "clone")
+        with self.assertRaisesRegex(voices.InvalidInput, "暂未核验"):
+            self.account.remember(personal)
+        with self.assertRaisesRegex(voices.InvalidInput, "在线音色"):
+            self.account.resolve(MODEL, "local-id")
         self.assertFalse(self.platform.sent)
         self.assertEqual(self.run_job().error, "")
         queued = tasks.Job(self.request, "preview")
         self.platform.lookup_errors = {"/v1/voices/default-1": 404}
         self.account.configure("refresh", {})
-        self.assertEqual(self.account.binding(MODEL, "local-id")[1], "mine-1")
-        self.assertNotIn("demo", self.account.snapshot()["bindings"])
+        self.assertEqual(self.account.resolve(MODEL, personal)[1], "mine-1")
+        self.assertNotIn(self.request["voice"], self.account.snapshot()["voices"])
         self.queue.submit(queued)
         self.assertTrue(queued.done.wait(3))
         self.assertIn("已不可用", queued.error)
@@ -203,17 +209,37 @@ class OnlineTest(unittest.TestCase):
         self.account.configure("enable", {})
         return {"voice": "local-id", "language": "zh", "model": MODEL}
 
-    def test_local_role_can_bind_existing_personal_voice_without_upload(self):
-        data = self.local_role()
-        online.validate_role(data["voice"])
-        self.account.voice_page(1, "personal")
-        self.account.configure("bind", {"role": "local-id", "voice": "mine-1", "language": "zh", "model": MODEL})
+    def test_online_catalog_needs_no_local_recording_or_alias(self):
+        self.account.configure("test", {})
+        self.account.configure("enable", {})
+        self.account.configure("catalog", {})
+        personal, = self.account.snapshot()["voices"]
+        self.assertTrue(online.valid_choice(personal))
+        self.assertEqual(self.account.snapshot()["voices"][personal]["name"], "已保存")
+        self.account.configure("catalog", {})
+        self.assertEqual(sum(url.startswith("/v1/voices?") for _, url, _ in self.platform.calls), 1)
+        with patch.object(voices, "reference", side_effect=AssertionError), patch.object(voices, "usage", side_effect=AssertionError):
+            agent = agent_audio.AgentAudio(tasks=self.queue)
+            agent.settings({"onlineVoice": personal, "model": MULTI})
+            agent.connection("a", True)
+            self.assertEqual(agent.info("a")["voice"], personal)
         self.account.configure("refresh", {})
-        self.assertEqual(self.account.binding(MODEL, "local-id")[1], "mine-1")
+        self.assertEqual(self.account.resolve(MODEL, personal)[1], "mine-1")
         self.platform.identity = "other_fixture"
         with self.assertRaises(breeze_blue.CredentialError):
             self.account.voice_page(1, "personal")
         self.assertFalse(self.account.connected)
+        self.assertFalse(self.platform.sent)
+
+    def test_empty_personal_catalog_offers_official_voices_without_saving_or_using_them(self):
+        self.account.configure("test", {})
+        self.account.configure("enable", {})
+        self.platform.personal_page.clear()
+        self.account.configure("catalog", {})
+        key, = self.account.snapshot()["voices"]
+        self.assertEqual(self.account.resolve(MODEL, key)[1:], ("default-1", "zh"))
+        self.assertFalse(self.account.settings["voices"])
+        self.assertEqual(sum(url.startswith("/v1/voices?") for _, url, _ in self.platform.calls), 2)
         self.assertFalse(self.platform.sent)
 
     def test_confirmed_clone_keeps_recording_local_until_queued_and_requires_save(self):
@@ -240,7 +266,7 @@ class OnlineTest(unittest.TestCase):
         self.assertEqual(body.count(b'name="files"'), 1)
         for private in (b"local-id", b"private-transcript", "演示".encode()):
             self.assertNotIn(private, body)
-        self.assertFalse(self.account.snapshot()["bindings"])
+        self.assertFalse(self.account.snapshot()["voices"])
         with self.assertRaises(voices.InvalidInput):
             self.account.save_clone(job, False)
         self.account.save_clone(job, True)
@@ -249,7 +275,9 @@ class OnlineTest(unittest.TestCase):
         with self.assertRaises(voices.InvalidInput):
             self.account.save_clone(job, True)
         self.account.configure("refresh", {})
-        self.assertEqual(self.account.binding(MODEL, "local-id")[1], "mine-2")
+        personal, = self.account.snapshot()["voices"]
+        self.assertEqual(self.account.resolve(MODEL, personal)[1], "mine-2")
+        self.assertIsNone(self.account.legacy_choice("local-id"))
         self.assertEqual(len(self.platform.sent), 2)
         self.assertEqual(voices.reference("local-id")[1], "private-transcript")
 
@@ -270,7 +298,7 @@ class OnlineTest(unittest.TestCase):
         self.assertTrue(job.info()["clone"]["verification"])
         with self.assertRaises(voices.InvalidInput):
             self.account.save_clone(job, True)
-        self.assertFalse(self.account.snapshot()["bindings"])
+        self.assertFalse(self.account.snapshot()["voices"])
         self.assertEqual(len(self.platform.sent), 1)
 
     def test_offline_and_one_stream_for_play_and_file(self):
@@ -285,7 +313,7 @@ class OnlineTest(unittest.TestCase):
         agent = agent_audio.AgentAudio(tasks=self.queue)
         agent.connection("a", True)
         with patch.object(voices, "reference", side_effect=AssertionError):
-            agent.settings({"voice": "demo", "model": None, "replyMode": "both"}, MODEL)
+            agent.settings({"onlineVoice": self.request["voice"], "model": None, "replyMode": "both"}, MODEL)
             agent.settings({"autoReply": {"mode": "off", "value": 0}}, MODEL)
             self.assertIsNone(agent.begin("a", "auto", MODEL, "你好！", "answer"))
             job = agent.begin("a", "reply", MODEL, "你好！", performance="轻声")
@@ -307,7 +335,7 @@ class OnlineTest(unittest.TestCase):
         self.assertIn("账户可用积分不足", self.run_job().error)
         self.platform.balance, self.platform.remaining = 30, 0
         self.assertIn("密钥剩余额度不足", self.run_job().error)
-        self.account.configure("bind", {"role": "demo", "model": MULTI, "voice": "default-1", "language": "ja"})
+        self.request["voice"] = self.choose("default-1", "ja", MULTI)
         with self.assertRaises(voices.InvalidInput):
             tasks.Job(self.request, "preview")
         self.request["model"] = MULTI
@@ -317,7 +345,37 @@ class OnlineTest(unittest.TestCase):
         self.assertFalse(self.account.snapshot()["connected"])
         self.account.configure("test", {})
         self.account.configure("enable", {})
-        self.assertEqual(self.account.snapshot()["bindings"], {})
+        self.assertEqual(self.account.snapshot()["voices"], {})
+
+    def test_old_alias_restores_a_separate_online_choice_and_ignores_local_permissions(self):
+        old = {"enabled": True, "id": self.platform.identity,
+               "bindings": {"demo": {"voice": "mine-1", "language": "zh"}}}
+        config.save_settings(self.account.path, old)
+        self.account.start().join(3)
+        key = self.account.legacy_choice("demo")
+        self.assertEqual(self.account.resolve(MODEL, key)[1], "mine-1")
+        self.assertNotIn("demo", self.account.snapshot()["voices"])
+        self.assertEqual(json.loads(self.account.path.read_text("utf8")), old)
+        agent = agent_audio.AgentAudio(tasks=self.queue)
+        agent.profiles["*"] = {k: "demo" if k == "voice" else v for k, v in agent_audio.DEFAULTS.items()
+                               if k != "onlineVoice"}
+        agent.upgrade_profiles()
+        agent.connection("a", True)
+        with patch.object(voices, "usage", side_effect=AssertionError), patch.object(voices, "reference", side_effect=AssertionError):
+            job = agent.begin("a", "reply", MULTI, "语音测试")
+            self.assertTrue(job.done.wait(3))
+            self.assertEqual(job.error, "")
+            self.assertEqual(job.voice, key)
+        self.assertIn("/mine-1/", self.platform.sent[0][0])
+        self.account.voice_page(1)
+        other = self.choose("default-1")
+        self.assertEqual(set(json.loads(self.account.path.read_text("utf8"))), {"enabled", "id", "voices"})
+        restored = online.Account(self.account.path)
+        restored.start().join(3)
+        self.assertEqual(restored.resolve(MODEL, other)[1], "default-1")
+        self.assertEqual(restored.resolve(MULTI, key)[1], "mine-1")
+        with self.assertRaises(voices.InvalidInput):
+            tasks.Job({**self.request, "voice": "demo"}, "preview")
 
     def test_stop_and_rate_limit_do_not_resend(self):
         self.enable()

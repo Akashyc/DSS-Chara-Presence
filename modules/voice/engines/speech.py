@@ -49,15 +49,16 @@ def validate(data):
         or any(unicodedata.category(ch) in ("Cc", "Cf", "Cs", "Zl", "Zp") for ch in direction)
     ):
         raise InvalidInput("表演控制请写在一行内，最多 120 字，不含控制字符。")
-    voice = data.get("voice", voices.DEFAULT)
-    if voice is not None:
-        voices.usage(voice, purpose="local")
     if key in ONLINE:
         if any(unicodedata.category(ch) == "Cs" for ch in text):
             raise InvalidInput("台词包含无效字符。")
-        online.validate_role(voice)
+        if not online.valid_choice(data.get("voice")):
+            raise InvalidInput("请选择 Breeze 在线音色。")
         reference = None
     else:
+        voice = data.get("voice", voices.DEFAULT)
+        if voice is not None:
+            voices.usage(voice, purpose="local")
         reference = voices.reference(voice)
     return key, text.strip(), reference, (direction or "").strip()
 

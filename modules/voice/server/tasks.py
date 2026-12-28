@@ -73,7 +73,7 @@ class Job:
             self.clone = online.account.clone_request(self.data)
             self.data = {"model": self.model, "clone": self.clone}
         elif self.voice_model in ONLINE:
-            ref["binding"] = online.account.binding(self.voice_model, self.voice)
+            ref["onlineVoice"] = online.account.resolve(self.voice_model, self.voice)
         self.notice = ""
         if (self.data.get("performance") or "").strip() and not CATALOG[self.model].performance:
             self.notice = config.PERFORMANCE_NOTICE

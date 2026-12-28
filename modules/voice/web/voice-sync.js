@@ -37,7 +37,7 @@ export function createVoiceSync(app, language) {
       $("#syncUsage").textContent = language(code) + (units == null ? " · 以平台结算为准" : " · " + units / 10 + " 积分");
       $("#syncResult").hidden = save.hidden = false;
       save.disabled = true;
-      status.textContent = verification ? "Breeze 要求验证声音，请在平台完成验证后绑定已有音色。" : "试听满意后，可保存到当前账户并绑定此音色。";
+      status.textContent = verification ? "Breeze 要求验证声音，请在平台完成验证后选择个人音色。" : "试听满意后，可保存到当前 Breeze 账户的个人音色中。";
       const {signal} = controller;
       request("/api/result/" + jobId, {signal}).then(response => loadAudio(audio, response, signal))
         .then(() => { save.disabled = verification; })
@@ -77,10 +77,10 @@ export function createVoiceSync(app, language) {
       const data = await response.json();
       signal.throwIfAborted();
       $("#syncSlots").textContent = "个人音色已用 " + data.total + " / " + c.slots + " · 账户 " + c.balance + " 积分";
-      if (data.total >= c.slots) throw new Error("个人音色名额已满，可直接绑定已有音色。");
+      if (data.total >= c.slots) throw new Error("个人音色名额已满，可直接选择已有音色。");
       if (!c.balance || c.remaining === 0) throw new Error("账户余额或密钥额度不足。");
       status.textContent = Object.values(data.voices).some(v => v.name === item.name) ?
-        "账户已有同名音色。可先选择「绑定已有音色」，避免重复扣费。" : "";
+        "账户已有同名音色。可先切换至在线模型选择已有音色，避免重复扣费。" : "";
       sample = source.headers.get("X-DSS-Sample");
       consent.onchange();
     } catch (error) { if (!signal.aborted) fail(error); }
@@ -106,7 +106,7 @@ export function createVoiceSync(app, language) {
     busy = consent.disabled = lang.disabled = later.disabled = $("#syncDialog .close").disabled = true;
     save.disabled = preview.disabled = true;
     status.classList.remove("error");
-    status.textContent = jobId ? "正在保存并绑定…" : "正在提交预览任务…";
+    status.textContent = jobId ? "正在保存到 Breeze…" : "正在提交预览任务…";
     app.revision++;
     try {
       const result = await sendSettings("online", data);

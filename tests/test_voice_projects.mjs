@@ -3,7 +3,27 @@ import test from "node:test";
 
 globalThis.document = {querySelector: () => null};
 const { quality, replaceAudio } = await import("../modules/voice/web/projects.js");
+const { fillVoices, voices, voiceName } = await import("../modules/voice/web/shared.js");
 delete globalThis.document;
+
+test("local and Breeze voices use distinct keys even with identical display names", t => {
+  const id = "breeze:" + "a".repeat(24);
+  const state = {online: {voices: {[id]: {name: "演示", type: "personal", language: "zh"}}}};
+  const picker = {
+    replaceChildren(...options) { this.options = options; this.value = options[0]?.value; },
+    add(option) { this.options.unshift(option); },
+  };
+  globalThis.Option = class { constructor(text, value) { Object.assign(this, {text, value}); } };
+  t.after(() => { delete globalThis.Option; voices.clear(); });
+  voices.set("local", {name: "演示", id: "local"});
+  assert.equal(fillVoices(picker, state, "local", false).id, "local");
+  assert.deepEqual(picker.options.map(o => o.value), ["local"]);
+  assert.equal(fillVoices(picker, state, "local", true), undefined);
+  assert.equal(picker.value, "");
+  assert.equal(fillVoices(picker, state, id, true).name, "演示");
+  assert.deepEqual(picker.options.map(o => o.value), [id]);
+  assert.equal(voiceName(state, id), "演示");
+});
 
 test("recording inspection distinguishes clipping, low level and extended silence", () => {
   const samples = new Float32Array(6 * 24000).fill(.2);

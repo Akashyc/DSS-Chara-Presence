@@ -142,11 +142,11 @@
           <select id="agentHost" disabled></select>
         </div>
         <div class="profile-fields">
-          <label>音色<select id="agentVoice" disabled></select></label>
           <label>语音模型<select id="profileModel" disabled></select></label>
+          <label><span id="agentVoiceLabel">音色</span><select id="agentVoice" disabled></select></label>
         </div>
         <p id="profileIssue" role="alert" hidden></p>
-        <p id="agentOnline" hidden><span></span> <a href="#studio">管理在线音色</a></p>
+        <p id="agentOnline" hidden><span></span> <button type="button" aria-haspopup="dialog">更多在线音色与语言</button></p>
         <fieldset id="replyModes">
           <legend>回复方式</legend>
           <label><input type="radio" name="replyMode" value="speak" checked>在本页播放<small>边生成边播，可暂停</small></label>
@@ -224,7 +224,7 @@
         <button id="scriptOpen" class="outline" aria-haspopup="dialog" disabled>多角色台本</button>
       </div>
       <div class="identity">
-        <label for="voice"><svg aria-hidden="true"><use href="#star"/></svg>音色</label>
+        <label for="voice"><svg aria-hidden="true"><use href="#star"/></svg><span id="studioVoiceLabel">音色</span></label>
         <div class="select-wrap">
           <select id="voice" aria-describedby="reference" disabled><option value="">选择音色</option></select>
           <svg aria-hidden="true"><use href="#down"/></svg>
@@ -237,7 +237,7 @@
     <div id="onlinePreview" hidden>
       <div><strong id="voiceSource"></strong><span id="voiceCost" role="status"></span></div>
       <div class="voice-actions">
-        <button id="bindOnline" class="outline" hidden>绑定已有音色</button>
+        <button id="chooseOnline" class="outline" aria-haspopup="dialog" hidden>更多在线音色与语言</button>
         <button id="syncOnline" class="outline" hidden>同步到 Breeze</button>
       </div>
     </div>
@@ -630,19 +630,16 @@
   <div class="confirm-actions">
     <button type="button" class="outline" id="syncLater">稍后</button>
     <button type="button" class="primary" id="syncPreview" disabled>确认上传并生成预览</button>
-    <button type="button" class="primary" id="syncSave" hidden>保存并绑定</button>
+    <button type="button" class="primary" id="syncSave" hidden>保存到 Breeze</button>
   </div>
 </dialog>
-<dialog class="settings" id="bindingDialog" aria-labelledby="bindingTitle">
+<dialog class="settings" id="pickerDialog" aria-labelledby="pickerTitle">
   <div class="row">
-    <h2 id="bindingTitle">绑定在线音色</h2>
+    <h2 id="pickerTitle">选择在线音色</h2>
     <button class="close" aria-label="关闭"><svg aria-hidden="true"><use href="#close"/></svg></button>
   </div>
-  <p id="bindingHint"></p>
-  <form id="bindingForm">
-    <label for="bindingRole">角色名称<span>本机标识，不发送到 Breeze</span></label>
-    <input id="bindingRole" type="text" list="roleNames" maxlength="32" placeholder="输入新名称，或选择已有角色" required autocomplete="off">
-    <datalist id="roleNames"></datalist>
+  <p id="pickerHint"></p>
+  <form id="pickerForm">
     <label for="voiceCatalog">音色来源</label>
     <select id="voiceCatalog"><option value="personal">我的 Breeze 音色</option><option value="default">官方音色</option></select>
     <label for="officialVoice">在线音色<span id="voiceCount"></span></label>
@@ -654,19 +651,17 @@
     </div>
     <label for="cloudLanguage">朗读语言</label>
     <select id="cloudLanguage" required></select>
-    <p class="cloud-note">绑定后，使用该角色和在线模型的宿主可直接合成。跟随语音室的宿主也会随模型切换。解绑只移除本机关联。</p>
-    <p id="bindingMessage" role="status"></p>
+    <p class="cloud-note">音色来自当前 Breeze 账户。选择音色不会上传录音或生成语音。</p>
+    <p id="pickerMessage" role="status"></p>
     <div class="confirm-actions">
-      <button class="destructive" type="button" id="unbindRole" hidden>解除绑定</button>
-      <button type="button" id="newBinding" class="outline">新建绑定</button>
-      <button class="primary" id="saveBinding">保存绑定</button>
+      <button class="primary" id="selectVoice">使用这个音色</button>
     </div>
   </form>
 </dialog>
 <dialog id="helpDialog" aria-labelledby="helpTitle">
   <div class="row"><h2 id="helpTitle">使用说明</h2><button class="close" aria-label="关闭"><svg aria-hidden="true"><use href="#close"/></svg></button></div>
   <h3>选择和下载模型</h3>
-  <p>本地和在线共用音色列表。在模型库启用 Breeze 后，选择本机音色点「同步到 Breeze」，确认上传、试听预览，再保存绑定。已有个人或官方音色可直接绑定。日常本地合成不上传录音，在线合成按账户积分计费。下载、重播同一条结果不重复合成。</p>
+  <p>本地模型只列出本机录音。在线模型直接选择 Breeze 个人或官方音色，点「更多在线音色与语言」可翻页和更换朗读语言。需要上传录音时，在本地模型下选好音色，点「同步到 Breeze」，单独确认上传并试听后保存。日常本地合成不上传录音，在线合成按账户积分计费。下载、重播同一条结果不重复合成。</p>
   <p>在模型库点「一键下载」，多个任务会依次下载。也可用「手动安装」查看下载链接和存放目录。下载完成后点「切换使用」，或从编辑区下方选择已安装的模型。选择会在本机保存。已排队的任务继续使用提交时的模型。</p>
   <h3>生成歌曲</h3>
   <p>在模型库安装 YuE2，进入音乐室填写歌词和曲风。保留「YuE2 原唱」即可独立作曲。选角色演唱还需安装 SoulX-Singer，并在语音室选好语音模型。生成后可下载立体声 WAV，也可载入乐谱修改后再生成。</p>
@@ -674,7 +669,7 @@
   <h3>暂停、取消与删除</h3>
   <p>暂停会保留已写入的分段，继续时重新排队。取消会清理该模型的下载临时文件。删除会移除已安装的模型文件。清理前会要求确认，角色录音和共享运行库会保留。</p>
   <h3>选择和克隆音色</h3>
-  <p>在「语音室」选音色，切换模型会保留当前音色。点「克隆音色」，导入本人或获授权的录音，核对逐字稿后保存。模型会根据录音和逐字稿合成新台词，无需训练。每份音色单独保存在项目的 data/voices 文件夹下。</p>
+  <p>在「语音室」选音色，本地和在线分别记住上次的选择。点「克隆音色」，导入本人或获授权的录音，核对逐字稿后保存。模型会根据录音和逐字稿合成新台词，无需训练。每份音色单独保存在项目的 data/voices 文件夹下。</p>
   <h3>生成语音</h3>
   <p>选择示例或输入 1 至 120 字，点「生成语音」。每次试听和作曲都有独立编号，切回原音色可听最近一次结果。</p>
   <p>使用 Breeze 或 Ming 时，可在「表演控制」写一行读法，例如「带一点惊喜，第一句后停一下」。留空自然朗读。这一栏只用于手动试听，不会传给 Agent。</p>
@@ -684,7 +679,7 @@
   <h3>边生成边播</h3>
   <p>Breeze 和 Ming 收到一小段音频后开播，Kitten 和 Drama 3 按句段播放。合成跟不上时会等下一段。首播是从点击生成到浏览器安排第一段播放的时间，包含载入和缓冲。可暂停、继续或停止。取消勾选后仍可等整段生成再手动播放。</p>
   <h3>让 Agent 开口</h3>
-  <p>在「Agent 连接」复制 MCP 配置。选择宿主，分别保存音色、语音模型、回复方式和自动语音频率。未单独设置的宿主沿用通用设置。「跟随语音室」使用试听模型，指定模型只影响这个宿主。电脑每次只合成一条语音。</p>
+  <p>在「Agent 连接」复制 MCP 配置。选择宿主，分别保存音色、语音模型、回复方式和自动语音频率。未单独设置的宿主沿用通用设置。「跟随语音室」使用试听模型，指定模型只影响这个宿主。每个宿主分别保存本地和在线音色，首次切到另一类模型时请选好音色并保存。电脑每次只合成一条语音。</p>
   <p>保存后连接即可使用。顶部只切换所选宿主的回复方式。仅播放也会保存 WAV，Agent 只收到回执。选择返回文件后，Agent 可将同一份 WAV 发到会话里。排队较久时，原会话可凭任务号用 avatar_voice_result 取回。旧连接可能只收到本机文件链接，重连 MCP 后可直接接收音频。</p>
   <p>普通对话由 Agent 主动提交一句口语，语音室再按频率决定是否开口。支持共享的 Codex 按会话分别计次和停止，其他客户端按连接处理。明确要求朗读时直接发，要求安静时跳过。</p>
   <p>使用 Breeze 或 Ming 时，Agent 可根据角色和上下文决定语气，优先遵从指定的读法。升级后请在宿主重连 MCP，以加载演唱等新工具。若 Agent 没有主动调用，可从「MCP 连接配置」选择「自动语音规则」，复制给 Agent。</p>

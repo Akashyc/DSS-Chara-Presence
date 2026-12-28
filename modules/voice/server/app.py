@@ -57,6 +57,7 @@ def initialize():
     print("正在校验本机语音模型…", flush=True)
     prepare.start()
     refresh = online.account.start()
+    agent.upgrade_profiles()
     if refresh and "--file-task" in sys.argv:
         refresh.join()
     try:
@@ -228,7 +229,7 @@ class Studio(BaseHTTPRequestHandler):
         if action in ("status", "stop", "release"):
             if action != "status":
                 agent.cancel(owner, scope, release=action == "release", task_id=task_id)
-            info = agent.info(owner, scope)
+            info = agent.info(owner, scope, active=active)
             model = info["model"] or active
             return self.send_json({**info, "model": model,
                                    "songModelsReady": all(prepare.states.get(k, {}).get("status") == "ready"
@@ -514,7 +515,9 @@ class Studio(BaseHTTPRequestHandler):
                         with tasks.changed:
                             tasks.changed.notify_all()
                 else:
-                    online.account.configure(action, data)
+                    choice = online.account.configure(action, data)
+                    if action == "choose":
+                        return self.send_json({"choice": choice, "state": snapshot()})
                 if action == "disable":
                     with models_lock:
                         if active in ONLINE:
@@ -608,7 +611,7 @@ class Studio(BaseHTTPRequestHandler):
                     drama.release()
                 prepare.remove(key)
             else:
-                request = {"model": key, "voice": data.get("voice", voices.DEFAULT),
+                request = {"model": key, "voice": data.get("voice", None if key in ONLINE else voices.DEFAULT),
                            "text": data.get("text"), "performance": data.get("performance"),
                            "stream": data.get("stream") is True}
                 speech.validate(request)

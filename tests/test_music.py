@@ -65,7 +65,8 @@ class MusicTest(unittest.TestCase):
             self.assertTrue(session.attach("page", "recovery"))
         agent = AgentAudio(tasks=queue)
         agent.connection("bridge", True, identify=lambda: ("Codex", 1))
-        agent.profiles["Codex"] = {**DEFAULTS, "voice": "role", "model": "breeze-tts-2",
+        choice = online.choice_id("acct", "bound", "zh")
+        agent.profiles["Codex"] = {**DEFAULTS, "voice": "role", "onlineVoice": choice, "model": "breeze-tts-2",
                                    "replyMode": mode, "autoReply": {"mode": "off", "value": 0}}
         gate = threading.Event()
         composing = threading.Event()
@@ -84,7 +85,7 @@ class MusicTest(unittest.TestCase):
 
         checked = []
         try:
-            with (patch.object(online.account, "binding", return_value=("acct", "bound", "zh")),
+            with (patch.object(online.account, "resolve", return_value=("acct", "bound", "zh")),
                   patch.object(music, "generate", generate), patch.object(singing, "render", sing),
                   patch.object(speech, "synthesize", return_value=(b"spoken", 0, 1)) as speak):
                 job = agent.begin("bridge", "sing", "breeze-q4", None, scope="one",
@@ -99,8 +100,8 @@ class MusicTest(unittest.TestCase):
                 gate.set()
                 self.assertTrue(job.done.wait(3))
                 self.assertFalse(job.error)
-                speak.assert_called_once_with({"model": "breeze-tts-2", "voice": "role", "text": "唱一句。",
-                                               "binding": ("acct", "bound", "zh")}, stop=job.stop)
+                speak.assert_called_once_with({"model": "breeze-tts-2", "voice": choice, "text": "唱一句。",
+                                               "onlineVoice": ("acct", "bound", "zh")}, stop=job.stop)
                 self.assertEqual(job.path.with_suffix(".abc").read_text(), "C")
                 self.assertIsNone(agent.result("bridge", "two", job.id))
                 self.assertIs(agent.result("bridge", "one", job.id), job if mode != "speak" else None)
@@ -147,8 +148,9 @@ class MusicTest(unittest.TestCase):
         with (tempfile.TemporaryDirectory() as folder, patch.object(config, "OUTPUT", Path(folder).resolve()),
               patch.object(queue.budget, "allows", return_value=True), patch.object(music, "generate", generate),
               patch.object(singing, "render", render), patch.object(speech, "synthesize", side_effect=talk) as spoken,
-              patch.object(online.account, "binding", return_value=("acct", "bound", "zh"))):
-            song = queue.submit(Job.from_song({"lyrics": "一首歌", "style": "流行"}, "role", "breeze-tts-2",
+              patch.object(online.account, "resolve", return_value=("acct", "bound", "zh"))):
+            choice = online.choice_id("acct", "bound", "zh")
+            song = queue.submit(Job.from_song({"lyrics": "一首歌", "style": "流行"}, choice, "breeze-tts-2",
                                               lambda _: None, delivery="speak"))
             self.assertTrue(composing.wait(2))
             reply = queue.submit(Job({"model": "kitten", "voice": "role", "text": "先说话"}, "speak"))

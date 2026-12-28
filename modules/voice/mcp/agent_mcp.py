@@ -62,13 +62,22 @@ def connect(connection, action):
     except ConnectionRefusedError:
         if action not in ("file", "reply", "sing"):
             raise
-        from modules.voice.server.agent_audio import AgentAudio
+        from modules.voice.server.agent_audio import AgentAudio, selected_voice
         settings = AgentAudio(SETTINGS / "mcp-connections.json")
         owner = hashlib.sha256(bridge.encode("ascii")).hexdigest()
         host = bridge_host(os.getpid())
         profile = settings._profile(host)
-        if (host == "未知宿主" or owner in settings.restrictions or not profile["voice"]
-                or profile["replyMode"] not in ("both", "message")):
+        if host == "未知宿主" or owner in settings.restrictions or profile["replyMode"] not in ("both", "message"):
+            raise
+        model = profile["model"]
+        if not model:
+            try:
+                model = (SETTINGS / "active-model.txt").read_text(encoding="ascii").strip()
+            except (OSError, UnicodeError):
+                model = None
+        # Only the studio resolves old shared names against its online settings.
+        voice = selected_voice(profile, model) if "onlineVoice" in profile else profile["voice"]
+        if not model or not voice:
             raise
     worker = subprocess.Popen(
         [sys.executable, "-B", "-E", "-s", "-X", "utf8", "-m", "modules.voice.server.app", "--file-task"],

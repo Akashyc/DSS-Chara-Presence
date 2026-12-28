@@ -138,7 +138,7 @@ export function createProjects(app) {
     const selected = field(row, "selected");
     const text = field(row, "text"), override = field(row, "override");
     function populate(value) {
-      fill(field(row, "voice"), value.voice || voice.value);
+      fill(field(row, "voice"), value.voice || voices.get(voice.value)?.id);
       text.value = value.text || "";
       field(row, "performance").value = value.performance || "";
       override.value = value.override || "";
@@ -207,7 +207,7 @@ export function createProjects(app) {
       $("#projectSource").textContent = [src.style, src.lyrics, src.abc].filter(Boolean).join("\n\n") ||
         "请先在音乐室填写歌词与曲风。";
       const latest = next.takes.at(-1);
-      if (changed || !next.id) fill(singer, latest?.voice || next.initialVoice || $("#singer").value, true);
+      if (changed || !next.id) fill(singer, latest?.voice || next.initialVoice || voices.get($("#singer").value)?.id, true);
       $("#stemsRender").textContent = !next.id ? "创建分轨作品" : next.original ? "换声或重唱" : "重试生成";
       $("#scoreOut").hidden = !next.score;
       $("#stemTakes").hidden = !latest;
@@ -375,7 +375,7 @@ export function createProjects(app) {
     $("#scriptEditor").hidden = song;
     $("#stemsEditor").hidden = !song;
     $("#projectUsage").open = false;
-    fill(usage, voice.value);
+    fill(usage, voices.get(voice.value)?.id);
     dialog.showModal();
     try {
       await refreshShelf();

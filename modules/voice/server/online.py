@@ -1,4 +1,4 @@
-"""Opt-in Breeze Blue connection and role bindings, independent of the local model store."""
+"""Opt-in Breeze Blue connection and account-scoped online voice choices."""
 import hashlib
 import io
 import json
@@ -30,6 +30,16 @@ def validate_role(role):
         raise InvalidInput("请填写有效的音色名称，最多 32 个字。")
 
 
+def choice_id(identity, voice, language):
+    # Provider IDs can be long. A colon keeps online choices distinct from local folder names.
+    key = "\0".join((identity, voice, language)).encode()
+    return "breeze:" + hashlib.sha256(key).hexdigest()[:24]
+
+
+def valid_choice(key):
+    return isinstance(key, str) and bool(re.fullmatch(r"breeze:[0-9a-f]{24}", key))
+
+
 @dataclass
 class Clone:
     identity: str
@@ -50,9 +60,12 @@ class Account:
     def __init__(self, path):
         self.path = path
         self.lock = threading.RLock()
-        self.settings = {"enabled": False, "id": "", "bindings": {}}
+        self.settings = {"enabled": False, "id": "", "voices": {}}
+        self.legacy = {}
         self.info = {}
         self.voices = {}
+        self.suggestions = {}
+        self.catalog_loaded = False
         self.error = ""
         self.busy = False
         self.cooldown = 0
@@ -65,16 +78,30 @@ class Account:
             if self.path.resolve() != self.path:
                 raise ValueError
             saved = json.loads(self.path.read_text(encoding="utf-8"))
-            if (not isinstance(saved, dict) or saved.keys() != self.settings.keys()
+            if (not isinstance(saved, dict) or saved.keys() not in (self.settings.keys(), {"enabled", "id", "bindings"})
                     or type(saved["enabled"]) is not bool or not isinstance(saved["id"], str)
-                    or (saved["enabled"] and not saved["id"])
-                    or not isinstance(saved["bindings"], dict)):
+                    or (saved["enabled"] and not saved["id"])):
                 raise ValueError
-            for role, pair in saved["bindings"].items():
-                validate_role(role)
+            # Only pre-upgrade profiles and browser preferences need the old alias lookup.
+            old = "bindings" in saved
+            records = saved.pop("bindings" if old else "voices")
+            legacy = {}
+            if not isinstance(records, dict):
+                raise ValueError
+            saved["voices"] = {}
+            for role, pair in records.items():
                 if (not isinstance(pair, dict) or pair.keys() != {"voice", "language"}
-                        or any(not isinstance(v, str) for v in pair.values())):
+                        or any(not isinstance(v, str) for v in pair.values())
+                        or not re.fullmatch("[a-z]{2}", pair["language"])):
                     raise ValueError
+                key = choice_id(saved["id"], pair["voice"], pair["language"])
+                if old:
+                    validate_role(role)
+                    legacy[role] = key
+                elif key != role:
+                    raise ValueError
+                saved["voices"][key] = pair
+            self.legacy = legacy
             self.settings = saved
         except (OSError, ValueError, RecursionError):
             self.error = "无法读取 Breeze 在线设置，保留本地合成。请检查 data/settings/breeze-online.json。"
@@ -89,6 +116,9 @@ class Account:
         updated = {**self.settings, **changes}
         save_settings(self.path, updated)
         self.settings = updated
+
+    def legacy_choice(self, role):
+        return self.legacy.get(role)
 
     @property
     def connected(self):
@@ -105,27 +135,28 @@ class Account:
 
     def _check_voice(self, key):
         if key not in self.voices:
-            raise InvalidInput("原绑定音色已不可用，请在语音室重新选择音色。")
+            raise InvalidInput("该在线音色已不可用，请重新选择。")
         if self.voices[key] is None:
             raise InvalidInput("该音色暂未核验，请在模型库刷新用量和音色。")
 
     def snapshot(self):
         with self.lock:
             info = self.info
-            bindings = {}
+            options = {}
             if self.connected:
-                for role, pair in self.settings["bindings"].items():
+                for token, pair in (self.settings["voices"] | self.suggestions).items():
                     key = pair["voice"]
                     if key not in self.voices:
                         continue
                     item = self.voices[key]
                     if item is None:
-                        bindings[role] = {**pair, "unverified": True}
+                        options[token] = {"language": pair["language"], "unverified": True}
                     else:
-                        bindings[role] = {**pair, "name": item["name"], "sourceLanguage": item["language"],
-                                          "type": item["type"]}
+                        options[token] = {"voice": key, "language": pair["language"], "name": item["name"],
+                                          "sourceLanguage": item["language"], "type": item["type"]}
             return {"enabled": self.settings["enabled"], "connected": self.connected, "busy": self.busy,
-                    "error": self.error, "bindings": bindings, "account": info.get("id", "")[-6:],
+                    "error": self.error, "voices": options, "account": info.get("id", "")[-6:],
+                    "catalogLoaded": self.catalog_loaded, "legacy": self.legacy if self.connected else {},
                     **{k: v for k, v in info.items() if k != "id"}}
 
     @contextmanager
@@ -144,6 +175,8 @@ class Account:
             raise InvalidInput(breeze_blue.INVALID_REPLY) from None
 
     def configure(self, action, data):
+        if action == "catalog":
+            return self.load_catalog()
         with self.lock:
             if self.busy:
                 raise InvalidInput("正在核对 Breeze 账户，请稍后再试。")
@@ -151,23 +184,15 @@ class Account:
                 self._save(enabled=False)
                 self.info, self.voices, self.error = {}, {}, ""
                 return
-            if action in ("bind", "unbind"):
+            if action == "choose":
                 self._ready()
-                role = data.get("role")
-                validate_role(role)
-                bindings = self.settings["bindings"].copy()
-                if action == "unbind":
-                    bindings.pop(role, None)
-                else:
-                    voice, lang = data.get("voice"), data.get("language")
-                    model = data.get("model")
-                    if not isinstance(voice, str) or not self.voices.get(voice):
-                        raise InvalidInput("请选择当前账户可用的音色。")
-                    if not isinstance(model, str) or lang not in self.info["models"].get(model, []):
-                        raise InvalidInput("请选择当前在线模型支持的语言。")
-                    bindings[role] = {"voice": voice, "language": lang}
-                self._save(bindings=bindings)
-                return
+                voice, lang = data.get("voice"), data.get("language")
+                model = data.get("model")
+                if not isinstance(voice, str) or not self.voices.get(voice):
+                    raise InvalidInput("请选择当前账户可用的音色。")
+                if not isinstance(model, str) or lang not in self.info["models"].get(model, []):
+                    raise InvalidInput("请选择当前在线模型支持的语言。")
+                return self._choose(voice, lang)
             if action not in ("test", "enable", "refresh"):
                 raise InvalidInput("未知的在线设置。")
             if action == "refresh" and not self.settings["enabled"]:
@@ -176,6 +201,39 @@ class Account:
                 raise InvalidInput("请先测试 Breeze 在线连接。")
             self.busy = True
         self._refresh(action)
+
+    def _choose(self, voice, language):
+        key = choice_id(self.info["id"], voice, language)
+        if key not in self.settings["voices"]:
+            pair = {"voice": voice, "language": language}
+            self._save(voices={**self.settings["voices"], key: pair})
+        return key
+
+    def remember(self, key):
+        with self.lock:
+            self._ready()
+            pair = self._pair(key)
+            self._check_voice(pair["voice"])
+            self._choose(**pair)
+
+    def load_catalog(self):
+        """Load personal voices on demand, with one page of official voices for empty accounts."""
+        with self.lock:
+            self._ready()
+            if self.catalog_loaded:
+                return
+            info = self.info
+        page = self.voice_page(1, "personal")
+        if not page["voices"]:
+            page = self.voice_page(1, "default")
+        with self.lock:
+            if not self.connected or self.info is not info:
+                raise InvalidInput("Breeze 连接已更改，请重新选择在线音色。")
+            for voice, item in page["voices"].items():
+                language = item["language"]
+                key = choice_id(info["id"], voice, language)
+                self.suggestions[key] = {"voice": voice, "language": language}
+            self.catalog_loaded = True
 
     def voice_page(self, number, source="default"):
         with self.lock:
@@ -207,13 +265,16 @@ class Account:
                 elif enabled:
                     info["usage"] = api.usage(identity)
                     if same:
-                        catalog = api.bound_voices(self.settings["bindings"])
+                        catalog = api.saved_voices(self.settings["voices"])
             with self.lock:
                 if action == "enable":
-                    self._save(id=identity, enabled=True, bindings=self.settings["bindings"] if same else {})
+                    self._save(id=identity, enabled=True, voices=self.settings["voices"] if same else {})
+                    if not same:
+                        self.legacy = {}
                 self.info, self.voices = info, catalog
+                self.suggestions, self.catalog_loaded = {}, False
                 changed = self.settings["id"] and identity != self.settings["id"]
-                self.error = "账户凭据已更换，需重新启用并绑定音色。" if changed else ""
+                self.error = "账户凭据已更换，需重新启用并选择在线音色。" if changed else ""
         except (InvalidInput, OSError) as error:
             with self.lock:
                 self.info, self.voices = {}, {}
@@ -224,17 +285,21 @@ class Account:
             with self.lock:
                 self.busy = False
 
-    def binding(self, model, role):
+    def _pair(self, key):
+        if valid_choice(key):
+            pair = self.settings["voices"].get(key) or self.suggestions.get(key)
+            if pair:
+                return pair
+        raise InvalidInput("请选择当前 Breeze 账户的在线音色。")
+
+    def resolve(self, model, key):
         with self.lock:
             self._ready()
             self._check_limit()
-            validate_role(role)
-            pair = self.settings["bindings"].get(role)
-            if not pair:
-                raise InvalidInput("请在语音室同步这个音色，或绑定当前账户的已有音色。")
+            pair = self._pair(key)
             self._check_voice(pair["voice"])
             if pair["language"] not in self.info["models"].get(model, []):
-                raise InvalidInput("该在线模型不支持音色绑定的朗读语言，请更改语言或模型。")
+                raise InvalidInput("该在线模型不支持所选朗读语言，请更改语言或模型。")
             return (self.info["id"], pair["voice"], pair["language"])
 
     def source(self, role):
@@ -268,8 +333,6 @@ class Account:
                 raise InvalidInput("录音或账户已更改，请重新试听后确认。")
             if not isinstance(model, str) or language not in self.info["models"].get(model, ()):
                 raise InvalidInput("请选择当前模型支持的录音语言。")
-            if role in self.snapshot()["bindings"]:
-                raise InvalidInput("该音色已绑定。如需重新同步，请先解除绑定。")
             return Clone(self.info["id"], role, language, digest)
 
     def save_clone(self, job, confirmed):
@@ -282,9 +345,7 @@ class Account:
             if self.busy or clone.submitted or clone.identity != self.info["id"]:
                 raise InvalidInput("账户已更换或保存已提交，请先核对个人音色。")
             if clone.verification:
-                raise InvalidInput("Breeze 要求先验证声音，请在平台完成验证后绑定个人音色。")
-            if clone.role in self.snapshot()["bindings"]:
-                raise InvalidInput("该角色已绑定，请先核对当前音色。")
+                raise InvalidInput("Breeze 要求先验证声音，请在平台完成验证后选择个人音色。")
             self.busy = True
         try:
             with self._client() as api:
@@ -301,11 +362,10 @@ class Account:
                 key, item = api.save_preview(clone.preview, name, clone.language, confirm)
             with self.lock:
                 self.voices[key] = item
-                pair = {"voice": key, "language": clone.language}
                 try:
-                    self._save(bindings={**self.settings["bindings"], clone.role: pair})
+                    self._choose(key, clone.language)
                 except OSError:
-                    raise InvalidInput("音色已保存到 Breeze，本机绑定失败。请从个人音色重新绑定。") from None
+                    raise InvalidInput("音色已保存到 Breeze，本机记录失败。请从个人音色重新选择。") from None
         finally:
             with self.lock:
                 self.busy = False
@@ -321,7 +381,7 @@ class Account:
         if clone:
             identity = clone.identity
         else:
-            identity, voice, lang = data["binding"]
+            identity, voice, lang = data["onlineVoice"]
 
         def before_send():
             check()
@@ -332,8 +392,6 @@ class Account:
                     raise InvalidInput("Breeze 账户已变更，原任务未发送。")
                 if not clone:
                     self._check_voice(voice)
-                if clone and clone.role in self.snapshot()["bindings"]:
-                    raise InvalidInput("该音色已经绑定，未提交重复克隆。")
 
         before_send()
         with self._client() as api:
@@ -344,7 +402,7 @@ class Account:
                 before_send()
                 with self.lock:
                     if current["id"] != identity:
-                        raise breeze_blue.CredentialError("Windows 凭据已更换，请重新测试连接并绑定音色。")
+                        raise breeze_blue.CredentialError("Windows 凭据已更换，请重新测试连接并选择音色。")
                     self.info.update(current)
                 needed = estimate(text)
                 if not current["balance"] or current["balance"] < needed:

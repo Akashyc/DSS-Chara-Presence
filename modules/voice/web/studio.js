@@ -1,4 +1,4 @@
-import { $, request, sendSettings, voice, voices, notice, fillVoices } from "./shared.js";
+import { $, request, sendSettings, voice, voices, notice, fillVoices, voiceName } from "./shared.js";
 import { canvasSize, clock, draw, songPeaks } from "./stream.js";
 import { quality } from "./projects.js";
 
@@ -10,7 +10,8 @@ export function createStudio(app) {
   const exampleButtons = [...document.querySelectorAll("#examples button")];
   const tracks = new Map();
   let currentTrack = null;
-  let preferred;
+  const preferred = {voice: "", onlineVoice: ""};
+  let oldVoice;
   script.value = examples[0];
 
   // Decorative standing waves in the editor. The playback waveform uses PCM samples.
@@ -38,15 +39,18 @@ export function createStudio(app) {
   }
   new ResizeObserver(ribbon).observe($("#ribbon"));
 
-  function showTrack(selected = preferred || voice.value) {
+  function showTrack(selected) {
+    const key = app.state.active;
+    const cloud = !!app.catalog[key]?.online;
+    $("#studioVoiceLabel").textContent = cloud ? "在线音色" : "本地音色";
+    const item = fillVoices(voice, app.state, selected ?? (cloud ? preferred.onlineVoice : preferred.voice), cloud);
+    $("#clone").hidden = cloud;
+    app.music?.updateVoices(voice.options, cloud);
+    if (currentTrack && currentTrack.key === key && currentTrack.voice === item?.id) return;
     if (currentTrack) {
       currentTrack.audio.pause();
       currentTrack.el.hidden = true;
     }
-    const key = app.state.active;
-    const item = fillVoices(voice, app.state, selected);
-    app.music?.updateVoices(voice.options);
-    if (item?.id === preferred || !app.state.online.busy) preferred = "";
     const canDirect = !!app.catalog[key]?.supportsPerformance;
     direction.disabled = !canDirect;
     direction.hidden = $("#directionCount").hidden = !!key && !canDirect;
@@ -77,11 +81,22 @@ export function createStudio(app) {
   }
 
   const preference = "dss.voice.studio";
-  function remember() {
-    try { localStorage.setItem(preference, JSON.stringify({voice: voice.value, stream: $("#stream").checked})); }
+  function persist() {
+    try { localStorage.setItem(preference, JSON.stringify({...preferred, stream: $("#stream").checked})); }
     catch { /* Browser storage is optional. */ }
   }
-  voice.onchange = () => { preferred = ""; remember(); showTrack(); update(); };
+  function restoreOnline(state) {
+    if (oldVoice && state.online.connected) {
+      preferred.onlineVoice ||= state.online.legacy?.[oldVoice] || "";
+      oldVoice = null;
+      persist();
+    }
+  }
+  function remember() {
+    if (voice.value) preferred[app.catalog[app.state.active]?.online ? "onlineVoice" : "voice"] = voice.value;
+    persist();
+  }
+  voice.onchange = () => { remember(); showTrack(); update(); };
   $("#stream").onchange = remember;
 
   const cloneDialog = $("#cloneDialog"), recording = $("#recording"), preview = $("#preview");
@@ -230,7 +245,7 @@ export function createStudio(app) {
     $("#directionCount").textContent = direction.value.length + " / 120";
     $("#clearBtn").disabled = !script.value && !direction.value;
     exampleButtons.forEach((button, i) => button.setAttribute("aria-pressed", text === examples[i]));
-    voice.disabled = app.managing || !voice.value;
+    voice.disabled = app.managing || !voice.querySelector("option:not([disabled])");
     $("#clone").disabled = !app.connected || app.managing;
     const issue = app.state && app.cloud.preview(app.state.active, text);
     generate.disabled = !app.connected || app.managing || !currentTrack || !text || !!issue;
@@ -337,7 +352,7 @@ export function createStudio(app) {
       const response = await request("/api/result/" + job.id);
       await display(track, response, track.captions?.get(job.id) || "", false, job.id);
       if (job.mode === "song" && track.rendered === job.id) {
-        const label = job.voice ? (voices.get(job.voice)?.name || job.voice) + " 演唱" : "YuE2 原唱";
+        const label = job.voice ? voiceName(app.state, job.voice) + " 演唱" : "YuE2 原唱";
         track.el.querySelector("h3").textContent = label;
         track.el.setAttribute("aria-label", label);
         track.play.setAttribute("aria-label", "播放 " + label);
@@ -398,7 +413,9 @@ export function createStudio(app) {
     for (const item of example.voices) voices.set(item.id, item);
     try {
       const saved = JSON.parse(localStorage.getItem(preference));
-      preferred = saved?.voice || saved?.onlineVoice;
+      preferred.voice = saved?.voice || "";
+      preferred.onlineVoice = saved?.onlineVoice || "";
+      if (saved && !Object.hasOwn(saved, "onlineVoice")) oldVoice = saved.voice;
       if (!$("#liveOption").hidden && typeof saved?.stream === "boolean") $("#stream").checked = saved.stream;
     } catch { /* Use the default voice and playback mode. */ }
   }
@@ -419,5 +436,5 @@ export function createStudio(app) {
       syncDownload(track);
     }
   }
-  return {load, pause, showTrack, update, makeTrack, sync, restore, showLive, endLive, forgetVoice};
+  return {load, pause, showTrack, update, makeTrack, sync, restore, restoreOnline, showLive, endLive, forgetVoice};
 }

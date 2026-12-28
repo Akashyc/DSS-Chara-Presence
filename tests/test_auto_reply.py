@@ -90,6 +90,42 @@ class AutoReplyTest(unittest.TestCase):
             self.assertEqual(studio.info()["profiles"]["DeepSeek Harness"]["voice"], "two")
 
     @patch.object(agent_audio.voices, "reference", return_value=None)
+    def test_follow_model_keeps_separate_host_voices(self, reference):
+        cloud, local = "breeze-tts-2", "breeze-q4"
+        token = "breeze:" + "a" * 24
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        path = folder / "mcp-connections.json"
+        legacy = {**agent_audio.DEFAULTS, "voice": "demo", "replyMode": "message"}
+        del legacy["onlineVoice"]
+        agent_audio.save_settings(folder / "agent-profiles.json", {"*": legacy})
+        studio = agent_audio.AgentAudio(path)
+        account = agent_audio.online.account
+        with patch.object(account, "legacy_choice", return_value=token) as migrate:
+            studio.upgrade_profiles()
+            migrate.assert_called_once_with("demo")
+        studio.connection("a", True, True, lambda: ("Codex", 101))
+        usage = self.enterContext(patch.object(agent_audio.voices, "usage"))
+        with (patch.object(account, "resolve", return_value=("account", "personal-1", "zh")),
+              patch.object(account, "remember") as remember):
+            studio.settings({"host": "Codex", "onlineVoice": token}, cloud)
+            remember.assert_called_once_with(token)
+            job = studio.begin("a", "auto", cloud, "早安。", "chat")
+            self.assertEqual(job.voice, token)
+            self.assertEqual(studio.info("a", active=cloud)["voice"], token)
+            reference.assert_not_called()
+            usage.assert_not_called()
+        studio.settings({"host": "Codex", "voice": "other"}, local)
+        studio = agent_audio.AgentAudio(path)
+        studio.connection("a", True, True, lambda: ("Codex", 101))
+        self.assertEqual(studio.begin("a", "reply", local, "早安。").voice, "other")
+        self.assertEqual(studio.info("a", active=cloud)["voice"], token)
+        self.assertEqual(studio.info()["profiles"]["*"]["onlineVoice"], token)
+        studio.settings({"host": "Codex", "onlineVoice": None}, local)
+        self.assertIsNone(studio.begin("a", "auto", cloud, "早安。", "chat"))
+        with self.assertRaisesRegex(agent_audio.voices.InvalidInput, "在线音色"):
+            studio.begin("a", "reply", cloud, "早安。")
+
+    @patch.object(agent_audio.voices, "reference", return_value=None)
     def test_frequency_and_explicit_requests(self, _reference):
         studio = agent_audio.AgentAudio()
 

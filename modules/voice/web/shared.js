@@ -3,14 +3,26 @@ export const notice = $("#notice");
 export const voice = $("#voice"), agentVoice = $("#agentVoice");
 export const voices = new Map();
 
-export function fillVoices(picker, state, saved) {
-  const items = new Map(voices);
-  for (const id of Object.keys(state.online.bindings)) {
-    if (!items.has(id)) items.set(id, {id, name: id});
-  }
-  picker.replaceChildren(...[...items.values()].map(item => new Option(item.name, item.id)));
-  if (!items.size || (picker === agentVoice && saved && !items.has(saved))) {
-    const placeholder = new Option("请选择音色", "");
+const languages = new Intl.DisplayNames(["zh-CN"], {type: "language"});
+export const language = code => languages.of(code) || code;
+
+export function voiceName(state, id) {
+  if (!id) return "未选择音色";
+  if (id.startsWith("breeze:")) return state.online.voices?.[id]?.name || "在线音色暂不可用";
+  return voices.get(id)?.name || "本地音色暂不可用";
+}
+
+export function fillVoices(picker, state, saved, cloud = false) {
+  const items = cloud ? new Map(Object.entries(state.online.voices || {}).map(([id, item]) =>
+    [id, {...item, id, name: item.name || "暂未核验"}])) : voices;
+  picker.replaceChildren(...[...items.values()].map(item => {
+    const label = cloud ? [item.name, language(item.language), item.type === "default" && "官方"].filter(Boolean).join(" · ") : item.name;
+    const option = new Option(label, item.id);
+    option.disabled = !!item.unverified;
+    return option;
+  }));
+  if (!items.size || ((picker === agentVoice || cloud) && !items.has(saved))) {
+    const placeholder = new Option(cloud ? "请选择在线音色" : "请选择本地音色", "");
     placeholder.disabled = true;
     picker.add(placeholder, 0);
     picker.value = "";

@@ -21,14 +21,15 @@ export function createMusic(app) {
     update();
   }
 
-  function updateVoices(options) {
-    const selected = singer.value;
+  const singers = new Map();
+  let onlineSinger;
+  function updateVoices(options, cloud) {
+    if (onlineSinger !== undefined) singers.set(onlineSinger, singer.value);
+    onlineSinger = cloud;
     singer.replaceChildren(new Option("YuE2 原唱", ""),
-      ...[...options].filter(o => o.value).map(o => new Option(o.text, o.value)));
-    if (selected && ![...singer.options].some(o => o.value === selected)) {
-      singer.add(new Option("音色已失效", selected));
-    }
-    singer.value = selected;
+      ...[...options].filter(o => o.value).map(o => o.cloneNode(true)));
+    const selected = singers.get(cloud);
+    singer.value = selected && [...singer.options].some(o => o.value === selected) ? selected : "";
   }
 
   function missingModel() {

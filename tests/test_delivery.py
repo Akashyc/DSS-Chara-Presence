@@ -100,6 +100,25 @@ class DeliveryTest(unittest.TestCase):
         self.assertEqual(tcp.request.call_count, 2)
         launch.assert_called_once()
 
+    def test_online_only_profile_wakes_only_when_following_an_online_model(self):
+        root = self.output.parent
+        self.enterContext(patch.object(agent_mcp, "SETTINGS", root))
+        self.enterContext(patch.object(agent_mcp, "bridge_host", return_value="Codex"))
+        launch = self.enterContext(patch.object(agent_mcp.subprocess, "Popen"))
+        tcp = self.enterContext(patch.object(agent_mcp.http.client, "HTTPConnection")).return_value
+        profile = {**agent_audio.DEFAULTS, "onlineVoice": "breeze:" + "a" * 24, "replyMode": "message"}
+        config.save_settings(root / "agent-profiles.json", {"*": profile})
+        selection = root / "active-model.txt"
+        selection.write_text("breeze-q4", encoding="ascii")
+        tcp.connect.side_effect = ConnectionRefusedError
+        with self.assertRaises(ConnectionRefusedError):
+            agent_mcp.connect(tcp, "file")
+        launch.assert_not_called()
+        selection.write_text("breeze-tts-2", encoding="ascii")
+        tcp.connect.side_effect = [ConnectionRefusedError, None]
+        agent_mcp.connect(tcp, "file")
+        launch.assert_called_once()
+
     @patch.object(session.time, "monotonic", return_value=10)
     @patch.object(app, "FILE_WAIT", 0)
     def test_headless_file_pickup_and_idle_exit(self, clock):

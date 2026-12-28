@@ -132,7 +132,7 @@ class Client:
                 if response.status == 429 or (response.status == 503 and response.getheader("Retry-After")):
                     raise Limited(retry_seconds(response.getheader("Retry-After", "")))
                 if response.status == 404 and path.startswith("voices/"):
-                    raise VoiceNotFound("原绑定音色已不可用。")
+                    raise VoiceNotFound("该在线音色已不可用，请重新选择。")
                 if response.status in (400, 404, 422) and path.startswith("voice-previews/"):
                     raise InvalidInput("Breeze 无法处理这份录音或预览，请核对录音、语言和预览有效期。")
                 if response.status in (400, 404, 422):
@@ -215,9 +215,9 @@ class Client:
         return {"voices": voice_items(page["voices"], source), "page": number,
                 "pages": max(1, (total + size - 1) // size), "total": total}
 
-    def bound_voices(self, bindings):
+    def saved_voices(self, choices):
         catalog = {}
-        for key in {pair["voice"] for pair in bindings.values()}:
+        for key in {pair["voice"] for pair in choices.values()}:
             if not key or key in (".", "..") or len(key) > 200 or not key.isprintable():
                 continue
             try:
@@ -234,7 +234,7 @@ class Client:
         if type(limit) is not int or type(used) is not int or limit < 0 or used < 0:
             raise InvalidInput(INVALID_REPLY)
         if used >= limit:
-            raise InvalidInput("Breeze 个人音色名额已满，可选择绑定已有音色。")
+            raise InvalidInput("Breeze 个人音色名额已满，可直接选择已有音色。")
 
     def clone(self, recording, language, before_send):
         boundary = uuid.uuid4().hex
