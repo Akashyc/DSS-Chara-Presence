@@ -1,8 +1,12 @@
-"""stdio tools for the running DSS studio. The studio owns the saved task files."""
+"""stdio tools for the DSS studio. Only explicit file work can wake the studio."""
 import asyncio
+import hashlib
 import http.client
 import json
+import os
+import subprocess
 import sys
+import time
 import uuid
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime
@@ -17,7 +21,7 @@ from mcp_types import CallToolResult, EmptyResult, RequestParams, TextContent
 # The host launches this file by absolute path from its own working directory.
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-from modules.voice.config import AUTO_RULE, OUTPUT, PERFORMANCE_NOTICE, PORT, task_file
+from modules.voice.config import AUTO_RULE, OUTPUT, PERFORMANCE_NOTICE, PORT, PROJECT, SETTINGS, bridge_host, task_file
 
 bridge = uuid.uuid4().hex
 leases = set()
@@ -50,10 +54,46 @@ def audio_result(data, task_id=None):
     ])
 
 
+def connect(connection, action):
+    # Retry only a refused TCP connection, never a submitted synthesis request.
+    try:
+        connection.connect()
+        return
+    except ConnectionRefusedError:
+        if action not in ("file", "reply", "sing"):
+            raise
+        from modules.voice.server.agent_audio import AgentAudio
+        settings = AgentAudio(SETTINGS / "mcp-connections.json")
+        owner = hashlib.sha256(bridge.encode("ascii")).hexdigest()
+        host = bridge_host(os.getpid())
+        profile = settings._profile(host)
+        if (host == "未知宿主" or owner in settings.restrictions or not profile["voice"]
+                or profile["replyMode"] not in ("both", "message")):
+            raise
+    worker = subprocess.Popen(
+        [sys.executable, "-B", "-E", "-s", "-X", "utf8", "-m", "modules.voice.server.app", "--file-task"],
+        cwd=PROJECT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    deadline = time.monotonic() + 10
+    while True:
+        try:
+            connection.connect()
+            return
+        except ConnectionRefusedError:
+            if worker.poll() not in (None, 0) or time.monotonic() >= deadline:
+                raise
+            time.sleep(.1)
+
+
 def call(action, scope="", text=None, scene=None, task_id=None, *, performance=None, lyrics=None, style=None):
-    timeout = 1 if action in ("heartbeat", "disconnect", "release") else 300 if text is not None else 10
+    timeout = 1 if action in ("heartbeat", "disconnect", "release") else 10
+    if text is not None or action == "sing":
+        timeout = 300
     connection = http.client.HTTPConnection("127.0.0.1", PORT, timeout=timeout)
     try:
+        connect(connection, action)
+        if scope and action != "release" and uuid.UUID(scope) not in leases:
+            raise ToolError("会话已结束，未发送请求。")
         body = json.dumps({"action": action, "text": text, "scene": scene, "supportsAuto": True,
                            "supportsResults": True, "supportsTaskFiles": True, "supportsPerformance": True,
                            "supportsSinging": True, "task_id": task_id,

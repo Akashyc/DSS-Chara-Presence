@@ -1,5 +1,6 @@
 """Shared locations for the studio, inference workers and the stdio bridge."""
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -17,6 +18,23 @@ CACHE = PROJECT / ".runtime" / "cache"
 PORTABLE = Path(sys.executable) == PROJECT / "tools/python/python.exe"
 KITTEN_ENV = PROJECT / ".runtime/kitten"
 YUE_ENV = PROJECT / ".runtime/yue2-1116bea-cu128"
+
+
+def bridge_host(pid):
+    """Use the same launcher identity for cold-start permissions and live requests."""
+    import psutil
+
+    try:
+        host = psutil.Process(pid).parent()
+        if (host and sys.prefix != sys.base_prefix
+                and os.path.normcase(host.exe()) == os.path.normcase(sys.executable)):
+            host = host.parent()  # Windows venv launcher
+        if host:
+            name = host.name().removesuffix(".exe")
+            return {"codex": "Codex", "deepseek harness": "DeepSeek Harness"}.get(name.lower(), name)
+    except (OSError, psutil.Error):
+        pass
+    return "未知宿主"
 
 
 def save_settings(path, values):

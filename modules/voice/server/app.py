@@ -14,11 +14,11 @@ from urllib.parse import quote
 
 import psutil
 
-from ..config import AUTO_RULE, MCP_NAME, MODULE, PORT, PROJECT, SETTINGS
+from ..config import AUTO_RULE, MCP_NAME, MODULE, PERFORMANCE_NOTICE, PORT, PROJECT, SETTINGS, bridge_host
 from ..engines import drama, kitten, music, speech
 from ..engines.speech import SAMPLE
-from . import agent_audio, online, prepare, resources, session, voices
-from .tasks import Job, TaskQueue
+from . import agent_audio, online, prepare, projects, resources, session, tracks, voices
+from .tasks import FILE_WAIT, Job, TaskQueue
 from .catalog import CATALOG, FOLDER, LIBRARY, MODELS, ONLINE
 from .voices import InvalidInput, sample_path
 
@@ -37,10 +37,9 @@ FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/studio.css": ("studio.css", "text/css"), "/font.css": ("font.css", "text/css"),
          "/OFL.txt": ("OFL.txt", "text/plain")}
 for script in ("app.js", "studio.js", "music.js", "library.js", "agent.js", "stream.js", "shared.js", "tasks.js",
-               "online.js", "voice-sync.js"):
+               "online.js", "voice-sync.js", "projects.js"):
     FILES["/" + script] = (script, "text/javascript")
 
-FILE_WAIT = 240
 models_lock = threading.Lock()
 tasks = TaskQueue()
 page = session.PageSession(tasks)
@@ -57,7 +56,9 @@ def initialize():
     global active
     print("正在校验本机语音模型…", flush=True)
     prepare.start()
-    online.account.start()
+    refresh = online.account.start()
+    if refresh and "--file-task" in sys.argv:
+        refresh.join()
     try:
         saved = selection.read_text(encoding="ascii").strip()
     except (OSError, UnicodeError):
@@ -171,10 +172,11 @@ class Studio(BaseHTTPRequestHandler):
         try:
             self.wfile.write(data)
         except ConnectionError:
-            pass  # The page was closed while monitoring or generating.
+            return False
+        return True
 
     def send_json(self, data):
-        self.reply(200, json.dumps(data, ensure_ascii=False), "application/json")
+        return self.reply(200, json.dumps(data, ensure_ascii=False), "application/json")
 
     def audio(self, wav, load_time, elapsed):
         self.reply(200, wav, "audio/wav", **{"X-Load": load_time, "X-Synthesis": elapsed})
@@ -193,13 +195,7 @@ class Studio(BaseHTTPRequestHandler):
         try:
             pid = next(c.pid for c in psutil.net_connections("tcp4")
                        if c.laddr == self.client_address and c.raddr == ADDRESS and c.pid)
-            host = psutil.Process(pid).parent()
-            if (host and sys.prefix != sys.base_prefix
-                    and os.path.normcase(host.exe()) == os.path.normcase(sys.executable)):
-                host = host.parent()  # Windows venv launcher
-            if host:
-                name = host.name().removesuffix(".exe")
-                return {"codex": "Codex", "deepseek harness": "DeepSeek Harness"}.get(name.lower(), name), pid
+            return bridge_host(pid), pid
         except (StopIteration, OSError, psutil.Error):
             pass
         return "未知宿主", pid
@@ -239,6 +235,19 @@ class Studio(BaseHTTPRequestHandler):
                                                           for k in ("yue2", "soulx-singer")),
                                    "supportsPerformance": supports_performance and model in MODELS
                                    and CATALOG[model].performance})
+        # Cover model admission and the response write as well as the queued job.
+        with tasks.changed:
+            if tasks.closed:
+                return self.reply(409, "语音室已退出，请重新启动。")
+            tasks.exchanges += 1
+        try:
+            return self.exchange(data, owner, scope, deadline)
+        finally:
+            with tasks.changed:
+                tasks.exchanges -= 1
+
+    def exchange(self, data, owner, scope, deadline):
+        action, task_id = data["action"], data.get("task_id")
         task_files = data.get("supportsTaskFiles") is True
         if action == "result":
             return self.file_reply(owner, scope, task_id, task_files=task_files)
@@ -255,7 +264,7 @@ class Studio(BaseHTTPRequestHandler):
         if not job:
             return self.skip_auto()
         if job.song:
-            how = "完成后在网页排队播放。" if job.delivery in ("speak", "both") else ""
+            how = "完成后在网页排队播放。" if job.play else ""
             how += ("稍后在原会话用 avatar_voice_result(task_id) 取回 WAV。" if job.returns_file
                     else "仅播放，不向会话返回文件。")
             return self.send_json({"success": True, "status": "accepted", "mode": job.delivery,
@@ -280,18 +289,26 @@ class Studio(BaseHTTPRequestHandler):
             return self.reply(409, job.error or "本次语音已停止。")
         try:
             with job.audio() as stream:
-                # Old bridges either look under agent-voice or save a second copy on audio/wav.
-                if not task_files or legacy:
-                    link = quote(job.path.as_posix(), safe="/:")
-                    return self.send_json({"success": True, "status": "finished", "task_id": job.id,
-                                           "message": f"[语音文件 WAV]({link})" + job.notice})
-                wav = stream.read()
+                wav = stream.read() if task_files and not legacy else None
         except OSError:
             return self.reply(404, "这份 WAV 已被移动或修改，请检查语音输出目录。")
-        headers = {"X-DSS-Task": job.id}
-        if job.notice:
-            headers["X-DSS-Performance"] = "unsupported"
-        return self.reply(200, wav, "audio/wav", **headers)
+        if not agent.result(owner, scope, task_id, legacy):
+            return self.reply(404, "当前会话没有该文件任务。")
+        if wav is None:
+            # Older bridges would write a second copy on audio/wav.
+            link = quote(job.path.as_posix(), safe="/:")
+            sent = self.send_json({"success": True, "status": "finished", "task_id": job.id,
+                                   "message": f"[语音文件 WAV]({link})" + job.notice})
+        else:
+            headers = {"X-DSS-Task": job.id}
+            if job.notice.startswith(PERFORMANCE_NOTICE):
+                headers["X-DSS-Performance"] = "unsupported"
+            sent = self.reply(200, wav, "audio/wav", **headers)
+        if sent is not False:
+            with tasks.changed:
+                job.pickup_until = 0
+                tasks.last_activity = time.monotonic()
+        return sent
 
     def listen(self, key, recovery):
         if not valid_id(key) or not valid_id(recovery):
@@ -326,7 +343,7 @@ class Studio(BaseHTTPRequestHandler):
     def download(self, task_id, score):
         with tasks.changed:
             job = tasks.jobs.get(task_id)
-            if not job or not job.done.is_set():
+            if not job or not job.done.is_set() or not job.downloadable:
                 return self.reply(404, "未找到这份结果。")
         if score:
             if not job.score:
@@ -385,6 +402,7 @@ class Studio(BaseHTTPRequestHandler):
         if self.path in SAMPLES:
             try:
                 voice, key = SAMPLES[self.path]
+                voices.usage(voice, purpose="local")
                 voices.reference(voice)
                 if not has_sample(key, voice):
                     raise FileNotFoundError
@@ -405,7 +423,7 @@ class Studio(BaseHTTPRequestHandler):
         if bridge and not valid_id(owner):
             return self.reply(403, "请从本机打开试听台。")
         if self.path not in ("/api/speech", "/api/music", "/api/select", "/api/download", "/api/rescan",
-                             "/api/pause", "/api/cancel", "/api/delete", "/api/voices",
+                             "/api/pause", "/api/cancel", "/api/delete", "/api/voices", "/api/project",
                              "/api/proxy", "/api/probe", "/api/stop", "/api/mcp", "/api/agent",
                              "/api/page", "/api/leave", "/api/playback", "/api/agent/connection", "/api/online"):
             return self.reply(404, "没有这个接口。")
@@ -413,7 +431,7 @@ class Studio(BaseHTTPRequestHandler):
             return self.reply(415, "请求格式有误。")
         size = self.headers.get("Content-Length", "")
         limit = {"/api/voices": voices.MAX_ENCODED + 8192, "/api/music": 128 * 1024,
-                 "/api/mcp": 32 * 1024}.get(self.path, 4096)
+                 "/api/mcp": 32 * 1024, "/api/project": 256 * 1024}.get(self.path, 4096)
         if not size.isascii() or not size.isdecimal() or len(size) > 8 or int(size) > limit:
             return self.reply(413, "请求过大，请检查录音大小或文本长度。")
         try:
@@ -432,6 +450,19 @@ class Studio(BaseHTTPRequestHandler):
         if self.path == "/api/leave":
             page.detach(key)
             return self.send_json({"ok": True})
+        if self.path == "/api/project":
+            try:
+                if data.get("action") == "track":
+                    audio = tracks.output(projects.load(data.get("id")), data)
+                    mime = "text/plain; charset=utf-8" if data.get("track") in ("srt", "score") else "audio/wav"
+                    return self.reply(200, audio, mime)
+                with models_lock:
+                    result = projects.handle(data, tasks, active, check_model)
+                return self.send_json(result)
+            except InvalidInput as error:
+                return self.reply(400, str(error))
+            except (OSError, prepare.InstallError, KeyError, ValueError, TypeError, RecursionError):
+                return self.reply(409, "无法读取或保存本机作品，请检查作品文件、磁盘空间和本机权限。")
         if self.path == "/api/playback":
             try:
                 page.playback(key, data)
@@ -594,7 +625,9 @@ def main():
         sys.exit(1)
     with server:
         initialize()
-        print(f"DSS 众生绘卷 · 语音  {URL}    Ctrl+C 退出", flush=True)
+        if "--file-task" in sys.argv:
+            tasks.last_activity = time.monotonic()
+        print(f"DSS 艺术工坊 · 声音制作  {URL}    Ctrl+C 退出", flush=True)
         if "--open" in sys.argv:
             webbrowser.open(URL)
         try:

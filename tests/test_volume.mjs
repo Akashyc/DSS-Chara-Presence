@@ -4,6 +4,26 @@ import { LiveAudio, PlaybackLevel } from "../modules/voice/web/stream.js";
 
 const block = value => new Float32Array(128).fill(value);
 
+test("a resumed voice starts at the acknowledged sample and ignores late packets after detach", () => {
+  const samples = new Float32Array(2);
+  const context = {
+    currentTime: 0,
+    createGain: () => ({connect() {}, disconnect() {}}),
+    createBufferSource: () => ({connect() {}, start() {}}),
+    createBuffer(count, size, rate) {
+      assert.deepEqual([count, size, rate], [1, 2, 24000]);
+      return {duration: size / rate, getChannelData: () => samples};
+    },
+  };
+  const clip = new LiveAudio({mode: "speak"}, context, 1);
+  clip.queue(Int16Array.of(0, 16384, -8192), performance.now(), true);
+  clip.finish();
+  clip.close();
+  clip.queue(Int16Array.of(1), performance.now(), true);
+  assert.deepEqual([...samples], [.5, -.25]);
+  assert.equal(clip.played, 1 / 24000);
+});
+
 test("song playback resumes in 48 kHz stereo frames", () => {
   const channels = [];
   const context = {

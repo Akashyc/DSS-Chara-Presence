@@ -1,5 +1,6 @@
 import base64
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -68,11 +69,50 @@ class SessionTest(unittest.TestCase):
         clock.return_value = 16
         self.assertFalse(self.page.expire())
         self.assertTrue(self.page.owns(self.b))
+        job.done.set()
         self.page.detach(self.b)
         clock.return_value = 21
         self.assertFalse(self.page.attach(self.a, self.recovery))
         self.assertTrue(self.page.expire())
         self.assertFalse(self.page.expire())
+
+    @patch.object(session.time, "monotonic", return_value=10)
+    def test_long_disconnect_finishes_queue_without_autoplay(self, clock):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.enterContext(patch.object(config, "OUTPUT", folder))
+        started, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+
+        def generate(data, emit, stop, *, want_wav):
+            if emit:
+                emit(b"abcd")
+                started.set()
+                release.wait(3)
+                emit(b"ef")
+            return b"audio", 1, 2
+
+        synth = self.enterContext(patch.object(tasks.speech, "synthesize", side_effect=generate))
+        self.page.attach(self.a, self.recovery)
+        first = self.queue.submit(tasks.Job({"model": "kitten"}, "speak"))
+        self.assertTrue(started.wait(2))
+        second = self.queue.submit(tasks.Job({"model": "kitten"}, "speak"))
+        self.page.playback(self.a, {"id": first.id, "sequence": 1, "state": "playing", "offset": 1})
+        self.page.detach(self.a)
+        clock.return_value = 16
+        self.assertFalse(self.page.expire())
+        self.assertIsNone(self.queue.head())
+        self.assertFalse(first.pcm)
+        release.set()
+        self.assertTrue(second.done.wait(2))
+        self.assertEqual(synth.call_count, 2)
+        self.assertFalse(first.pcm)
+        self.assertTrue(self.page.attach(self.b, self.recovery))
+        self.assertFalse(self.page.attach(self.a, "other"))
+        packet = next(self.page.events(self.b))
+        self.assertNotIn("begin", packet)
+        self.assertTrue(all(job["replayable"] for job in packet["tasks"]))
+        self.assertEqual(packet["tasks"][0]["resume"], 1)
+        self.assertEqual(second.path.read_bytes(), b"audio")
 
     def test_shutdown_preserves_finished_outputs(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(config, "OUTPUT", Path(tmp) / "voice"), \

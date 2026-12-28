@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Agent 连接 · 众生绘卷语音</title>
+  <title>Agent 连接 · 艺术工坊</title>
   <link rel="stylesheet" href="font.css">
   <link rel="stylesheet" href="studio.css">
   <script type="module" src="app.js"></script>
@@ -36,7 +36,7 @@
 <header>
   <div class="bar wrap">
     <div class="brand"><svg aria-hidden="true"><use href="#wave"/></svg>DSS</div>
-    <span class="product">众生绘卷 · 语音</span>
+    <span class="product">艺术工坊 · 声音制作</span>
     <nav aria-label="语音模块">
       <a href="#agent" aria-current="page"><svg aria-hidden="true"><use href="#link"/></svg>Agent 连接</a>
       <a href="#studio"><svg aria-hidden="true"><use href="#wave"/></svg>语音室</a>
@@ -172,7 +172,7 @@
           <p id="autoHint" aria-live="polite"></p>
           <p id="autoReconnect" role="status" hidden></p>
         </div>
-        <p>设置按宿主保存，MCP 连接后即可使用。关闭本页将退出语音室。</p>
+        <p>设置按宿主保存。关闭本页会停播，已接收的任务继续生成。</p>
         <p id="noVoices" hidden>请到<a href="#studio">语音室</a>克隆本地音色，或在<a href="#library">模型库</a>连接 Breeze 在线。</p>
         <div class="confirm-actions">
           <span role="status" id="profileStatus"></span>
@@ -220,7 +220,9 @@
   </section>
   <section id="studioView" data-view="studio" aria-labelledby="studioTitle" hidden>
     <div class="row title">
-      <h1 id="studioTitle">语音室</h1>
+      <div class="row"><h1 id="studioTitle">语音室</h1>
+        <button id="scriptOpen" class="outline" aria-haspopup="dialog" disabled>多角色台本</button>
+      </div>
       <div class="identity">
         <label for="voice"><svg aria-hidden="true"><use href="#star"/></svg>音色</label>
         <div class="select-wrap">
@@ -285,7 +287,9 @@
   </section>
   <section id="musicView" data-view="music" aria-labelledby="musicTitle" hidden>
     <div class="row title">
-      <h1 id="musicTitle">音乐室</h1>
+      <div class="row"><h1 id="musicTitle">音乐室</h1>
+        <button id="stemsOpen" class="outline" aria-haspopup="dialog" disabled>分轨作品</button>
+      </div>
       <a href="#library" id="musicModel"><svg aria-hidden="true"><use href="#layers"/></svg>YuE2 · 3B<span id="musicState"></span></a>
     </div>
     <p id="musicWarning" class="progress" hidden></p>
@@ -413,6 +417,91 @@
     <audio preload="metadata"></audio>
   </section>
 </template>
+<dialog id="projectDialog" class="settings" aria-labelledby="projectHeading">
+  <div class="row"><h2 id="projectHeading">多角色台本</h2>
+    <button class="close" aria-label="关闭作品"><svg aria-hidden="true"><use href="#close"/></svg></button>
+  </div>
+  <p id="projectTip"></p>
+  <div class="project-tools">
+    <select id="projectShelf" aria-label="本机作品"></select>
+    <input type="text" id="projectName" maxlength="60" placeholder="作品名称" aria-label="作品名称">
+    <span id="projectModel"></span>
+  </div>
+  <fieldset id="scriptEditor">
+    <details>
+      <summary>本作读音词典</summary>
+      <label for="dictionary">每行填写「原词=读音」，长词优先。字幕保留原文。</label>
+      <textarea rows="3" maxlength="4096" id="dictionary" placeholder="重阳=崇阳"></textarea>
+    </details>
+    <div id="projectLines"></div>
+    <div class="project-tools">
+      <button id="lineAdd" class="outline">＋ 台词</button>
+      <label class="consent"><input type="checkbox" id="matchLevels" checked>单句等响试听</label>
+      <button id="draftSave" class="outline">保存台本</button>
+      <button class="primary" id="draftRender">生成缺少的配音</button>
+    </div>
+  </fieldset>
+  <div id="stemsEditor" hidden>
+    <details><summary>歌词、曲风与乐谱</summary><pre id="projectSource"></pre></details>
+    <div class="project-tools">
+      <select id="projectSinger" aria-label="演唱音色"></select>
+      <button class="primary" id="stemsRender">创建分轨作品</button>
+      <button id="scoreOut" class="outline">导出乐谱</button>
+    </div>
+    <p id="stemTip"></p>
+    <div class="project-tools" id="stemTakes">
+      <select id="songTake" aria-label="演唱版本"></select>
+      <label>伴奏 <input type="range" id="backingLevel" min="0" max="100" value="100"><output>100%</output></label>
+      <label>人声 <input type="range" id="leadLevel" min="0" max="100" value="100"><output>100%</output></label>
+    </div>
+  </div>
+  <div class="project-tools" id="projectMix">
+    <select id="projectTrack" aria-label="独听或导出的音轨"></select>
+    <button class="outline" id="projectListen">试听</button>
+    <button class="outline" id="projectExport">导出 WAV</button>
+    <button class="outline" id="projectSrt">导出字幕</button>
+  </div>
+  <p id="projectRights" role="status"></p>
+  <div class="project-play">
+    <span id="nowPlaying"></span>
+    <audio controls controlslist="nodownload" id="projectPlayer" aria-label="作品试听" hidden></audio>
+  </div>
+  <div class="row">
+    <p id="projectStatus" role="status"></p>
+    <button id="projectStop" class="outline" hidden>停止生成</button>
+  </div>
+  <details id="projectUsage">
+    <summary>音色版本与用途</summary>
+    <p>只勾选已获准的用途，版本随录音和逐字稿变化。停用会停止此音色的待播任务，已交付的文件无法收回。上传 Breeze 仍需单独确认。这里不会发布或发送作品。</p>
+    <div class="project-tools"><select id="usageVoice" aria-label="核实音色"></select><span id="usageVersion"></span></div>
+    <div class="project-tools">
+      <label class="consent"><input type="checkbox" id="useLocal">启用本机音色</label>
+      <label class="consent"><input type="checkbox" id="useExport">作品导出</label>
+      <label class="consent"><input type="checkbox" id="usePublic">公开演出</label>
+      <label class="consent"><input type="checkbox" id="useQQ">QQ 发送</label>
+      <button id="usageSave" class="outline">核实并保存</button>
+    </div>
+    <p id="usageStatus" role="status"></p>
+  </details>
+</dialog>
+<template id="lineTemplate">
+  <article class="project-line">
+    <div class="line-fields">
+      <input type="text" name="role" maxlength="32" aria-label="角色" placeholder="角色名">
+      <select name="voice" aria-label="音色"></select>
+      <input type="text" name="text" maxlength="120" aria-label="台词" placeholder="台词原文，也是字幕">
+      <label>停顿 <input type="number" name="pause" min="0" max="30000" step="1"> 毫秒</label>
+      <input type="text" name="performance" maxlength="120" aria-label="读法" placeholder="读法，依模型支持">
+      <input type="text" name="override" maxlength="120" aria-label="单句读音" placeholder="单句读音覆盖，留空跟随词典">
+      <button class="lineDrop" aria-label="移除此句">移除</button>
+    </div>
+    <div class="project-tools">
+      <select name="selected" aria-label="配音版本"></select>
+      <button class="lineHear">试听</button><button class="lineOut">导出此句</button>
+      <button class="lineRender">只配这句</button>
+    </div>
+  </article>
+</template>
 <dialog id="cloneDialog" class="settings" aria-labelledby="cloneTitle">
   <form id="cloneForm">
     <div class="row"><h2 id="cloneTitle">克隆音色</h2><button type="button" class="close" aria-label="关闭克隆音色"><svg aria-hidden="true"><use href="#close"/></svg></button></div>
@@ -422,6 +511,7 @@
     <label for="recording">参考录音 <span>5 至 30 秒 · WAV、MP3、FLAC · 最多 16 MB</span></label>
     <input id="recording" type="file" accept=".wav,.mp3,.flac" required>
     <audio id="preview" controls hidden preload="metadata" aria-label="试听参考录音"></audio>
+    <p id="qualityHint" role="status"></p>
     <label for="transcript">录音逐字稿</label>
     <textarea id="transcript" required rows="3" maxlength="500" placeholder="按原话填写，保留语气词和停顿。新台词在语音室里输入。"></textarea>
     <label class="consent"><input type="checkbox" id="authorized" required>这是我的录音，或我已获准用它克隆音色。</label>
@@ -601,7 +691,8 @@
   <h3>任务与退出</h3>
   <p>点播放器右侧「任务」可查看进度、取消排队或停止一项。点「固定」可在页面中展开。语音依次播放，暂停时仍可生成后续语音。浏览器阻止自动播放时，点「点击开始播放」。</p>
   <p>所有完成的语音、手动试听、歌曲和对应的 ABC 乐谱都保存在 data/outputs/。在「本次记录」可重听语音和歌曲，或下载一份副本。</p>
-  <p>只允许打开一个语音室。刷新后继续，关闭页面约 5 秒后服务退出。再次启动时列表从空白开始，之前的文件仍在原目录。</p>
+  <p>同一时间只有一个播放页面。关页立即停播，已接收的任务继续生成。5 秒内刷新可续播，超过 5 秒后请手动播放。无页面且没有任务待处理时，服务空闲约 5 秒后退出。重启后列表清空，文件仍在原目录。</p>
+  <p>宿主允许返回 WAV 时，明确要求朗读、发送文件或点歌可由新版 MCP 按需启动服务，无需打开网页。无页面时仅交付文件，生成后为原会话预留 240 秒按编号取件。仅播放和自动回复仍需打开页面。</p>
   <p>语音和音乐各自排队。可用资源充足时可以同时生成。缺少显存数据或余量不足时会等待，当前任务结束后再继续。</p>
   <h3>管理宿主连接</h3>
   <p>在「连接状态」点「管理」，按宿主名和 MCP 进程号区分连接。断开会停止该连接的语音，恢复后可继续使用。删除还会移除这条记录，需在宿主重新连接 MCP 才能再次接入。两种操作都保留宿主配置和已有文件。</p>

@@ -50,6 +50,8 @@ def validate(data):
     ):
         raise InvalidInput("表演控制请写在一行内，最多 120 字，不含控制字符。")
     voice = data.get("voice", voices.DEFAULT)
+    if voice is not None:
+        voices.usage(voice, purpose="local")
     if key in ONLINE:
         if any(unicodedata.category(ch) == "Cs" for ch in text):
             raise InvalidInput("台词包含无效字符。")

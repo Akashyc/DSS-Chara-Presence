@@ -217,7 +217,8 @@ export async function createTasks(app) {
     el.classList.toggle("failed", job.status === "failed");
     el.querySelector("strong").textContent = title(job);
     const model = job.voiceModel ? "YuE2 + SoulX · " + app.catalog[job.voiceModel].name : app.catalog[job.model].name;
-    const detail = model + " · " + modes[job.delivery || job.mode] + " · " + job.id.slice(0, 6);
+    const mode = job.project ? (job.mode === "song" ? "分轨作品" : "台本配音") : modes[job.delivery || job.mode];
+    const detail = model + " · " + mode + " · " + job.id.slice(0, 6);
     el.querySelector(".jobTxt small").textContent = detail;
     el.querySelector(".jobIdentity").title = title(job) + " · " + detail;
     const current = live?.job.id === job.id;
@@ -226,7 +227,7 @@ export async function createTasks(app) {
       (playing ? "重播中" : "已暂停") : label(job);
     const play = el.querySelector(".jobPlay");
     play.hidden = !job.replayable && !current;
-    play.textContent = playing ? "暂停" : current ? "继续" : "播放";
+    play.textContent = playing ? "暂停" : current || (job.resume && last?.job.id !== job.id) ? "继续" : "播放";
     play.setAttribute("aria-label", play.textContent + " " + title(job) + " " + job.id.slice(0, 6));
     play.classList.toggle("current", current);
     const {stage, done, total} = job.progress;
@@ -357,12 +358,12 @@ export async function createTasks(app) {
     return clip;
   }
 
-  function replay(job, pcm) {
+  function replay(job, pcm, offset = 0) {
     if (manualPlaying() || pending.length || (live && !live.replay)) {
       throw new Error("请等待当前播放结束，或先暂停手动播放的音频。");
     }
     if (live) close();
-    const clip = start(job, 0, 0, true);
+    const clip = start(job, offset, 0, true);
     try {
       clip.queue(pcm, clip.started, true);
       clip.finish(clip.started);
@@ -398,7 +399,7 @@ export async function createTasks(app) {
     // A newer selection, including a cached clip, takes priority over a late response.
     const token = loading = {};
     const pcm = await readPcm(job);
-    if (loading === token) replay(job, pcm);
+    if (loading === token) replay(job, pcm, job.resume);
   }
 
   async function togglePlay() {
@@ -457,6 +458,7 @@ export async function createTasks(app) {
       app.studio.sync(jobs);
       app.cloud.onJobs();
       app.music?.sync(jobs);
+      app.projects?.sync(jobs);
       app.library.render();
     }
     if (packet.begin || packet.pcm || packet.end) pending.push(packet);
@@ -467,6 +469,16 @@ export async function createTasks(app) {
     loading = null;
     pending = [];
     close();
+    for (const audio of document.querySelectorAll("audio")) audio.pause();
+  }
+
+  function forgetVoice(key) {
+    const affected = clip => clip?.job.voice?.toLowerCase() === key.toLowerCase();
+    loading = null;
+    if (affected(last)) last = null;
+    if (affected(live)) close();
+    app.studio.forgetVoice(key);
+    status();
   }
 
   document.addEventListener("pause", event => {
@@ -474,6 +486,7 @@ export async function createTasks(app) {
     flush();
     app.studio.sync(jobs);
     app.music?.sync(jobs);
+    app.projects?.sync(jobs);
   }, true);
   document.addEventListener("play", event => {
     const audio = event.target;
@@ -483,5 +496,5 @@ export async function createTasks(app) {
   }, true);
   window.addEventListener("pagehide", detach);
   new ResizeObserver(status).observe(player);
-  return {receive, detach, togglePlay, connectAudio: volume.connect, get jobs() { return jobs; }, get live() { return live; }};
+  return {receive, detach, forgetVoice, togglePlay, connectAudio: volume.connect, get jobs() { return jobs; }, get live() { return live; }};
 }

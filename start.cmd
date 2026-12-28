@@ -42,7 +42,7 @@ if not exist "tools\kitten-requirements.txt" goto incomplete
 "%PY%" -B -c "import importlib.util,sys; sys.exit(not all(importlib.util.find_spec(m) for m in ('psutil','pynvml','soundfile','soxr','numpy','mcp','mcp_types')))" || goto incomplete
 
 :serve
-echo 正在启动众生绘卷语音室。关闭此窗口将停止服务。
+echo 正在启动艺术工坊的语音室与音乐室。关闭此窗口将停止服务。
 set "OPEN=--open"
 if /i "%~1"=="--no-open" set "OPEN="
 "%PY%" -B -X utf8 -m modules.voice.server.app %OPEN%

@@ -5,6 +5,7 @@ import { createStudio } from "./studio.js";
 import { createLibrary } from "./library.js";
 import { createTasks } from "./tasks.js";
 import { createOnline } from "./online.js";
+import { createProjects } from "./projects.js";
 
 const app = {connected: false, managing: false, revision: 0, applyState};
 
@@ -16,7 +17,7 @@ function showView() {
     else link.removeAttribute("aria-current");
   }
   for (const view of document.querySelectorAll("[data-view]")) view.hidden = "#" + view.dataset.view !== active.hash;
-  document.title = active.textContent + " · 众生绘卷语音";
+  document.title = active.textContent + " · 艺术工坊";
   window.scrollTo(0, 0);
 }
 addEventListener("hashchange", showView);
@@ -126,6 +127,7 @@ async function init() {
     const example = await request("/api/example");
     if (!example.ok) throw new Error();
     app.studio.load(await example.json());
+    app.projects = createProjects(app);
     app.library.load();
     setOnline(true);
     applyState(data.state);
@@ -178,7 +180,7 @@ async function openStudio() {
     if (attached) {
       attached = false;
       app.tasks?.detach();
-      retryUntil = performance.now() + 4500;
+      retryUntil = performance.now() + 10000;
     }
     if (performance.now() >= retryUntil) {
       $("#offline").hidden = false;

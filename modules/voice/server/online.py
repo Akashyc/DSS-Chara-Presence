@@ -81,7 +81,9 @@ class Account:
             return
         if saved["enabled"]:
             self.busy = True
-            threading.Thread(target=self._refresh, args=("startup",), daemon=True).start()
+            refresh = threading.Thread(target=self._refresh, args=("startup",), daemon=True)
+            refresh.start()
+            return refresh
 
     def _save(self, **changes):
         updated = {**self.settings, **changes}
@@ -237,6 +239,7 @@ class Account:
 
     def source(self, role):
         validate_role(role)
+        voices.usage(role, purpose="local")
         with self.lock:
             self._ready()
             identity = self.info["id"]

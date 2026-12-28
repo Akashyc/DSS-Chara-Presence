@@ -1,8 +1,11 @@
 """Local reference voices. Each directory contains a recording and its matching text."""
 import base64
+import hashlib
 import io
 import json
+import os
 import tempfile
+import threading
 import wave
 from pathlib import Path
 
@@ -10,6 +13,8 @@ from ..config import SETTINGS, VOICES as STORE
 
 MAX_AUDIO = 16 * 1024 * 1024
 MAX_ENCODED = 4 * ((MAX_AUDIO + 2) // 3)
+PURPOSES = ("local", "export", "public", "qq")
+usage_lock = threading.RLock()
 
 
 class InvalidInput(ValueError):
@@ -80,6 +85,76 @@ def reference(key):
     except (OSError, wave.Error, EOFError, UnicodeError) as error:
         raise InvalidInput("无法读取音色，请检查音色文件夹内的 ref.wav 和 prompt.txt。") from error
     return path, transcript, frames / rate
+
+
+def revision(key):
+    path, text, _ = reference(key)
+    with path.open("rb") as stream:
+        stat = os.fstat(stream.fileno())
+        if stat.st_nlink != 1 or stat.st_size > MAX_AUDIO:
+            raise InvalidInput("请使用独立的音色录音。")
+        return hashlib.sha256(text.encode() + b"\0" + stream.read(MAX_AUDIO)).hexdigest()
+
+
+def _permissions():
+    path = SETTINGS / "voice-usage.json"
+    if path.resolve() != path:
+        raise InvalidInput("音色用途文件不能使用链接。")
+    try:
+        with path.open("rb") as stream:
+            stat = os.fstat(stream.fileno())
+            if stat.st_nlink != 1 or stat.st_size > 1024 * 1024:
+                raise InvalidInput("请检查音色用途文件。")
+            records = json.load(stream)
+        if not isinstance(records, dict):
+            raise ValueError
+        return records
+    except FileNotFoundError:
+        return {}
+    except (ValueError, RecursionError) as error:
+        raise InvalidInput("音色用途无法核实，请检查 voice-usage.json。") from error
+
+
+def usage(key, version=None, *, purpose=None):
+    """Explicit grants belong to one reference. Existing voices keep private use only."""
+    if not valid_name(key):
+        raise InvalidInput("请选择有效音色。")
+    with usage_lock:
+        saved = _permissions().get(key.casefold())
+        if saved is not None and (not isinstance(saved, dict) or
+                                  any(type(saved.get(p)) is not bool for p in PURPOSES)):
+            raise InvalidInput("请重新核实音色用途。")
+        if purpose == "local" and version is None:
+            if saved and not saved["local"]:
+                raise InvalidInput("此音色已停用，请重新核实用途。")
+            return
+        current = revision(key)
+        if version is not None and version != current:
+            raise InvalidInput("音色版本已变化，请核实录音并重新生成。")
+        grants = dict.fromkeys(PURPOSES, False)
+        grants["local"] = not saved or saved["local"]
+        if saved and saved.get("version") == current:
+            grants.update({p: saved[p] for p in PURPOSES})
+        if purpose and (not grants["local"] or not grants.get(purpose)):
+            raise InvalidInput(f"请先核实「{key}」的音色用途，当前操作尚未获准。")
+        return {"voice": key, "version": current, **grants}
+
+
+def set_usage(data):
+    key = data.get("voice")
+    if (not isinstance(data.get("version"), str) or data.get("confirmed") is not True
+            or any(type(data.get(p)) is not bool for p in PURPOSES)):
+        raise InvalidInput("请逐项核实此版本的音色用途。")
+    with usage_lock:
+        result = usage(key, data["version"])
+        records = _permissions()
+        result.update({p: data["local"] and data[p] for p in PURPOSES})
+        records[key.casefold()] = result
+        SETTINGS.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=SETTINGS, delete=False, mode="w", encoding="utf-8") as stream:
+            json.dump(records, stream, ensure_ascii=False)
+        Path(stream.name).replace(SETTINGS / "voice-usage.json")
+        return result
 
 
 def available():

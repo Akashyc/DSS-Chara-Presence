@@ -56,11 +56,13 @@ class MusicTest(unittest.TestCase):
             for mode in ("speak", "message", "both"):
                 with self.subTest(mode=mode):
                     self.host_song(mode)
+            self.host_song("both", page=False)
 
-    def host_song(self, mode):
+    def host_song(self, mode, page=True):
         queue = TaskQueue()
         session = PageSession(queue)
-        self.assertTrue(session.attach("page", "recovery"))
+        if page:
+            self.assertTrue(session.attach("page", "recovery"))
         agent = AgentAudio(tasks=queue)
         agent.connection("bridge", True, identify=lambda: ("Codex", 1))
         agent.profiles["Codex"] = {**DEFAULTS, "voice": "role", "model": "breeze-tts-2",
@@ -102,7 +104,7 @@ class MusicTest(unittest.TestCase):
                 self.assertEqual(job.path.with_suffix(".abc").read_text(), "C")
                 self.assertIsNone(agent.result("bridge", "two", job.id))
                 self.assertIs(agent.result("bridge", "one", job.id), job if mode != "speak" else None)
-                if mode == "message":
+                if mode == "message" or not page:
                     self.assertIsNone(queue.head())
                 else:
                     self.assertEqual(next(session.events("page"))["begin"], job.id)

@@ -12,6 +12,8 @@ from . import online, prepare, resources
 from .catalog import CATALOG, ONLINE
 from .voices import InvalidInput
 
+FILE_WAIT = 240
+
 
 @dataclass(eq=False)
 class Job:
@@ -42,11 +44,14 @@ class Job:
     truncated: bool = False
     submitted: float = 0
     delivery: str = ""
+    pickup_until: float = 0
+    project: object = None
 
     @classmethod
     def from_song(cls, data, voice, model, check_model, **options):
         request = music.validate(data)
-        check_model("yue2")
+        if not (options.get("project") and options["project"].original):
+            check_model("yue2")
         if voice is not None:
             ref = {"voice": voice, "model": model, "text": music.reference_text(request["lyrics"])}
             speech.validate(ref)
@@ -56,6 +61,8 @@ class Job:
         return cls({"model": "yue2", **request}, "song", **options)
 
     def __post_init__(self):
+        if self.project and (self.owner or self.mode not in ("preview", "song")):
+            raise InvalidInput("作品只能由本机创作页提交。")
         self.data = self.data.copy()
         self.model = self.data["model"]
         self.song = self.mode == "song"
@@ -71,7 +78,7 @@ class Job:
         if (self.data.get("performance") or "").strip() and not CATALOG[self.model].performance:
             self.notice = config.PERFORMANCE_NOTICE
             del self.data["performance"]
-        if self.mode in ("speak", "both") or (self.mode == "preview" and self.data.get("stream")):
+        if (self.delivery or self.mode) in ("speak", "both") or (self.mode == "preview" and self.data.get("stream")):
             self.play = "waiting"
 
     @property
@@ -90,21 +97,27 @@ class Job:
 
     @property
     def replayable(self):
-        return self.path is not None and not self.active
+        return self.downloadable and not self.active
+
+    @property
+    def downloadable(self):
+        return self.path is not None and not self.project and not self.revoked
 
     def info(self):
         return {"id": self.id, "host": self.host, "mode": self.mode, "model": self.model,
+                **({"project": self.project.id} if self.project else {}),
                 **({"voiceModel": self.voice_model, "delivery": self.delivery} if self.song else {}),
                 **({"clone": self.clone.info()} if self.mode == "clone" else {}),
                 "voice": self.voice, "status": self.status, "generating": self.state == "generating",
                 "active": self.active, "play": self.play, "wait": self.wait, "progress": self.progress,
-                "error": self.error, "download": self.path is not None,
+                "error": self.error, "download": self.downloadable,
                 "source": self.source, "notice": self.notice, "replayable": self.replayable,
-                "score": self.path is not None and bool(self.score),
+                **({"resume": self.offset} if self.replayable and self.offset else {}),
+                "score": self.downloadable and bool(self.score),
                 "load": self.load, "elapsed": self.elapsed, "truncated": self.truncated}
 
     def audio(self):
-        if not self.path or self.path.resolve() != self.path or not self.stamp:
+        if not self.downloadable or self.path.resolve() != self.path or not self.stamp:
             raise FileNotFoundError
         stream = self.path.open("rb")
         current = os.fstat(stream.fileno())
@@ -162,20 +175,27 @@ class TaskQueue:
         self.jobs = {}
         self.running = {}
         self.budget = resources.Budget()
-        self.enabled = True
+        self.enabled = True  # Playback page only. Accepted work runs even when the page leaves.
+        self.exchanges = 0
+        self.last_activity = None
         self.closed = False
         self.scheduler = None
 
     def submit(self, job):
         with self.changed:
-            if self.closed or not self.enabled:
+            if self.closed:
+                raise InvalidInput("语音室已退出，请重新启动。")
+            if not self.enabled and not (job.owner and job.returns_file):
                 raise InvalidInput("语音室页面未连接，请先打开语音室。")
+            if not self.enabled:
+                job.play = ""
             if job.mode == "clone":
                 for item in self.jobs.values():
                     if (item.mode == "clone" and item.clone.sample == job.clone.sample
                             and (item.active or (item.path and not item.clone.submitted))):
                         return item
             job.submitted = time.perf_counter()
+            self.last_activity = time.monotonic()
             self.jobs[job.id] = job
             if self.scheduler is None:
                 self.scheduler = threading.Thread(target=self._schedule, daemon=True)
@@ -197,7 +217,8 @@ class TaskQueue:
 
     def head(self):
         with self.changed:
-            return min((job for job in self.jobs.values() if job.play), key=lambda job: job.submitted, default=None)
+            return min((job for job in self.jobs.values() if job.play and (not job.song or job.done.is_set())),
+                       key=lambda job: job.submitted, default=None)
 
     def playback(self, job_id, state, offset):
         with self.changed:
@@ -208,13 +229,14 @@ class TaskQueue:
                 raise InvalidInput("播放状态无效。")
             frames = (job.stamp.st_size - 44) // 4 if job.song else len(job.pcm) // 2
             job.offset = max(job.offset, min(offset, frames))
-            if state == "ended":
-                if not job.done.is_set() or job.offset < frames:
+            if state in ("ended", "failed"):
+                if state == "ended" and (not job.done.is_set() or job.offset < frames):
                     raise InvalidInput("当前音频尚未播放完毕。")
+                if state == "failed":
+                    job.notice += "网页播放失败，请检查音频设备。"
                 job.play = ""
+                job.offset = 0
                 job.pcm.clear()
-            elif state == "failed":
-                self.cancel(job.id, error="网页播放失败，请检查音频设备。")
             else:
                 job.play = state
             self.changed.notify_all()
@@ -229,6 +251,7 @@ class TaskQueue:
                 stopped = True
                 job.stop.set()
                 job.play = ""
+                job.offset = 0
                 job.pcm.clear()
                 job.error = error
                 if job in self.running.values():
@@ -247,12 +270,8 @@ class TaskQueue:
             while not self.closed:
                 if len(self.running) == 1:
                     self.budget.sample(next(iter(self.running.values())), resources.capacity())
-                if self.enabled:
-                    self._dispatch()
+                self._dispatch()
                 if not self.running:
-                    if not self.enabled and any(job.state == "queued" for job in self.jobs.values()):
-                        self.changed.wait()
-                        continue
                     self.scheduler = None
                     return
                 self.changed.wait(.15)
@@ -284,7 +303,8 @@ class TaskQueue:
             if job.stop.is_set():
                 raise speech.Cancelled
             if isinstance(item, bytes):
-                job.pcm.extend(item)
+                if job.play:
+                    job.pcm.extend(item)
             elif "score" in item:
                 job.score = item["score"]
                 job.truncated = item.get("truncated", False)
@@ -322,7 +342,13 @@ class TaskQueue:
                 self._emit(job, item)
 
             path = config.task_file(job.id)
-            if job.song:
+            if job.project:
+                job.project.check_voice()
+            if job.song and job.project:
+                started = time.monotonic()
+                job.project.song(job, files, path, lambda: self._reference(job), emit)
+                job.elapsed = time.monotonic() - started
+            elif job.song:
                 started = time.monotonic()
                 job.progress = {"stage": "load"}
                 stage = files.stage(path)
@@ -346,12 +372,13 @@ class TaskQueue:
                     raise speech.Cancelled
                 files.publish()
                 job.stamp = files.check(path)
+                if job.project:
+                    job.project.finish(job)
                 job.path = path
                 job.state = "finished"
-                if job.song and job.delivery in ("speak", "both"):
+                if job.song and job.play:
                     # Join at completion. Windows monotonic() can tie a new reply within 16 ms.
                     job.submitted = time.perf_counter()
-                    job.play = "waiting"
         except speech.Cancelled:
             job.stop.set()
         except Exception as error:
@@ -379,6 +406,9 @@ class TaskQueue:
                     job.pcm.clear()
                 elif not self.running:
                     self.budget.finish(job)
+                self.last_activity = time.monotonic()
+                if job.owner and job.path and job.returns_file and not job.legacy:
+                    job.pickup_until = self.last_activity + FILE_WAIT
                 job.data.clear()
                 job.done.set()
                 self.changed.notify_all()

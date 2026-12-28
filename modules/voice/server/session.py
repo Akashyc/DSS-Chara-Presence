@@ -1,4 +1,4 @@
-"""A desktop session has one studio. Only its live document can keep it running."""
+"""One playback page per studio, with a bounded lifetime for background work."""
 import base64
 import ctypes
 import sys
@@ -41,9 +41,9 @@ class PageSession:
 
     def attach(self, key, recovery):
         with self.tasks.changed:
-            if self.expired or self.tasks.closed or self.tasks.enabled or key == recovery:
+            if self.expired or self.tasks.closed or self.tasks.enabled or key == recovery or self._idle():
                 return False
-            if self.key and (recovery != self.recovery or key == self.key or time.monotonic() >= self.deadline):
+            if self.key and (recovery != self.recovery or key == self.key):
                 return False
             self.key = key
             self.recovery = recovery
@@ -72,13 +72,29 @@ class PageSession:
         with self.tasks.changed:
             if self.owns(key):
                 self.tasks.enabled = False
-                self.deadline = time.monotonic() + GRACE
+                self.tasks.last_activity = time.monotonic()
+                self.deadline = self.tasks.last_activity + GRACE
                 self.tasks.changed.notify_all()
+
+    def _idle(self):
+        now = time.monotonic()
+        if self.deadline is not None and now >= self.deadline:
+            # A later visit can resume from disk, but must not start speaking on its own.
+            self.key = self.recovery = self.deadline = None
+            for job in self.tasks.jobs.values():
+                job.play = ""
+                job.pcm.clear()
+        last = self.tasks.last_activity
+        if last is None or now < last + GRACE or self.tasks.exchanges:
+            return False
+        return not any(not job.done.is_set() or (not job.revoked and job.pickup_until > now)
+                       for job in self.tasks.jobs.values())
 
     def expire(self):
         with self.tasks.changed:
-            if not self.expired and self.deadline is not None and time.monotonic() >= self.deadline:
+            if not self.expired and not self.tasks.enabled and self._idle():
                 self.expired = True
+                self.tasks.close()
                 return True
             return False
 

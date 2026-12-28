@@ -86,7 +86,7 @@ export function createMusic(app) {
   }
 
   async function sync(jobs) {
-    const songs = jobs.filter(job => job.mode === "song");
+    const songs = jobs.filter(job => job.mode === "song" && !job.project);
     const latest = songs.at(-1);
     if (!latest) return;
     const ready = songs.findLast(job => job.download);
@@ -144,5 +144,5 @@ export function createMusic(app) {
   singer.onchange = update;
   action.onclick = generate;
   example();
-  return {update, updateVoices, sync, pause: () => track.audio.pause()};
+  return {update, updateVoices, sync, track, pause: () => track.audio.pause()};
 }

@@ -1,4 +1,6 @@
+import hashlib
 import io
+import json
 import tempfile
 import threading
 import unittest
@@ -8,7 +10,8 @@ from unittest.mock import patch
 
 from modules.voice import config
 from modules.voice.engines import speech
-from modules.voice.server import agent_audio, app
+from modules.voice.mcp import agent_mcp
+from modules.voice.server import agent_audio, app, session
 from modules.voice.server.tasks import TaskQueue
 
 
@@ -59,6 +62,84 @@ class DeliveryTest(unittest.TestCase):
         self.tasks.close()
         self.assertEqual(next(self.output.iterdir()).read_bytes(), self.wav)
 
+    def test_only_authorized_explicit_requests_wake_a_stopped_studio(self):
+        root = self.output.parent
+        self.enterContext(patch.object(agent_mcp, "SETTINGS", root))
+        self.enterContext(patch.object(agent_mcp, "bridge_host", return_value="Codex"))
+        launch = self.enterContext(patch.object(agent_mcp.subprocess, "Popen"))
+        tcp = self.enterContext(patch.object(agent_mcp.http.client, "HTTPConnection")).return_value
+        tcp.connect.side_effect = ConnectionRefusedError
+        for action in ("heartbeat", "status", "auto", "result", "file"):
+            with self.assertRaises(ConnectionRefusedError):
+                agent_mcp.connect(tcp, action)
+        profile = self.agent.info()["profiles"]["*"]
+        config.save_settings(root / "agent-profiles.json", {"*": profile, "Codex": agent_audio.DEFAULTS})
+        with self.assertRaises(ConnectionRefusedError):
+            agent_mcp.connect(tcp, "file")
+        config.save_settings(root / "agent-profiles.json", {"*": profile})
+        owner = hashlib.sha256(agent_mcp.bridge.encode("ascii")).hexdigest()
+        config.save_settings(root / "mcp-connections.json", {owner: "disconnect"})
+        with self.assertRaises(ConnectionRefusedError):
+            agent_mcp.connect(tcp, "file")
+        launch.assert_not_called()
+        config.save_settings(root / "mcp-connections.json", {})
+        tcp.connect.side_effect = [ConnectionRefusedError, None]
+        response = tcp.getresponse.return_value
+        response.status = 200
+        response.read.return_value = b'{"status":"accepted"}'
+        agent_mcp.call("file", text="早安")
+        launch.assert_called_once()
+        self.assertEqual(launch.call_args.kwargs["cwd"], config.PROJECT)
+        self.assertEqual(launch.call_args.args[0][-2:], ["modules.voice.server.app", "--file-task"])
+        tcp.request.assert_called_once()
+        self.assertEqual(json.loads(tcp.request.call_args.args[2])["action"], "file")
+        tcp.connect.side_effect = None
+        tcp.getresponse.side_effect = ConnectionResetError
+        with self.assertRaises(RuntimeError):
+            agent_mcp.call("file", text="早安")
+        self.assertEqual(tcp.request.call_count, 2)
+        launch.assert_called_once()
+
+    @patch.object(session.time, "monotonic", return_value=10)
+    @patch.object(app, "FILE_WAIT", 0)
+    def test_headless_file_pickup_and_idle_exit(self, clock):
+        page = session.PageSession(self.tasks)
+        self.agent.settings({"replyMode": "speak"})
+        self.assertEqual(self.call("file")[0], 400)
+        self.agent.settings({"replyMode": "both"})
+        self.assertEqual(self.call("auto", scene="chat")[1]["status"], "skipped")
+        _, pending, _ = self.call()
+        key = pending["task_id"]
+        self.assertTrue(self.tasks.jobs[key].done.wait(2))
+        self.assertIsNone(self.tasks.head())
+        clock.return_value = 16
+        self.assertFalse(page.expire())
+        self.assertEqual(self.call("result", task_id=key, scope="c")[0], 404)
+        self.assertEqual(self.call("result", task_id=key, owner="d")[0], 404)
+        self.assertFalse(page.expire())
+        self.assertEqual(self.call("result", task_id=key)[1], self.wav)
+        self.assertEqual(self.synth.call_count, 1)
+        self.assertFalse(page.expire())
+        clock.return_value = 21
+        self.call("heartbeat")
+        self.assertTrue(page.expire())
+        self.assertTrue(self.tasks.closed)
+
+    @patch.object(session.time, "monotonic", return_value=10)
+    @patch.object(app, "FILE_WAIT", 0)
+    def test_unclaimed_file_does_not_keep_studio_alive_forever(self, clock):
+        page = session.PageSession(self.tasks)
+        self.assertTrue(page.attach("page", "recovery"))
+        _, pending, _ = self.call("file")
+        page.detach("page")
+        job = self.tasks.jobs[pending["task_id"]]
+        self.assertTrue(job.done.wait(2))
+        clock.return_value = 16
+        self.assertFalse(page.expire())
+        clock.return_value = job.pickup_until
+        self.assertTrue(page.expire())
+        self.assertEqual(job.path.read_bytes(), self.wav)
+
     def test_replay_uses_original_audio(self):
         handler = app.Studio.__new__(app.Studio)
         handler.reply = lambda code, data, *args: (code, data)
@@ -87,6 +168,30 @@ class DeliveryTest(unittest.TestCase):
         self.assertNotIn(key, str(self.call("status")[1]["fileTasks"]))
         self.assertEqual(self.synth.call_count, 2)
         self.assertEqual(len(list(self.output.iterdir())), 2)
+
+    @patch.object(app, "FILE_WAIT", 0)
+    def test_player_failure_does_not_cancel_file(self):
+        self.agent.settings({"replyMode": "both"})
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def generate(data, emit, stop, *, want_wav):
+            emit(b"ab")
+            release.wait(3)
+            return self.wav, 1, 2
+
+        self.synth.side_effect = generate
+        key = self.call()[1]["task_id"]
+        job = self.tasks.jobs[key]
+        with self.tasks.changed:
+            self.assertTrue(self.tasks.changed.wait_for(lambda: job.pcm, 2))
+            self.tasks.playback(key, "failed", 0)
+        self.assertIsNone(self.tasks.head())
+        self.assertFalse(job.stop.is_set())
+        release.set()
+        self.assertTrue(job.done.wait(2))
+        self.assertEqual(self.call("result", task_id=key), (200, self.wav, {"X-DSS-Task": key}))
+        self.assertEqual(self.synth.call_count, 1)
 
     def test_performance_stays_with_one_request(self):
         inputs = []

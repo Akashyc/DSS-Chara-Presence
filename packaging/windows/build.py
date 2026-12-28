@@ -23,8 +23,9 @@ APP_FILES = (
     "engines/music.py", "engines/yue2-requirements.txt", "engines/singing.py", "engines/soulx-requirements.txt",
     "server/agent_audio.py", "server/app.py", "server/catalog.py", "server/prepare.py", "server/voices.py",
     "server/resources.py", "server/tasks.py", "server/session.py", "server/online.py",
+    "server/projects.py", "server/tracks.py",
     "web/index.html", "web/app.js", "web/agent.js", "web/library.js", "web/shared.js", "web/tasks.js",
-    "web/studio.js", "web/music.js", "web/online.js", "web/voice-sync.js", "web/stream.js",
+    "web/studio.js", "web/music.js", "web/online.js", "web/voice-sync.js", "web/stream.js", "web/projects.js",
     "web/studio.css", "web/font.css", "web/OFL.txt",
 )
 BREEZE = {

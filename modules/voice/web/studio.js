@@ -1,5 +1,6 @@
 import { $, request, sendSettings, voice, voices, notice, fillVoices } from "./shared.js";
 import { canvasSize, clock, draw, songPeaks } from "./stream.js";
+import { quality } from "./projects.js";
 
 export function createStudio(app) {
   const script = $("#script"), direction = $("#performance"), generate = $("#generate");
@@ -96,6 +97,7 @@ export function createStudio(app) {
     if (preview.src) URL.revokeObjectURL(preview.src);
     preview.removeAttribute("src");
     preview.hidden = true;
+    $("#qualityHint").textContent = "";
     cloneStatus.textContent = "";
   }
 
@@ -114,6 +116,21 @@ export function createStudio(app) {
     }
     preview.src = URL.createObjectURL(file);
     preview.hidden = false;
+  };
+  preview.onloadedmetadata = async () => {
+    const file = recording.files[0];
+    if (!file) return;
+    if (!Number.isFinite(preview.duration) || preview.duration < 5 || preview.duration > 30) {
+      $("#qualityHint").textContent = "请选择 5 至 30 秒的录音。";
+      return;
+    }
+    try {
+      const context = new OfflineAudioContext(1, 1, 24000);
+      const decoded = await context.decodeAudioData(await file.arrayBuffer());
+      if (recording.files[0] === file) $("#qualityHint").textContent = quality(decoded);
+    } catch {
+      if (recording.files[0] === file) $("#qualityHint").textContent = "浏览器无法初检，请先试听录音。";
+    }
   };
 
   function readAudio(file) {
@@ -271,7 +288,7 @@ export function createStudio(app) {
   }
 
   function sameTrack(job, track) {
-    return track && job?.mode === "preview" && job.model === track.key && job.voice === track.voice;
+    return track && job?.mode === "preview" && !job.project && job.model === track.key && job.voice === track.voice;
   }
 
   function syncDownload(track) {
@@ -315,6 +332,7 @@ export function createStudio(app) {
     if (!job || track.result === job.id || !track.audio.paused) return;
     track.generated = true;
     track.result = job.id;
+    track.resultVoice = job.voice;
     try {
       const response = await request("/api/result/" + job.id);
       await display(track, response, track.captions?.get(job.id) || "", false, job.id);
@@ -390,5 +408,16 @@ export function createStudio(app) {
     app.music?.pause();
   }
 
-  return {load, pause, showTrack, update, makeTrack, sync, restore, showLive, endLive};
+  function forgetVoice(key) {
+    for (const track of [...tracks.values(), app.music?.track]) {
+      if ((track?.resultVoice || track?.voice)?.toLowerCase() !== key.toLowerCase()) continue;
+      track.result = track.rendered = track.pcm = null;
+      track.audio.pause();
+      if (track.audio.src) URL.revokeObjectURL(track.audio.src);
+      track.audio.removeAttribute("src");
+      track.play.disabled = track.seek.disabled = true;
+      syncDownload(track);
+    }
+  }
+  return {load, pause, showTrack, update, makeTrack, sync, restore, showLive, endLive, forgetVoice};
 }

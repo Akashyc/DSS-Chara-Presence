@@ -137,7 +137,7 @@ def sing(folder, dry, start, end, runs, send, stop):
     return lead
 
 
-def mix(track, vocal, lead, start):
+def mix(track, vocal, lead, start, *, stems=False):
     import pyloudnorm
     from scipy.ndimage import gaussian_filter1d, maximum_filter1d
 
@@ -166,15 +166,25 @@ def mix(track, vocal, lead, start):
     delta = meter.integrated_loudness(center) - meter.integrated_loudness(lead)
     if not np.isfinite(delta):
         raise InvalidInput("没有得到有效演唱音轨。")
-    track[segment] += (lead * 10**(delta/20))[:, None] - original
+    sung = (lead * 10**(delta/20))[:, None]
+    if stems:
+        track -= vocal
+        track[segment] += sung
+    else:
+        track[segment] += sung - original
     peak = np.max(np.abs(soxr.resample(track, RATE, RATE * 4, quality="HQ")))
     level_db = meter.integrated_loudness(track)
     if not np.isfinite(level_db) or not np.isfinite(peak) or not peak:
         raise InvalidInput("合成歌曲音量异常。")
-    track *= min(10**((-18.55 - level_db) / 20), 10**(-1.55/20) / peak)
+    gain = min(10**((-18.55 - level_db) / 20), 10**(-1.55/20) / peak)
+    track *= gain
+    if stems:
+        isolated = np.zeros_like(track)
+        isolated[segment] = sung
+        return isolated, float(gain)
 
 
-def render(stream, reference, stop, send):
+def render(stream, reference, stop, send, *, stems=None):
     if SOULX_ENV.is_dir() and str(SOULX_ENV) not in sys.path:
         sys.path.append(str(SOULX_ENV))
     check_location(CACHE, CACHE)
@@ -183,15 +193,25 @@ def render(stream, reference, stop, send):
     track, rate = sf.read(stream, dtype="float32", always_2d=True)
     if rate != RATE or track.shape[1] != 2 or len(track) < RATE:
         raise InvalidInput("需要 YuE2 生成有效的立体声歌曲。")
-    vocal = separate(track, send)
+    if stems and stems.vocal:
+        vocal, rate = sf.read(stems.vocal, dtype="float32", always_2d=True)
+        if rate != RATE or track.shape != vocal.shape:
+            raise InvalidInput("已保存的人声与原曲不同步，请检查作品文件。")
+    else:
+        vocal = separate(track, send)
     dry = soxr.resample(vocal.mean(axis=1), RATE, 24000, quality="VHQ")
     start, end, runs = vocal_range(dry)
+    if stems and not stems.vocal:
+        stems.split(track, vocal)
     with tempfile.TemporaryDirectory(dir=CACHE, prefix="sing-") as temp:
         folder = Path(temp)
         (folder / "reference.wav").write_bytes(reference())
         lead = sing(folder, dry, start, end, runs, send, stop)
     send({"stage": "mix"})
-    mix(track, vocal, lead, start)
+    if stems:
+        stems.sung(*mix(track, vocal, lead, start, stems=True))
+    else:
+        mix(track, vocal, lead, start)
     if stop.is_set():
         raise speech.Cancelled
     stream.seek(0)
