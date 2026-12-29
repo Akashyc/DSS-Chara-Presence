@@ -1,0 +1,28 @@
+[package]
+name = "dss-living-portraits"
+edition = "2024"
+version = "0.1.0"
+publish = false
+
+[features]
+desktop = ["dep:tauri", "dep:tauri-build", "dep:rfd", "tauri/custom-protocol"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+sha2 = "0.10"
+rfd = { version = "0.17", optional = true }
+tauri = { version = "2", optional = true, default-features = false, features = ["wry"] }
+
+[build-dependencies]
+tauri-build = { version = "2", optional = true }
+
+[dev-dependencies]
+tempfile = "3"
+
+[[bin]]
+name = "dss-audition"
+path = "src/desktop.rs"
+required-features = ["desktop"]

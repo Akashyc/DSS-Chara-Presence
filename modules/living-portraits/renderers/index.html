@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>灵魂具现 · 试镜</title>
+  <link rel="stylesheet" href="./audition.css">
+  <script type="module" src="./audition.js"></script>
+</head>
+<body>
+  <header>
+    <svg viewBox="0 0 40 40" aria-hidden="true">
+      <circle cx="20" cy="20" r="8" fill="currentColor"/>
+      <ellipse cx="20" cy="20" rx="19" ry="7" transform="rotate(-30 20 20)" fill="none" stroke="currentColor" stroke-width="1.5"/>
+      <circle cx="32" cy="8" r="2.6" fill="currentColor"/>
+    </svg>
+    <h1>灵魂具现</h1><span>角色试镜</span>
+    <button id="choose">选择模型</button>
+    <button id="listen" hidden>选择 WAV</button>
+    <input id="audio" type="file" accept=".wav" hidden>
+    <button id="remove" hidden>移除声音</button>
+  </header>
+  <output id="status" role="status" hidden></output>
+  <main>
+    <section id="start">
+      <h2>选择一个角色，或同时试镜两个版本</h2>
+      <p>选择 VRM 角色，可再选一份 VRMA 动作。Live2D 清单与压缩包仅检查资源。</p>
+      <p>文件只在本机读取，试镜不使用麦克风。</p>
+    </section>
+  </main>
+  <footer hidden>
+    <div class="controls">
+      <button id="play" aria-label="播放">播放</button>
+      <button id="stop" hidden>停止</button>
+      <input id="time" type="range" min="0" value="0" step="1" aria-label="表演进度">
+      <span id="readout"></span>
+    </div>
+    <div id="markers"></div>
+  </footer>
+  <template id="actor">
+    <section class="track">
+      <div class="title"><span class="format"></span><h2></h2><button class="export">保存表情</button></div>
+      <div class="scene"><canvas></canvas></div>
+      <div class="details">
+        <label>动作幅度 <input type="range" min="50" max="120" step="5" value="100"><span></span></label>
+        <details class="habits">
+          <summary>表演习惯</summary>
+          <div class="settings">
+            <label>招呼节奏 <input class="tempo" type="range" min="60" max="140" step="5" value="100"><span></span></label>
+            <label>招呼表情 <select class="smile"></select></label>
+            <label>开口映射 <select class="vowel"></select></label>
+          </div>
+        </details>
+        <details class="metadata">
+          <summary>模型信息</summary>
+          <div class="info"></div>
+        </details>
+      </div>
+    </section>
+  </template>
+</body>
+</html>

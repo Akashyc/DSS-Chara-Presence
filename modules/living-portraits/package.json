@@ -1,0 +1,25 @@
+{
+  "name": "dss-living-portraits",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "build": "pnpm check && node build.mjs",
+    "desktop": "pnpm build && cargo build --features desktop --bin dss-audition",
+    "test": "cargo test && node --test tests/*.test.mjs",
+    "test:desktop": "pnpm desktop && node tests/desktop.mjs",
+    "build:windows": "pnpm build && cargo build --locked --features desktop --bin dss-audition --release"
+  },
+  "dependencies": {
+    "@pixiv/three-vrm": "3.7.0",
+    "@pixiv/three-vrm-animation": "3.7.0",
+    "@tauri-apps/api": "^2.9.0",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "0.187.0",
+    "esbuild": "0.28.2",
+    "playwright-core": "1.56.1",
+    "typescript": "5.9.3"
+  }
+}
