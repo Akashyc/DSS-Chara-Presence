@@ -4,19 +4,20 @@ export function createAgent(app) {
   let mcpConfig, mcpName, autoRule;
   const host = $("#agentHost"), model = $("#profileModel");
   const drafts = new Map();
-  const hostName = key => key === "*" ? "通用设置" : key;
   const voiceKey = key => app.catalog[key]?.online ? "onlineVoice" : "voice";
   const chooseOnline = $("#agentOnline button");
-
-  function profile(info, key = host.value) {
-    return Object.hasOwn(info.profiles, key) ? info.profiles[key] : info.profiles["*"];
-  }
 
   const quickReply = $("#quickReply"), replyModes = $("#replyModes");
   const returnAudio = $("#returnAudio");
   const autoMode = $("#autoMode");
   const frequency = {interval: $("#autoEvery"), probability: $("#autoChance"), content: $("#autoLevel")};
+  const initialFrequency = Object.fromEntries(Object.entries(frequency).map(([mode, input]) => [mode, input.value]));
   const preference = "dss.voice.agentHost";
+  const emptyProfile = {voice: null, onlineVoice: null, model: null, replyMode: selectedMode(), autoReply: selectedAuto()};
+
+  function profile(info) {
+    return Object.hasOwn(info.profiles, host.value) ? info.profiles[host.value] : emptyProfile;
+  }
 
   function selectedAuto() {
     const mode = autoMode.value, input = frequency[mode];
@@ -39,7 +40,9 @@ export function createAgent(app) {
   function restoreAuto(auto) {
     if (auto && (auto.mode === "off" || Object.hasOwn(frequency, auto.mode))) {
       autoMode.value = auto.mode;
-      if (frequency[auto.mode]) frequency[auto.mode].value = auto.value;
+      for (const [mode, input] of Object.entries(frequency)) {
+        input.value = mode === auto.mode ? auto.value : initialFrequency[mode];
+      }
     }
     showAuto();
   }
@@ -157,7 +160,7 @@ export function createAgent(app) {
     const cloud = !!app.catalog[choice]?.online;
     $("#agentVoiceLabel").textContent = cloud ? "在线音色" : "本地音色";
     $("#receiver").textContent = app.connected && info.connected ? "本页接收" : "未连接";
-    $("#profileVoice").textContent = hostName(host.value) + " · " + voiceName(app.state, savedVoice);
+    $("#profileVoice").textContent = host.value + " · " + voiceName(app.state, savedVoice);
     $("#agentModel").textContent = active ? app.catalog[active].name +
       (app.state.models[active]?.status === "ready" ? "" : app.catalog[active].online ? "（未连接）" : "（未安装）") : "选择模型";
     $("#noVoices").hidden = cloud || !!voices.size;
@@ -172,9 +175,9 @@ export function createAgent(app) {
     host.disabled = model.disabled = !app.connected;
     agentVoice.disabled = !app.connected || !agentVoice.querySelector("option:not([disabled])");
     quickReply.hidden = $("#quickHost").hidden = !savedVoice;
-    $("#quickHost").textContent = hostName(host.value);
+    $("#quickHost").textContent = host.value;
     quickReply.value = current.replyMode;
-    quickReply.title = "更改 " + hostName(host.value) + " 的回复方式";
+    quickReply.title = "更改 " + host.value + " 的回复方式";
     quickReply.setAttribute("aria-label", quickReply.title);
     const mode = selectedMode();
     $("#returnOption").hidden = mode === "message";
@@ -192,12 +195,11 @@ export function createAgent(app) {
     $("#profileIssue").hidden = !hint;
     $("#profileIssue").textContent = hint;
     const dirty = drafts.has(host.value);
-    const inherited = !Object.hasOwn(info.profiles, host.value);
     const status = $("#profileStatus");
-    status.textContent = dirty ? "有未保存的更改" : !agentVoice.value ? "待配置" : inherited ? "沿用通用设置" : "已保存";
+    status.textContent = dirty ? "有未保存的更改" : agentVoice.value ? "已保存" : "待配置";
     status.classList.toggle("pending", dirty);
     const unavailable = !app.connected || !agentVoice.value || !!issue;
-    $("#saveProfile").disabled = unavailable || (!dirty && !inherited);
+    $("#saveProfile").disabled = unavailable || !dirty;
     quickReply.disabled = unavailable || dirty;
   }
 
@@ -275,8 +277,11 @@ export function createAgent(app) {
   $("#autoReply").oninput = agentVoice.onchange = replyModes.onchange = returnAudio.onchange = edit;
   model.onchange = () => { fillVoice(app.state); edit(); };
   chooseOnline.onclick = () => app.cloud.openPicker(model.value || app.state.active, agentVoice);
-  host.onchange = () => {
+  function rememberHost() {
     try { localStorage.setItem(preference, host.value); } catch { /* Browser storage is optional. */ }
+  }
+  host.onchange = () => {
+    rememberHost();
     fillEditor(app.state);
     renderAgent();
   };
@@ -322,8 +327,10 @@ export function createAgent(app) {
       if (!key) {
         try { key = localStorage.getItem(preference); } catch { /* Use the first connected host. */ }
       }
-      host.replaceChildren(...info.hosts.map(name => new Option(hostName(name), name)));
-      host.value = info.hosts.includes(key) ? key : info.clients.find(c => !c.disconnected)?.host || info.hosts[0];
+      const hosts = info.hosts.filter(name => name !== "*"); // Older services may still list the shared profile.
+      host.replaceChildren(...hosts.map(name => new Option(name, name)));
+      host.value = hosts.includes(key) ? key : info.clients.find(c => !c.disconnected && hosts.includes(c.host))?.host || hosts[0];
+      if (key === "*") rememberHost();
     }
     if (!previous || selectionChanged || previousHost !== host.value || JSON.stringify(profile(previous.agent)) !== JSON.stringify(profile(info)) ||
         Object.keys(next.models).some(key => next.models[key].status !== previous.models[key]?.status)) {

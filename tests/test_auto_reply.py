@@ -22,7 +22,7 @@ class AutoReplyTest(unittest.TestCase):
             studio.connection(other, True, True, lambda: ("Codex", 102))
             self.assertEqual([c["pid"] for c in studio.info()["clients"]], [101, 102])
             self.assertNotIn("clients", studio.info(other))
-            studio.settings({"voice": "demo", "replyMode": "message"})
+            studio.settings({"host": "Codex", "voice": "demo", "replyMode": "message"})
             job = studio.begin(other, "reply", "breeze-q4", "早安。")
             studio.manage({"id": first, "action": "disconnect"})
             self.assertFalse(job.stop.is_set())
@@ -34,7 +34,7 @@ class AutoReplyTest(unittest.TestCase):
                 studio.begin(first, "reply", "breeze-q4", "早安。")
             studio.manage({"id": first, "action": "resume"})
             self.assertEqual(studio.info()["clientCount"], 2)
-            self.assertEqual(studio.info()["voice"], "demo")
+            self.assertEqual(studio.info(first)["voice"], "demo")
             with self.assertRaises(agent_audio.voices.InvalidInput):
                 studio.manage({"id": other, "action": "delete"})
             studio.manage({"id": other, "action": "delete", "confirm": True})
@@ -90,6 +90,27 @@ class AutoReplyTest(unittest.TestCase):
             self.assertEqual(studio.info()["profiles"]["DeepSeek Harness"]["voice"], "two")
 
     @patch.object(agent_audio.voices, "reference", return_value=None)
+    def test_legacy_shared_profile_cannot_speak_or_be_saved(self, _reference):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        saved = folder / "agent-profiles.json"
+        agent_audio.save_settings(saved, {"*": {**agent_audio.DEFAULTS, "voice": "old", "model": "breeze-q6"}})
+        studio = agent_audio.AgentAudio(folder / "mcp-connections.json")
+        studio.connection("a", True, identify=lambda: ("Codex", 101))
+        self.assertNotIn("*", studio.info()["hosts"])
+        self.assertEqual(studio.info()["profiles"], {})
+        self.assertIsNone(studio.info("a")["model"])
+        self.assertIsNone(studio.begin("a", "auto", "breeze-q4", "早安。", "chat"))
+        with self.assertRaisesRegex(agent_audio.voices.InvalidInput, "请.*保存本地音色"):
+            studio.begin("a", "reply", "breeze-q4", "早安。")
+        for data in ({"voice": "demo"}, {"host": "*", "voice": "demo"}):
+            with self.assertRaisesRegex(agent_audio.voices.InvalidInput, "宿主"):
+                studio.settings(data)
+        studio.settings({"host": "Codex", "voice": "demo"})
+        self.assertNotIn('"*"', saved.read_text(encoding="utf-8"))
+        studio.connection("b", True, identify=lambda: ("Other", 102))
+        self.assertIsNone(studio.info("b")["voice"])
+
+    @patch.object(agent_audio.voices, "reference", return_value=None)
     def test_follow_model_keeps_separate_host_voices(self, reference):
         cloud, local = "breeze-tts-2", "breeze-q4"
         token = "breeze:" + "a" * 24
@@ -97,7 +118,7 @@ class AutoReplyTest(unittest.TestCase):
         path = folder / "mcp-connections.json"
         legacy = {**agent_audio.DEFAULTS, "voice": "demo", "replyMode": "message"}
         del legacy["onlineVoice"]
-        agent_audio.save_settings(folder / "agent-profiles.json", {"*": legacy})
+        agent_audio.save_settings(folder / "agent-profiles.json", {"*": agent_audio.DEFAULTS, "Codex": legacy})
         studio = agent_audio.AgentAudio(path)
         account = agent_audio.online.account
         with patch.object(account, "legacy_choice", return_value=token) as migrate:
@@ -119,7 +140,7 @@ class AutoReplyTest(unittest.TestCase):
         studio.connection("a", True, True, lambda: ("Codex", 101))
         self.assertEqual(studio.begin("a", "reply", local, "早安。").voice, "other")
         self.assertEqual(studio.info("a", active=cloud)["voice"], token)
-        self.assertEqual(studio.info()["profiles"]["*"]["onlineVoice"], token)
+        self.assertEqual(studio.info()["profiles"]["Codex"]["onlineVoice"], token)
         studio.settings({"host": "Codex", "onlineVoice": None}, local)
         self.assertIsNone(studio.begin("a", "auto", cloud, "早安。", "chat"))
         with self.assertRaisesRegex(agent_audio.voices.InvalidInput, "在线音色"):
@@ -130,11 +151,11 @@ class AutoReplyTest(unittest.TestCase):
         studio = agent_audio.AgentAudio()
 
         def configure(mode, value):
-            studio.settings({"voice": "demo", "replyMode": "message",
+            studio.settings({"host": "Codex", "voice": "demo", "replyMode": "message",
                              "autoReply": {"mode": mode, "value": value}})
 
         def speaks(owner="a", scene="chat", action="auto"):
-            studio.connection(owner, True, True)
+            studio.connection(owner, True, True, lambda: ("Codex", 101))
             job = studio.begin(owner, action, "breeze-q4", "早上好。", scene)
             return job is not None
 

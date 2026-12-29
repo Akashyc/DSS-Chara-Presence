@@ -34,7 +34,7 @@ class DeliveryTest(unittest.TestCase):
             wav.writeframes(b"ab")
         self.wav = audio.getvalue()
         self.synth = self.enterContext(patch.object(speech, "synthesize", return_value=(self.wav, 1, 2)))
-        self.agent.settings({"voice": "demo", "model": "breeze-q4", "replyMode": "message"})
+        self.agent.settings({"host": "Codex", "voice": "demo", "model": "breeze-q4", "replyMode": "message"})
 
     def call(self, action="reply", owner="a", scope="b", modern=True, task_files=True, **args):
         handler = app.Studio.__new__(app.Studio)
@@ -72,11 +72,11 @@ class DeliveryTest(unittest.TestCase):
         for action in ("heartbeat", "status", "auto", "result", "file"):
             with self.assertRaises(ConnectionRefusedError):
                 agent_mcp.connect(tcp, action)
-        profile = self.agent.info()["profiles"]["*"]
-        config.save_settings(root / "agent-profiles.json", {"*": profile, "Codex": agent_audio.DEFAULTS})
+        profile = self.agent.info()["profiles"]["Codex"]
+        config.save_settings(root / "agent-profiles.json", {"*": profile, "DeepSeek Harness": profile})
         with self.assertRaises(ConnectionRefusedError):
             agent_mcp.connect(tcp, "file")
-        config.save_settings(root / "agent-profiles.json", {"*": profile})
+        config.save_settings(root / "agent-profiles.json", {"Codex": profile})
         owner = hashlib.sha256(agent_mcp.bridge.encode("ascii")).hexdigest()
         config.save_settings(root / "mcp-connections.json", {owner: "disconnect"})
         with self.assertRaises(ConnectionRefusedError):
@@ -107,7 +107,7 @@ class DeliveryTest(unittest.TestCase):
         launch = self.enterContext(patch.object(agent_mcp.subprocess, "Popen"))
         tcp = self.enterContext(patch.object(agent_mcp.http.client, "HTTPConnection")).return_value
         profile = {**agent_audio.DEFAULTS, "onlineVoice": "breeze:" + "a" * 24, "replyMode": "message"}
-        config.save_settings(root / "agent-profiles.json", {"*": profile})
+        config.save_settings(root / "agent-profiles.json", {"Codex": profile})
         selection = root / "active-model.txt"
         selection.write_text("breeze-q4", encoding="ascii")
         tcp.connect.side_effect = ConnectionRefusedError
@@ -123,9 +123,9 @@ class DeliveryTest(unittest.TestCase):
     @patch.object(app, "FILE_WAIT", 0)
     def test_headless_file_pickup_and_idle_exit(self, clock):
         page = session.PageSession(self.tasks)
-        self.agent.settings({"replyMode": "speak"})
+        self.agent.settings({"host": "Codex", "replyMode": "speak"})
         self.assertEqual(self.call("file")[0], 400)
-        self.agent.settings({"replyMode": "both"})
+        self.agent.settings({"host": "Codex", "replyMode": "both"})
         self.assertEqual(self.call("auto", scene="chat")[1]["status"], "skipped")
         _, pending, _ = self.call()
         key = pending["task_id"]
@@ -164,7 +164,7 @@ class DeliveryTest(unittest.TestCase):
         handler.reply = lambda code, data, *args: (code, data)
         _, _, headers = self.call("file")
         self.assertEqual(handler.replay(headers["X-DSS-Task"]), (200, b"ab"))
-        self.agent.settings({"replyMode": "speak"})
+        self.agent.settings({"host": "Codex", "replyMode": "speak"})
 
         def speak(data, emit, stop, *, want_wav):
             self.assertTrue(want_wav)
@@ -190,7 +190,7 @@ class DeliveryTest(unittest.TestCase):
 
     @patch.object(app, "FILE_WAIT", 0)
     def test_player_failure_does_not_cancel_file(self):
-        self.agent.settings({"replyMode": "both"})
+        self.agent.settings({"host": "Codex", "replyMode": "both"})
         release = threading.Event()
         self.addCleanup(release.set)
 
@@ -223,15 +223,15 @@ class DeliveryTest(unittest.TestCase):
         self.assertFalse(self.call("status")[1]["supportsPerformance"])
         self.assertTrue(self.call("status", supportsPerformance=True)[1]["supportsPerformance"])
         self.assertTrue(self.agent.info()["clients"][0]["supportsPerformance"])
-        self.agent.settings({"autoReply": {"mode": "interval", "value": 2}})
+        self.agent.settings({"host": "Codex", "autoReply": {"mode": "interval", "value": 2}})
         self.assertEqual(self.call("auto", scene="chat", performance="跳过")[1]["status"], "skipped")
         self.call("auto", scene="chat", performance="轻声")
         self.call("file", scope="c", performance="惊喜")
         self.call()
         self.assertEqual(inputs, [("早安。", "轻声"), ("早安。", "惊喜"), ("早安。", None)])
         self.assertNotIn("轻声", str(self.tasks.snapshot()))
-        self.assertNotIn("performance", self.agent.info()["profiles"]["*"])
-        self.agent.settings({"model": "kitten"})
+        self.assertNotIn("performance", self.agent.info()["profiles"]["Codex"])
+        self.agent.settings({"host": "Codex", "model": "kitten"})
         self.assertFalse(self.call("status", supportsPerformance=True)[1]["supportsPerformance"])
         with patch.dict(app.prepare.states, {"kitten": {"status": "ready"}}):
             code, wav, headers = self.call(performance="惊喜")
@@ -257,7 +257,7 @@ class DeliveryTest(unittest.TestCase):
             _, pending, _ = self.call()
         key = pending["task_id"]
         self.assertEqual(self.call("result", task_id=key)[1]["task_id"], key)
-        self.agent.settings({"replyMode": "speak"})
+        self.agent.settings({"host": "Codex", "replyMode": "speak"})
         _, queued, _ = self.call("file")
         self.assertEqual((queued["mode"], queued["status"]), ("speak", "accepted"))
         self.call("stop", task_id=queued["task_id"], scope="c")

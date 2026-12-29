@@ -90,8 +90,8 @@
 
 1. 在[模型库](http://127.0.0.1:8726/#library)选好模型。打开[Agent 连接](http://127.0.0.1:8726/#agent)，从「MCP 连接配置」复制配置。DeepSeek Harness 等支持 [MCP stdio](https://modelcontextprotocol.io/specification/latest/basic/transports) 的宿主用「通用 JSON」。已有其他服务时只合并 `dss_tts`。原有配置如还指向旧目录，请重新复制连接配置并重连。当前入口为 `modules/voice/mcp/agent_mcp.py`。Codex 可选「Codex CLI」，复制命令到项目目录的 PowerShell 7，使用[单次配置](https://learn.chatgpt.com/docs/config-file/config-basic)启动新会话。原型不会改全局 Agent 设置。
 2. 「本机服务在线」表示网页连上了语音服务。「MCP 客户端」按可使用语音服务的连接计数，同一宿主可能有多条连接。点「管理」可查看宿主名、MCP 进程号、接入时间和状态。连接每 4 秒更新一次，正常退出时移除，异常退出后约 12 秒过期。
-3. 在「语音回复」选择宿主，分别设置音色、语音模型、回复方式和自动语音频率，点「保存设置」。Codex 和 DeepSeek Harness 可离线配置。其他宿主首次连接后可单独设置。没有独立设置的宿主沿用「通用设置」。未保存的编辑可在当前页切换宿主时保留，刷新页面会丢弃。
-4. 配置保存后，已连接的 MCP 即可使用，重启后不用再点开关。`data/settings/agent-profiles.json` 不保存进程号、会话标识、回复文本或计次进度，也不随分发包发布。缺少音色、模型或通用配置时，请先补齐。
+3. 在「语音回复」选择宿主，分别设置音色、语音模型、回复方式和自动语音频率，点「保存设置」。Codex 和 DeepSeek Harness 可离线配置。其他宿主首次连接后可设置。每个宿主只使用自己保存的配置，未配置时不发声。未保存的编辑可在当前页切换宿主时保留，刷新页面会丢弃。
+4. 配置保存后，已连接的 MCP 即可使用，重启后不用再点开关。`data/settings/agent-profiles.json` 不保存进程号、会话标识、回复文本或计次进度，也不随分发包发布。缺少音色或模型时，请为当前宿主补齐。
 
 ### 管理宿主连接
 

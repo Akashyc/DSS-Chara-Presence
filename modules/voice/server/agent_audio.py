@@ -67,14 +67,15 @@ class AgentAudio:
         self.lock = threading.Lock()
         self.tasks = tasks or TaskQueue()
         self.sequences = {}
-        self.profiles = {"*": DEFAULTS}
+        self.profiles = {}
         self.profiles_path = restrictions_path and restrictions_path.with_name("agent-profiles.json")
         if self.profiles_path and self.profiles_path.exists():
             if self.profiles_path.resolve() != self.profiles_path:
                 raise ValueError("请使用项目内的宿主语音设置文件。")
             profiles = json.loads(self.profiles_path.read_text(encoding="utf-8"))
-            if not isinstance(profiles, dict) or "*" not in profiles:
+            if not isinstance(profiles, dict):
                 raise ValueError("请检查 data/settings/agent-profiles.json。")
+            profiles.pop("*", None)  # Ignore the retired shared profile in older files.
             for host, profile in profiles.items():
                 if not host or not host.isprintable():
                     raise ValueError("请检查宿主名称。")
@@ -161,14 +162,12 @@ class AgentAudio:
         return list(dict.fromkeys([*HOSTS, *(c.host for c in self.clients.values()), *self.profiles]))
 
     def _profile(self, host):
-        return self.profiles.get(host, self.profiles["*"])
+        return self.profiles.get(host, DEFAULTS)
 
     def settings(self, data, active=None):
         with self.lock:
-            if not data:
-                return
-            host = data.get("host", "*")
-            if host not in self._hosts():
+            host = data.get("host")
+            if host == "*" or host not in self._hosts():
                 raise voices.InvalidInput("请选择已识别的宿主。")
             old = self._profile(host)
             profile = {key: data.get(key, old.get(key)) for key in DEFAULTS}
@@ -185,13 +184,10 @@ class AgentAudio:
                 save_settings(self.profiles_path, updated)
                 self.profiles = updated
 
-                def affected(name):
-                    return host == (name if name in updated else "*")
-
                 if (selected_voice(old, active) != selected_voice(profile, active)
                         or old["autoReply"] != profile["autoReply"]):
                     for client in self.clients.values():
-                        if affected(client.host):
+                        if client.host == host:
                             client.counts.clear()
 
     def info(self, owner=None, scope="", *, active=None):
@@ -202,16 +198,16 @@ class AgentAudio:
                     self._revoke(key)
                     del self.clients[key]
             connected = self.clients.keys() - self.restrictions.keys()
-            profile = self._profile(self.clients[owner].host if owner in connected else "*")
             jobs = [job for job in self.tasks.jobs.values() if job.owner and not job.revoked
                     and (owner is None or (owner, scope) == (job.owner, job.scope))]
             job = jobs[-1] if jobs else None
-            result = {**profile, "connected": self.tasks.enabled and not self.tasks.closed,
+            result = {"connected": self.tasks.enabled and not self.tasks.closed,
                       "clientCount": len(connected),
                       "autoClientCount": sum(self.clients[key].supports_auto for key in connected),
                       "status": job.status if job else "idle", "mode": job.mode if job else None}
             if owner is not None:
-                result["voice"] = selected_voice(profile, active)
+                profile = self._profile(self.clients[owner].host) if owner in connected else DEFAULTS
+                result.update(profile, voice=selected_voice(profile, active))
                 result.pop("onlineVoice", None)
             if owner is None:
                 result.update(hosts=self._hosts(), profiles=self.profiles, jobHost=job.host if job else None)

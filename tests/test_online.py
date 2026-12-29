@@ -158,8 +158,8 @@ class OnlineTest(unittest.TestCase):
         self.enable()
         saved = self.account.path.read_bytes()
         agent = agent_audio.AgentAudio(tasks=self.queue)
-        agent.connection("a", True)
-        agent.settings({"onlineVoice": personal, "model": MULTI}, MODEL)
+        agent.connection("a", True, identify=lambda: ("Codex", 1))
+        agent.settings({"host": "Codex", "onlineVoice": personal, "model": MULTI}, MODEL)
         queued = tasks.Job({**self.request, "voice": personal}, "preview")
         self.platform.lookup_errors["/v1/voices/mine-1"] = TimeoutError("private response")
         with self.assertLogs(breeze_blue.__name__, "WARNING") as logs:
@@ -220,8 +220,8 @@ class OnlineTest(unittest.TestCase):
         self.assertEqual(sum(url.startswith("/v1/voices?") for _, url, _ in self.platform.calls), 1)
         with patch.object(voices, "reference", side_effect=AssertionError), patch.object(voices, "usage", side_effect=AssertionError):
             agent = agent_audio.AgentAudio(tasks=self.queue)
-            agent.settings({"onlineVoice": personal, "model": MULTI})
-            agent.connection("a", True)
+            agent.settings({"host": "Codex", "onlineVoice": personal, "model": MULTI})
+            agent.connection("a", True, identify=lambda: ("Codex", 1))
             self.assertEqual(agent.info("a")["voice"], personal)
         self.account.configure("refresh", {})
         self.assertEqual(self.account.resolve(MODEL, personal)[1], "mine-1")
@@ -311,10 +311,10 @@ class OnlineTest(unittest.TestCase):
         self.assertNotIn("fixture-only", self.account.path.read_text("utf-8") + str(self.account.snapshot()))
         self.assertEqual(online.estimate("欢迎回来。窗边那本书，还翻在昨天那一页呢。"), 3.9)
         agent = agent_audio.AgentAudio(tasks=self.queue)
-        agent.connection("a", True)
+        agent.connection("a", True, identify=lambda: ("Codex", 1))
         with patch.object(voices, "reference", side_effect=AssertionError):
-            agent.settings({"onlineVoice": self.request["voice"], "model": None, "replyMode": "both"}, MODEL)
-            agent.settings({"autoReply": {"mode": "off", "value": 0}}, MODEL)
+            agent.settings({"host": "Codex", "onlineVoice": self.request["voice"], "model": None, "replyMode": "both"}, MODEL)
+            agent.settings({"host": "Codex", "autoReply": {"mode": "off", "value": 0}}, MODEL)
             self.assertIsNone(agent.begin("a", "auto", MODEL, "你好！", "answer"))
             job = agent.begin("a", "reply", MODEL, "你好！", performance="轻声")
         self.assertTrue(job.done.wait(3))
@@ -357,10 +357,10 @@ class OnlineTest(unittest.TestCase):
         self.assertNotIn("demo", self.account.snapshot()["voices"])
         self.assertEqual(json.loads(self.account.path.read_text("utf8")), old)
         agent = agent_audio.AgentAudio(tasks=self.queue)
-        agent.profiles["*"] = {k: "demo" if k == "voice" else v for k, v in agent_audio.DEFAULTS.items()
-                               if k != "onlineVoice"}
+        agent.profiles["Codex"] = {k: "demo" if k == "voice" else v for k, v in agent_audio.DEFAULTS.items()
+                                   if k != "onlineVoice"}
         agent.upgrade_profiles()
-        agent.connection("a", True)
+        agent.connection("a", True, identify=lambda: ("Codex", 1))
         with patch.object(voices, "usage", side_effect=AssertionError), patch.object(voices, "reference", side_effect=AssertionError):
             job = agent.begin("a", "reply", MULTI, "语音测试")
             self.assertTrue(job.done.wait(3))
