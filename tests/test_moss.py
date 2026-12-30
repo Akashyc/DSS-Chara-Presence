@@ -18,11 +18,30 @@ from modules.voice.server import prepare
 class MossTest(unittest.TestCase):
     def test_library_keeps_experimental_variants_in_their_family(self):
         catalog = prepare.catalog_info()
+        local = [k for k, m in catalog.items() if not m["online"] and not m["music"]]
+        self.assertEqual(local[0], "kitten")
+        versions = [catalog[k] for k in local if catalog[k]["family"] == "MOSS-TTS"]
+        self.assertEqual(len(versions), 7)
+        self.assertEqual(len({m["name"] for m in versions}), 7)
+        self.assertEqual(len({m["files"][0]["name"] for m in versions}), 7)
         self.assertEqual(catalog["moss-q4km"]["family"], "MOSS-TTS")
         self.assertTrue(catalog["moss-q4km"]["experimental"])
         self.assertEqual(catalog["breeze-q4"]["family"], catalog["breeze-q4-dd2"]["family"])
         self.assertNotEqual(catalog["breeze-q4"]["family"], catalog["breeze-tts-2"]["family"])
         self.assertEqual(catalog["ming-q8"]["family"], catalog["ming-bf16"]["family"])
+
+    @patch.object(moss.subprocess, "Popen")
+    def test_version_routes_to_its_own_gguf(self, spawn):
+        from modules.voice.server.catalog import MOSS_VARIANTS
+        with patch.object(moss.threading, "Thread"):
+            for key, variant in MOSS_VARIANTS.items():
+                with self.subTest(key=key):
+                    moss._start(key)
+                    args = spawn.call_args_list[-2].args[0]
+                    self.assertIn(variant.files[0].path, args)
+                    self.assertEqual(any(str(a).endswith("moss_backbone.py") for a in args),
+                                     key.startswith("moss-split-"))
+                    moss.release()
 
     @patch.object(prepare, "present", return_value=True)
     @patch.object(prepare, "moss_ready", return_value=False)
@@ -59,7 +78,8 @@ class MossTest(unittest.TestCase):
         native.poll.return_value = cpu.poll.return_value = None
         self.addCleanup(moss.release)
 
-        def launch():
+        def launch(key):
+            self.assertEqual(key, "moss-q4km")
             moss.worker, moss.codec, moss.events = native, cpu, queue.Queue()
             moss.events.put(b"READY")
 
@@ -87,7 +107,7 @@ class MossTest(unittest.TestCase):
             speech.synthesize(request, lambda part: stop.set(), stop)
         self.assertEqual([json.loads(c.args[0])[1] for c in cpu.stdin.write.call_args_list[::2]],
                          ["a.wav", "b.wav"])
-        start.assert_called_once()
+        start.assert_called_once_with("moss-q4km")
         for process in (native, cpu):
             process.terminate.assert_called_once()
             process.wait.assert_called_once()

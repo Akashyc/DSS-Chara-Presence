@@ -7,7 +7,7 @@ import wave
 from contextlib import nullcontext
 
 from ..server import online, voices
-from ..server.catalog import MODELS, ONLINE
+from ..server.catalog import MODELS, MOSS_VARIANTS, ONLINE
 from ..server.voices import InvalidInput
 from . import drama, kitten, ming, moss
 
@@ -19,9 +19,11 @@ class Cancelled(Exception):
 
 
 def release(keep=None):
-    for key, engine in (("kitten", kitten), ("drama3-w4a8", drama), ("moss-q4km", moss)):
+    for key, engine in (("kitten", kitten), ("drama3-w4a8", drama)):
         if key != keep:
             engine.release()
+    if keep not in MOSS_VARIANTS:
+        moss.release()
 
 
 def phrases(text):
@@ -122,9 +124,10 @@ def synthesize(data, emit=None, stop=None, *, want_wav=True):
                 deliver(samples, rate)
                 loading += load
                 elapsed += duration
-        elif key in ("drama3-w4a8", "moss-q4km"):
-            engine = moss if key == "moss-q4km" else drama
-            loading, elapsed = engine.generate(text, path, transcript, deliver, check)
+        elif key in MOSS_VARIANTS:
+            loading, elapsed = moss.generate(key, text, path, deliver, check)
+        elif key == "drama3-w4a8":
+            loading, elapsed = drama.generate(text, path, transcript, deliver, check)
         elif key.startswith("ming-"):
             loading, elapsed = ming.generate(key, text, path, transcript, direction, deliver, check)
         else:

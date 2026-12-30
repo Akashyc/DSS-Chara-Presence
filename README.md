@@ -162,7 +162,7 @@ Breeze TTS 2、Ming 3.0 TTS、KittenTTS 2、MOSS-TTS 8B 和 Drama 3 W4A8 共用�
 
 ## 选择模型
 
-模型库按模型系列分组。每组先列常规版本，再列带「实验版」标记的版本，同类按文件总大小从小到大排列。语音室和 Agent 的模型列表只提供语音模型。Breeze 和 Kitten 按 8 线程 CPU、16 GB 系统内存估算。Breeze 优先使用支持 Vulkan 的显卡。Drama 3 需要 NVIDIA 显卡和更多系统内存。具体余量取决于驱动、桌面角色和其他程序。文件大小用十进制 GB，监控容量用 GiB。
+本地模型按系列分组，首组为 KittenTTS 2。MOSS-TTS 按精度排序，其他系列先列常规版，再列实验版，同类按文件大小升序排列。语音室和 Agent 的模型列表只提供语音模型。Breeze 和 Kitten 按 8 线程 CPU、16 GB 系统内存估算。Breeze 优先使用支持 Vulkan 的显卡。Drama 3 需要 NVIDIA 显卡和更多系统内存。具体余量取决于驱动、桌面角色和其他程序。文件大小用十进制 GB，监控容量用 GiB。
 
 | 模型 | 文件大小 | 显卡建议 | 适合场景 |
 |---|---:|---:|---|
@@ -176,7 +176,7 @@ Breeze TTS 2、Ming 3.0 TTS、KittenTTS 2、MOSS-TTS 8B 和 Drama 3 W4A8 共用�
 | Breeze Q4_K-dd2 | 2.46 GB | 3.5 GB | 实验版，低显存短句 |
 | Breeze Q8_0-dd2 | 3.32 GB | 4.5 GB | 实验版，检查 2 位深度解码器的短句音色 |
 | Breeze Q8_0-dd4 | 3.40 GB | 5 GB | 实验版，比较 4 位深度解码器的速度 |
-| MOSS-TTS 8B Q4_K_M | 12.31 GB | RTX 50 系列，建议空闲 6 GB | 实验版，32 GB 系统内存，CPU 流式解码 |
+| MOSS-TTS 8B（7 个版本） | 整合版 Q4_K_M 共 12.31 GB | RTX 50 系列，按版本建议空闲 6 至 18 GB | 实验版，32 GB 系统内存，CPU 流式解码 |
 | Drama 3 W4A8 | 26.50 GB | NVIDIA RTX 8 GB 起 | 实验版，中文角色配音。建议至少 32 GB 内存，多任务时建议 64 GB |
 
 [Breeze 权重说明](https://github.com/HoppouAI/Breeze-TTS-2.cpp#weights)给出 Breeze 常规版的大致显存用量。Ming 的建议按[上游显存记录](https://huggingface.co/audio-cpp/Ming-3.0-TTS-0.5B-GGUF)预留余量，实际占用会随驱动和输入变化。三个 `-dd` 版本额外压缩了深度解码器，上游提示连续生成超过约 45 秒时音色可能逐渐发闷。
@@ -187,13 +187,17 @@ Breeze TTS 2、Ming 3.0 TTS、KittenTTS 2、MOSS-TTS 8B 和 Drama 3 W4A8 共用�
 
 安装后需手动切换。使用现有本机录音和逐字稿，支持表演控制。每次合成在独立进程中运行，按音频块将 44.1 kHz 输出连续转换成语音室的 24 kHz 单声道，完成或停止后释放模型。删除一个版本会保留另一个版本和共享运行库。
 
-### 使用 MOSS-TTS 8B Q4_K_M
+### 使用 MOSS-TTS 8B
+
+[官方 GGUF](https://huggingface.co/OpenMOSS-Team/MOSS-TTS-GGUF) 有两种格式。整合版把输入和输出权重放在主文件中，提供 Q4_K_M、F16。分体版另用独立权重表，提供 Q4_K_M、Q5_K_M、Q6_K、Q8_0 和 F16。8 GB 显卡建议先用原有 Q4_K_M 整合版。
+
+所有版本共用约 7.11 GB 的编解码器、分词器及脚本，分体版之间另共用约 3.09 GB 的权重表及脚本。模型库分列 GGUF、共用文件、合计和还需下载的大小。已有文件通过校验后会复用。删除前可核对清单，其他版本仍需的文件会保留。
 
 在「模型库 → MOSS-TTS」安装后切换使用，或在「语音室」和「Agent 连接」分别选择。用本机音色前 6 秒（不足 6 秒取整段）按中文生成。首次加载较慢，连续生成复用主模型和编解码器。勾选「边生成边播」后，每 4 帧输出 320 毫秒音频，末段按实际长度播放。取消正在生成的语音、空闲时切换模型、单独制作音乐或退出服务会释放进程。显卡忙时可能等待下一段。
 
-[OpenMOSS 整合版 GGUF](https://huggingface.co/OpenMOSS-Team/MOSS-TTS-GGUF/tree/main/first_class) 的 37 层全部使用 CUDA，[音频编解码器](https://huggingface.co/OpenMOSS-Team/MOSS-Audio-Tokenizer) 用 CPU。模型库按固定版本下载和校验文件。手动安装时按页面列出的路径放到 `data/models/voice/moss-tts-q4km/` 和其中的 `proc/`，再重新扫描。仅放 GGUF 无法合成。无需 TensorRT。
+[OpenMOSS 整合版 GGUF](https://huggingface.co/OpenMOSS-Team/MOSS-TTS-GGUF/tree/main/first_class) 的 37 层全部使用 CUDA，[音频编解码器](https://huggingface.co/OpenMOSS-Team/MOSS-Audio-Tokenizer) 用 CPU。模型库按固定版本下载和校验文件。手动安装时按页面列出的路径放到 `data/models/voice/moss-tts-q4km/` 和对应子目录（`proc/`，分体版还需 `embeddings/` 和 `lm_heads/`），再重新扫描。仅放 GGUF 无法合成。无需 TensorRT。
 
-开发机在 VS 2022 x64 开发者命令行中准备 CMake、Ninja、Python 3.12 和 CUDA 12.9，将 `CUDA_PATH` 指向工具包根目录，执行 `python packaging/moss/build.py`。脚本校验并编译[固定版 llama.cpp](https://github.com/OpenMOSS/llama.cpp/tree/019bda336bfa5d0546fffdde24d8b24546da82c8)，目标架构为 sm_120。运行库位于 `.runtime/moss-native/`，构建时请先释放正在使用的 MOSS 进程。分发版只在构建机已备好原生运行库时包含它。
+开发机在 VS 2022 x64 开发者命令行中准备 CMake、Ninja、Python 3.12 和 CUDA 12.9，将 `CUDA_PATH` 指向工具包根目录，执行 `python packaging/moss/build.py`。脚本校验并编译[固定版 llama.cpp](https://github.com/OpenMOSS/llama.cpp/tree/019bda336bfa5d0546fffdde24d8b24546da82c8)，目标架构为 sm_120。分体版还会构建 `moss-backbone.dll` 并单独校验。运行库位于 `.runtime/moss-native/`，构建时请先释放正在使用的 MOSS 进程。分发版只在构建机已备好原生运行库时包含它。
 
 ### 试听 Drama 3 W4A8
 

@@ -21,7 +21,7 @@ from pathlib import Path
 
 from ..config import CACHE, KITTEN_ENV, MODEL_ROOT, MODELS_DIR, MODULE, PORTABLE, PROJECT, SETTINGS, YUE_ENV
 from .catalog import (ARCHIVE, CATALOG, DECODER, DECODER_REV, DRAMA, DRAMA_ENV, DRAMA_FILES,
-                      DRAMA_PARTS, DRAMA_PYTHON, KITTEN_WHEELS, LIBRARY, MOSS_ENV, ONLINE, RELEASE, UV_WHEEL,
+                      DRAMA_PARTS, DRAMA_PYTHON, KITTEN_WHEELS, LIBRARY, MOSS_ENV, MOSS_VARIANTS, ONLINE, RELEASE, UV_WHEEL,
                       SOULX_ENV, YUE_REV, YUE_SOURCE, YUE_TORCH)
 
 PROXY_FILE = SETTINGS / "download-proxy.txt"
@@ -32,7 +32,7 @@ pending = deque()
 downloads = threading.Condition()
 interrupted = threading.Event()
 installing = {"queued", "downloading", "checking", "pausing", "cancelling"}
-KITTEN_RUNTIME_MODELS = ("kitten", "moss-q4km")
+KITTEN_RUNTIME_MODELS = ("kitten", *MOSS_VARIANTS)
 _digest_lock = threading.Lock()
 _digest_cache = None
 _digest_dirty = False
@@ -167,28 +167,33 @@ def drama_ready(root=DRAMA_ENV):
     return True
 
 
-def moss_ready():
-    manifest = MOSS_ENV / "manifest.json"
+def _moss_manifest(name, expected):
+    manifest = MOSS_ENV / name
     check_location(manifest, PROJECT / ".runtime")
     if not manifest.is_file():
         return False
-    expected = {"moss-stream.exe", "llama.dll", "ggml.dll", "ggml-base.dll", "ggml-cpu.dll",
-                "ggml-cuda.dll", "cublas64_12.dll", "cublasLt64_12.dll", "cudart64_12.dll"}
     try:
         hashes = json.loads(manifest.read_bytes())
     except ValueError:
         hashes = None
     if not isinstance(hashes, dict) or hashes.keys() != expected:
         raise InstallError("MOSS 运行库清单不完整，请重新构建。")
-    for name in expected:
-        path = MOSS_ENV / name
+    for filename in expected:
+        path = MOSS_ENV / filename
         check_location(path, MOSS_ENV)
         if not path.is_file():
             return False
         stat = path.stat()
-        if digest(path, (stat.st_ino, stat.st_ctime_ns, stat.st_mtime_ns, stat.st_size)) != hashes[name]:
-            raise InstallError(f"MOSS 运行库 {name} 校验失败，请重新构建。")
+        if digest(path, (stat.st_ino, stat.st_ctime_ns, stat.st_mtime_ns, stat.st_size)) != hashes[filename]:
+            raise InstallError(f"MOSS 运行库 {filename} 校验失败，请重新构建。")
     return True
+
+
+def moss_ready(split=False):
+    common = {"moss-stream.exe", "llama.dll", "ggml.dll", "ggml-base.dll", "ggml-cpu.dll",
+              "ggml-cuda.dll", "cublas64_12.dll", "cublasLt64_12.dll", "cudart64_12.dll"}
+    return _moss_manifest("manifest.json", common) and (
+        not split or _moss_manifest("backbone.json", {"moss-backbone.dll"}))
 
 
 def needs_kitten_runtime():
@@ -242,8 +247,23 @@ def audio_ready(runtime, folder=None):
     return True
 
 
+def removal_indices(key):
+    # The GGUF is unique to a version. Its presence protects dependencies even during manual imports.
+    shared = set()
+    if key in MOSS_VARIANTS:
+        for other in MOSS_VARIANTS:
+            if other == key:
+                continue
+            files = CATALOG[other].files
+            if (states.get(other, {}).get("status") in installing or files[0].path.exists()
+                    or partial_path(files[0]).exists()):
+                shared.update(asset.path for asset in files[1:])
+    return [i for i, asset in enumerate(CATALOG[key].files) if asset.path not in shared]
+
+
 def file_state(key):
-    if key == "moss-q4km" and not moss_ready():
+    moss = key in MOSS_VARIANTS
+    if moss and not moss_ready(key.startswith("moss-split-")):
         raise InstallError("缺少 MOSS CUDA 运行库，请先构建 .runtime/moss-native 或使用包含该运行库的版本。")
     files = CATALOG[key].files
     missing = [f for f in files if not present(f)]
@@ -263,9 +283,12 @@ def file_state(key):
                 return {"status": "runtime", "runtimeOnly": True, "detail": "模型文件已齐，还需安装 Drama 3 运行库。"}
         if key == "kitten":
             ensure_decoder_index()
+        state = {"status": "ready"}
         if key in KITTEN_RUNTIME_MODELS and needs_kitten_runtime():
-            return {"status": "runtime", "runtimeOnly": True, "detail": "模型文件已齐，安装语音依赖后即可使用。"}
-        return {"status": "ready"}
+            state = {"status": "runtime", "runtimeOnly": True, "detail": "模型文件已齐，安装语音依赖后即可使用。"}
+        if moss:
+            state["removeFiles"] = removal_indices(key)
+        return state
     done = total - sum(f.size for f in missing)
     paused = False
     for asset in missing:
@@ -276,9 +299,16 @@ def file_state(key):
         if part.is_file():
             paused = True
             done += min(part.stat().st_size, asset.size)
+    state = {}
+    if moss:
+        needed = set(missing)
+        state["missingFiles"] = [i for i, asset in enumerate(files) if asset in needed]
+        state["downloadSize"] = total - done
+        if files[0] in needed and not partial_path(files[0]).is_file():
+            return {**state, "status": "missing"}
     if done or paused:
-        return {"status": "paused" if paused else "partial", "done": done, "total": total}
-    return {"status": "missing"}
+        return {**state, "status": "paused" if paused else "partial", "done": done, "total": total}
+    return {**state, "status": "missing"}
 
 
 def scan(key):
@@ -292,13 +322,23 @@ def scan(key):
         _save_digest_cache()
 
 
+def _refresh_related(key):
+    if key in MOSS_VARIANTS:
+        for other in MOSS_VARIANTS:
+            status = states.get(other, {}).get("status")
+            if other != key and status in ("missing", "partial", "paused", "ready", "runtime"):
+                scan(other)
+                if status == "paused" and states[other]["status"] == "missing":
+                    states[other] = {**states[other], "status": "paused"}
+
+
 def catalog_info():
     return {
         key: {"name": model.name, "family": model.family or model.name, "hardware": model.hardware, "advice": model.advice,
               "experimental": model.experimental, "music": model.music, "online": key in ONLINE,
               "supportsPerformance": model.performance,
               "size": sum(f.size for f in model.files),
-              "files": [{"folder": str(f.path.parent), "name": f.path.name, "url": f.url}
+              "files": [{"folder": str(f.path.parent), "name": f.path.name, "url": f.url, "size": f.size}
                         for f in model.files]}
         for key, model in CATALOG.items()
     }
@@ -474,9 +514,10 @@ def needs_packages(key):
 
 def install_packages(key, client, proxy):
     music = key == "yue2"
-    name, target = {"yue2": ("YuE2", YUE_ENV), "kitten": ("Kitten", KITTEN_ENV),
-                    "moss-q4km": ("MOSS", KITTEN_ENV),
-                    "soulx-singer": ("SoulX-Singer", SOULX_ENV)}[key]
+    if key in KITTEN_RUNTIME_MODELS:
+        name, target = ("Kitten" if key == "kitten" else "MOSS"), KITTEN_ENV
+    else:
+        name, target = {"yue2": ("YuE2", YUE_ENV), "soulx-singer": ("SoulX-Singer", SOULX_ENV)}[key]
 
     def note(message):
         with downloads:
@@ -592,8 +633,13 @@ def install(key):
         install_packages(key, client, proxy)
         with downloads:
             check_running()
+            if key in KITTEN_RUNTIME_MODELS:
+                for other in KITTEN_RUNTIME_MODELS:
+                    if states.get(other, {}).get("status") == "runtime":
+                        scan(other)
             if states[key].get("runtimeOnly") and key != "soulx-singer":
                 scan(key)
+                _refresh_related(key)
                 return
     started = time.monotonic()
     transferred = 0
@@ -638,14 +684,16 @@ def install(key):
         for asset in staged:
             publish(asset)
         scan(key)
+        _refresh_related(key)
 
 
 def stop_transfer(key, cancel):
     if cancel:
-        files = [] if states[key].get("runtimeOnly") else CATALOG[key].files
+        files = [] if states[key].get("runtimeOnly") else [CATALOG[key].files[i] for i in removal_indices(key)]
         dependencies = []
         if PORTABLE and key in KITTEN_RUNTIME_MODELS and not any(
-                other != key and states.get(other, {}).get("status") in installing for other in KITTEN_RUNTIME_MODELS):
+                other != key and states.get(other, {}).get("status") in installing | {"paused", "failed"}
+                for other in KITTEN_RUNTIME_MODELS):
             dependencies = KITTEN_WHEELS
         if key == "drama3-w4a8":
             dependencies = DRAMA_PARTS
@@ -660,8 +708,13 @@ def stop_transfer(key, cancel):
             check_location(part, CACHE if asset in dependencies else MODEL_ROOT)
             part.unlink(missing_ok=True)
         scan(key)
+    elif key in MOSS_VARIANTS and not states[key].get("runtimeOnly"):
+        scan(key)
+        if states[key]["status"] in ("missing", "partial"):
+            states[key] = {**states[key], "status": "paused"}
     else:
         states[key] = {**states[key], "status": "paused", "detail": ""}
+    _refresh_related(key)
 
 
 def transfer(key, action):
@@ -676,6 +729,7 @@ def transfer(key, action):
                                "runtimeOnly": states[key].get("runtimeOnly", False),
                                "total": sum(f.size for f in CATALOG[key].files)}
             pending.append(key)
+            _refresh_related(key)
             downloads.notify()
             return
         if action in ("pause", "cancel"):
@@ -694,9 +748,12 @@ def transfer(key, action):
         raise InstallError("任务状态已变化，请检查模型当前的安装状态。")
 
 
-def remove(key):
+def remove(key, confirmed=None):
     # Only verified model files. Never remove a directory, shared runtime or voice data.
-    files = CATALOG[key].files
+    indices = removal_indices(key)
+    if confirmed is not None and confirmed != indices:
+        raise InstallError("共享文件使用情况已变化，请重新确认删除。")
+    files = [CATALOG[key].files[i] for i in indices]
     if not all(present(asset) for asset in files):
         raise InstallError("模型文件已变化，请重新扫描。")
     try:
@@ -704,6 +761,7 @@ def remove(key):
             asset.path.unlink()
     finally:
         scan(key)
+        _refresh_related(key)
 
 
 def worker():
@@ -726,6 +784,7 @@ def worker():
                 message = str(error) if isinstance(error, InstallError) else "请检查网络、磁盘空间和目录权限。"
                 states[key] = {"status": "failed", "detail": message,
                                "runtimeOnly": states[key].get("runtimeOnly", False)}
+                _refresh_related(key)
 
 
 def stop():
@@ -740,6 +799,9 @@ def start():
         folder.mkdir(parents=True, exist_ok=True)
     local_keys = [key for key in CATALOG if key not in ONLINE]
     with ThreadPoolExecutor(max_workers=min(4, max(1, os.cpu_count() or 2))) as pool:
-        list(pool.map(scan, local_keys))
+        # Avoid hashing the same multi-GB codec in several workers on first launch.
+        list(pool.map(scan, (key for key in local_keys if key not in MOSS_VARIANTS)))
+    for key in MOSS_VARIANTS:
+        scan(key)
     _save_digest_cache()
     threading.Thread(target=worker, daemon=True).start()

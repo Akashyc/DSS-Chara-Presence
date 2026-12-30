@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from ..config import CACHE, MODELS_DIR, MUSIC_DIR, PROJECT
+from .moss_assets import BACKBONE_FILES
 
 FOLDER = MODELS_DIR / "breeze"
 KITTEN = MODELS_DIR / "kitten-tts-2"
@@ -29,11 +30,10 @@ MOSS_GGUF = "https://www.modelscope.cn/models/openmoss/MOSS-TTS-GGUF/resolve/96b
 MOSS_CODEC = "https://www.modelscope.cn/models/openmoss/MOSS-Audio-Tokenizer/resolve/255aa1aefa90aad938bceba364e78969e9e2573b/"
 MOSS_PROCESSOR = ("https://raw.githubusercontent.com/OpenMOSS/MOSS-TTS/"
                   "6d24d68d3cb785c9ce8b627e18e1ae83c162c7f0/moss_tts_delay/llama_cpp/")
-MOSS_FILES = [
+MOSS_SPLIT_SHARED = [Asset(MOSS / name, size, sha, url) for name, size, sha, url in BACKBONE_FILES]
+MOSS_SHARED = [
     Asset(MOSS / folder / name, size, sha, url + name)
     for folder, name, size, sha, url in (
-        ("", "MOSS_TTS_FIRST_CLASS_Q4_K_M.gguf", 5200037152,
-         "4576dbbe792a8fd36bb851dc245b2d3bc7be41649d510e20be25644b47a68fde", MOSS_GGUF + "first_class/"),
         ("", "tokenizer.json", 11422691,
          "cb3c8fa82993d515469c2800cc455bff4aaa3c4fed9da1f2b0c0668c304f335a", MOSS_GGUF + "tokenizer/"),
         ("", "config.json", 6601,
@@ -242,6 +242,41 @@ def ming(variant, size, sha, free_vram, advice):
                  gpu_gib=free_vram, performance=True, audio_runtime=MING_RUNTIME, family="Ming 3.0")
 
 
+def moss(variant, size, sha, free_vram, *, split=False):
+    name = "MOSS_TTS_" + ("" if split else "FIRST_CLASS_") + variant + ".gguf"
+    url = MOSS_GGUF + ("" if split else "first_class/") + name
+    files = [Asset(MOSS / name, size, sha, url), *MOSS_SHARED]
+    if split:
+        files.extend(MOSS_SPLIT_SHARED)
+    edition = "分体版" if split else "整合版"
+    advice = "分体版共用独立的输入和输出权重。" if split else "输入和输出权重已整合进 GGUF。"
+    if variant == "F16":
+        advice += "半精度，适合大显存设备。"
+    elif not split:
+        advice += "8 GB 显卡建议先试这个版本。"
+    return Model(f"MOSS-TTS 8B {variant} · {edition}", advice,
+                 f"Windows x64 · 32 GB 内存 · NVIDIA RTX 50 系列 · 建议空闲显存 {free_vram} GB",
+                 files, experimental=True, gpu_gib=free_vram, family="MOSS-TTS")
+
+
+MOSS_VARIANTS = {
+    "moss-q4km": moss("Q4_K_M", 5200037152,
+        "4576dbbe792a8fd36bb851dc245b2d3bc7be41649d510e20be25644b47a68fde", 6),
+    "moss-split-q4km": moss("Q4_K_M", 5048889408,
+        "619466ebbd7265f68d051a08901937bc7399efe088b1f0e810861fec67469315", 6, split=True),
+    "moss-split-q5km": moss("Q5_K_M", 5874118720,
+        "23b515119aec5494335e66bb32b6e96e617161c63c66e93c8bae71a2a6a239b5", 7, split=True),
+    "moss-split-q6k": moss("Q6_K", 6750924864,
+        "6aaf9e659d01ca1bb2832fffbb5e0efe0a63b0cb0c81e9a17d3508968c0b6123", 8, split=True),
+    "moss-split-q8": moss("Q8_0", 8741908544,
+        "5e3048a459575ccc9b09d3827a2bd3392bca6293360acaf3eea33c63ac47aee6", 10, split=True),
+    "moss-f16": moss("F16", 16986342688,
+        "977e8ea82a2784275fc5a955c2947e421afbcbc48f40d5048c6a19b49df25175", 18),
+    "moss-split-f16": moss("F16", 16448942144,
+        "1c4f07ce8d67f64a44877196cfed7b59047006f8054bb9feb1d08b52ef402bb4", 18, split=True),
+}
+
+
 # Free VRAM includes headroom over the upstream weight estimates. These are not hard limits.
 ONLINE = {
     "breeze-tts-2": Model("Breeze 在线 · 中英", "中文、英语", "无需下载", [], performance=True),
@@ -254,6 +289,8 @@ CATALOG = {
     "soulx-singer": Model("SoulX-Singer · Q8", "角色演唱。配合 YuE2 和当前语音模型使用，含 Kim Vocal 2 人声分离。",
                           "Windows x64 · Vulkan 显卡 · 另需 YuE2", [SOULX_MODEL, VOCAL_MODEL], music=True,
                           audio_runtime=SINGER_RUNTIME, family="SoulX-Singer"),
+    "kitten": Model("KittenTTS 2", "适合没有独显或希望把显卡留给其他程序的电脑。",
+                    "8 线程 CPU · 16 GB 内存 · 无需独显", KITTEN_FILES),
     "ming-q8": ming("Q8_0", 1742280896, "fcf2aa25e8e9cf2065a936e506581735c64d6255fb7869f09fbb61a2dde09aa1",
                     3, "轻量版，支持本机音色克隆。部分音色可能带有电流声。"),
     "ming-bf16": ming("BF16", 2998284288, "43f108a4e6bb54af13071d0cb345a094e0b011b3b8318d8fb2c61753733f5312",
@@ -266,11 +303,7 @@ CATALOG = {
                         3.5, "Breeze 常规版中体积最小，适合显存紧张时使用。"),
     "breeze-f16": breeze("F16", 6279630784, "db740cd464d75f2635a891586f083c5b466fd63542bebd957fe7890324b04c35",
                          8, "高精度音质参照，适合细听音色和气息。"),
-    "kitten": Model("KittenTTS 2", "适合没有独显或希望把显卡留给其他程序的电脑。",
-                    "8 线程 CPU · 16 GB 内存 · 无需独显", KITTEN_FILES),
-    "moss-q4km": Model("MOSS-TTS 8B Q4_K_M", "使用本机录音前 6 秒，首次加载后常驻，按 320 毫秒分段播放。",
-                       "Windows x64 · 32 GB 内存 · NVIDIA RTX 50 系列 · 建议空闲显存 6 GB",
-                       MOSS_FILES, True, gpu_gib=6, family="MOSS-TTS"),
+    **MOSS_VARIANTS,
     "drama3-w4a8": Model("Drama 3 W4A8", "角色配音，可在台词中加入 [laughs] 或 [sighs]。首次另装 5.56 GB 运行库。",
                          "Windows x64 · 32 GB 内存 · NVIDIA RTX 8 GB 显存", DRAMA_FILES, True, gpu_gib=8, family="Drama 3"),
     "breeze-q8-dd4": breeze("Q8_0-dd4", 3401072320, "5248f348388cb7fd904a8bde3e65383a0fbc562d2fe48d7c375cf17372d3751b",

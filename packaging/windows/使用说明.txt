@@ -12,9 +12,9 @@ Windows 10 / 11 x64 便携体验版
    Ming 3.0 0.5B 可选 Q8_0 或 BF16，需 Vulkan 显卡。两版共用约 38 MB 运行库，手动放齐模型文件后点「安装依赖」。
    只用 CPU 可选 KittenTTS 2。首次下载会先联网安装专用依赖，手动放入模型后需点「安装依赖」。
    安装 Kitten 请预留 5 GB 以上可用空间。模型库的下载代理也适用于 Kitten 依赖。
-   MOSS-TTS 8B Q4_K_M 需带有 .runtime\moss-native 的版本。当前运行库针对支持 AVX2 的 CPU、
-   NVIDIA RTX 50 系列显卡（sm_120）及支持 CUDA 12.9 的驱动构建。建议至少 8 GB 显存，合成前留出约 6 GB 空闲显存。
-   模型与解码器约 12.31 GB。首次安装需联网准备与 Kitten 共用的 Python 依赖，无需另装 Kitten 模型。
+   MOSS-TTS 8B 需带有 .runtime\moss-native 的版本。当前运行库针对支持 AVX2 的 CPU、
+   NVIDIA RTX 50 系列显卡（sm_120）及支持 CUDA 12.9 的驱动构建。8 GB 显卡建议先用 Q4_K_M 整合版，其他版本按模型库的显存提示选择。
+   Q4_K_M 整合版合计约 12.31 GB。7 个版本共用约 7.11 GB 文件，分体版之间另共用约 3.09 GB 文件。首次安装需联网准备与 Kitten 共用的 Python 依赖，无需另装 Kitten 模型。
    首次合成会加载模型，随后保持常驻。开启「边生成边播」时，CPU 每解码 320 毫秒语音就交给播放器。切换模型可释放显存。
    实验版 Drama 3 W4A8 建议使用 8 GB 以上显存的 NVIDIA RTX 和至少 32 GB 内存，预留 45 GB 磁盘空间。
    模型及配套文件约 26.50 GB，独立运行库另下载 5.56 GB。首次合成较慢，切换模型可释放显存。

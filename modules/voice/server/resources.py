@@ -8,7 +8,7 @@ import psutil
 import pynvml as nv
 
 from ..engines import drama, kitten, ming, moss, music
-from .catalog import CATALOG
+from .catalog import CATALOG, MOSS_VARIANTS
 
 GiB = 2**30
 
@@ -104,7 +104,7 @@ def resident(job):
         engine = music
     elif job.model == "drama3-w4a8":
         engine = drama
-    elif job.model == "moss-q4km":
+    elif job.model in MOSS_VARIANTS:
         engine = moss
     elif job.model.startswith("ming-"):
         engine = ming

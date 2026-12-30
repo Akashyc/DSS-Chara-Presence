@@ -85,7 +85,7 @@ def select(key):
         prepare.check_location(temp, SETTINGS)
         temp.write_text(key or "", encoding="ascii")
         temp.replace(selection)
-        if not tasks.uses():
+        if not tasks.uses() and (key is not None or moss.loaded in (None, active)):
             speech.release()
         active = key
 
@@ -603,15 +603,24 @@ class Studio(BaseHTTPRequestHandler):
                     return self.reply(409, "有任务正在使用这个模型，请等待完成或先取消对应任务。")
                 if data.get("active") != active:
                     return self.reply(409, "当前模型已更改，请重新确认删除。")
-                if key == active:
-                    select(None)
-                elif key == "kitten":
-                    kitten.release()
-                elif key == "drama3-w4a8":
-                    drama.release()
-                elif key == "moss-q4km":
-                    moss.release()
-                prepare.remove(key)
+                with prepare.downloads:
+                    if prepare.states[key]["status"] in prepare.installing:
+                        return self.reply(409, "模型正在安装，请稍后再试。")
+                    confirmed = None
+                    if key in prepare.MOSS_VARIANTS:
+                        confirmed = data.get("removeFiles")
+                        if (confirmed != prepare.removal_indices(key) or
+                                any(type(index) is not int for index in confirmed)):
+                            return self.reply(409, "共享文件使用情况已变化，请重新确认删除。")
+                    if key == active:
+                        select(None)
+                    elif key == "kitten":
+                        kitten.release()
+                    elif key == "drama3-w4a8":
+                        drama.release()
+                    if key in prepare.MOSS_VARIANTS and key == moss.loaded:
+                        moss.release()
+                    prepare.remove(key, confirmed)
             else:
                 request = {"model": key, "voice": data.get("voice", None if key in ONLINE else voices.DEFAULT),
                            "text": data.get("text"), "performance": data.get("performance"),

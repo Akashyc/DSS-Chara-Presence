@@ -20,11 +20,11 @@ NAME = "DSS-Voice-Windows-x64"
 APP_FILES = (
     "config.py", "requirements.txt", "mcp/agent_mcp.py",
     "engines/breeze.py", "engines/breeze_blue.py", "engines/drama.py", "engines/kitten.py", "engines/ming.py",
-    "engines/moss.py", "engines/speech.py",
+    "engines/moss.py", "engines/moss_backbone.py", "engines/moss_modules.py", "engines/speech.py",
     "engines/music.py", "engines/yue2-requirements.txt", "engines/singing.py", "engines/soulx-requirements.txt",
     "server/agent_audio.py", "server/app.py", "server/catalog.py", "server/prepare.py", "server/voices.py",
     "server/resources.py", "server/tasks.py", "server/session.py", "server/online.py",
-    "server/projects.py", "server/tracks.py",
+    "server/projects.py", "server/tracks.py", "server/moss_assets.py",
     "web/index.html", "web/app.js", "web/agent.js", "web/library.js", "web/shared.js", "web/tasks.js",
     "web/studio.js", "web/music.js", "web/online.js", "web/voice-sync.js", "web/stream.js", "web/projects.js",
     "web/studio.css", "web/font.css", "web/OFL.txt",
@@ -94,6 +94,12 @@ def moss_files():
     manifest = json.loads(public_file(folder / "manifest.json"))
     if not isinstance(manifest, dict) or manifest.keys() != MOSS_BIN:
         raise ValueError("MOSS 运行库清单不匹配")
+    yield ".runtime/moss-native/manifest.json", json.dumps(manifest, sort_keys=True).encode()
+    bridge = json.loads(public_file(folder / "backbone.json"))
+    if not isinstance(bridge, dict) or bridge.keys() != {"moss-backbone.dll"}:
+        raise ValueError("MOSS 分体版运行库清单不匹配")
+    yield ".runtime/moss-native/backbone.json", json.dumps(bridge).encode()
+    manifest.update(bridge)
     for name, digest in manifest.items():
         data = public_file(folder / name)
         if sha256(data).hexdigest() != digest:
@@ -105,7 +111,6 @@ def moss_files():
                 if any(path.as_posix().encode(enc).lower() in binary for enc in ("utf-8", "utf-16le")):
                     raise ValueError(f"MOSS 运行库含构建机路径：{name}")
         yield f".runtime/moss-native/{name}", data
-    yield ".runtime/moss-native/manifest.json", json.dumps(manifest, sort_keys=True).encode()
     for name in ("LICENSE-CUDA.txt", "LICENSE-llama.cpp.txt", "LICENSE-jsonhpp.txt"):
         yield f".runtime/moss-native/{name}", public_file(folder / name)
 

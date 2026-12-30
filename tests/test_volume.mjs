@@ -4,7 +4,7 @@ import { LiveAudio, PlaybackLevel } from "../modules/voice/web/stream.js";
 
 const block = value => new Float32Array(128).fill(value);
 
-test("MOSS starts on the first 320 ms of audio and schedules the tail without buffering it again", () => {
+test("each MOSS version starts on the first 320 ms and schedules the tail without buffering it again", () => {
   const starts = [];
   const context = {
     currentTime: 0,
@@ -12,15 +12,19 @@ test("MOSS starts on the first 320 ms of audio and schedules the tail without bu
     createBufferSource: () => ({connect() {}, start: when => starts.push(when)}),
     createBuffer: (_, size, rate) => ({duration: size / rate, getChannelData: () => new Float32Array(size)}),
   };
-  const clip = new LiveAudio({mode: "preview", model: "moss-q4km"}, context, 0);
-  const started = performance.now();
-  clip.queue(new Int16Array(7679), started);
-  assert.equal(starts.length, 0);
-  clip.queue(new Int16Array(1), started);
-  assert.equal(starts.length, 1);
-  clip.queue(new Int16Array(1920), started);
-  assert.equal(starts[1], starts[0] + .32);
-  clip.close();
+  for (const model of ["moss-q4km", "moss-f16", "moss-split-q4km", "moss-split-q5km", "moss-split-q6k",
+    "moss-split-q8", "moss-split-f16"]) {
+    starts.length = 0;
+    const clip = new LiveAudio({mode: "preview", model}, context, 0);
+    const started = performance.now();
+    clip.queue(new Int16Array(7679), started);
+    assert.equal(starts.length, 0);
+    clip.queue(new Int16Array(1), started);
+    assert.equal(starts.length, 1);
+    clip.queue(new Int16Array(1920), started);
+    assert.equal(starts[1], starts[0] + .32);
+    clip.close();
+  }
 });
 
 test("a resumed voice starts at the acknowledged sample and ignores late packets after detach", () => {

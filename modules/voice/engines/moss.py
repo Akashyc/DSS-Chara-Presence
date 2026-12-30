@@ -1,7 +1,6 @@
 """Keep the CUDA generator and CPU audio codec resident until a switch or cancellation."""
 import base64
 from contextlib import ExitStack
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -11,13 +10,12 @@ import subprocess
 import sys
 import threading
 import time
-from types import ModuleType
 
-worker = codec = events = None
+worker = codec = events = loaded = None
 
 
 def release():
-    global worker, codec, events
+    global worker, codec, events, loaded
     for process in (worker, codec):
         if process is not None:
             if process.poll() is None:
@@ -27,7 +25,7 @@ def release():
                 process.stdin.close()
             except BrokenPipeError:
                 pass
-    worker = codec = events = None
+    worker = codec = events = loaded = None
 
 
 def _read(pipe, messages):
@@ -39,13 +37,16 @@ def _read(pipe, messages):
         messages.put(b"")
 
 
-def _start():
+def _start(key):
     global worker, codec, events
     from ..config import KITTEN_ENV, PORTABLE
-    from ..server.catalog import CATALOG, MOSS, MOSS_ENV
+    from ..server.catalog import MOSS_VARIANTS, MOSS, MOSS_ENV
+
+    files = MOSS_VARIANTS[key].files
+    gguf = files[0].path
 
     hashes = {f.path.relative_to(MOSS).as_posix(): f.sha256
-              for f in CATALOG["moss-q4km"].files if f.path.suffix == ".py"}
+              for f in files if f.path.suffix == ".py"}
     deps = KITTEN_ENV if PORTABLE else Path(sys.prefix) / "Lib/site-packages"
     events = queue.Queue()
 
@@ -56,12 +57,18 @@ def _start():
         return process
 
     # Bypass the Windows venv launcher so cancellation stops both actual processes.
-    worker = spawn([MOSS_ENV / "moss-stream.exe", MOSS / "MOSS_TTS_FIRST_CLASS_Q4_K_M.gguf"])
-    codec = spawn([sys._base_executable, "-I", "-B", "-X", "utf8", "-u", __file__, MOSS, deps, json.dumps(hashes)])
+    python = [sys._base_executable, "-I", "-B", "-X", "utf8", "-u"]
+    if key.startswith("moss-split-"):
+        worker = spawn([*python, Path(__file__).with_name("moss_backbone.py"), MOSS, gguf, deps, json.dumps(hashes)])
+    else:
+        worker = spawn([MOSS_ENV / "moss-stream.exe", gguf])
+    codec = spawn([*python, __file__, MOSS, deps, json.dumps(hashes)])
 
 
-def generate(text, path, transcript, deliver, check):
+def generate(key, text, path, deliver, check):
+    global loaded
     import numpy as np
+    from ..server.catalog import MOSS_VARIANTS
     from ..server.voices import InvalidInput
 
     def receive():
@@ -74,11 +81,12 @@ def generate(text, path, transcript, deliver, check):
 
     start = time.perf_counter()
     try:
-        if not all(p and p.poll() is None for p in (worker, codec)):
+        if loaded != key or not all(p and p.poll() is None for p in (worker, codec)):
             release()
-            _start()
+            _start(key)
             if receive() != b"READY":
-                raise InvalidInput("MOSS 启动失败，请检查模型和 NVIDIA 驱动，建议预留 6 GB 空闲显存。")
+                raise InvalidInput(f"MOSS 启动失败，请检查模型和 NVIDIA 驱动，建议预留 {MOSS_VARIANTS[key].gpu_gib} GB 空闲显存。")
+            loaded = key
         codec.stdin.write(json.dumps([text, str(path)]).encode() + b"\n")
         codec.stdin.flush()
         ready = None
@@ -110,19 +118,15 @@ def generate(text, path, transcript, deliver, check):
 
 
 def _load(root, hashes):
-    # Import only the exact pinned sources. Never add a writable model directory to sys.path.
-    for relative in ("configuration_moss_audio_tokenizer.py", "modeling_moss_audio_tokenizer.py",
-                     "proc/_constants.py", "proc/sampling.py", "proc/delay_state.py", "proc/processor.py"):
-        path = root / relative
-        source = path.read_bytes()
-        if hashlib.sha256(source).hexdigest() != hashes[relative]:
-            raise ValueError("MOSS source checksum mismatch")
-        module = ModuleType("moss_local." + path.stem)
-        module.__file__ = str(path)
-        module.__package__ = "moss_local"
-        sys.modules[module.__name__] = module
-        exec(compile(source, str(path), "exec"), module.__dict__)
-    return sys.modules["moss_local.modeling_moss_audio_tokenizer"].MossAudioTokenizerModel, module
+    if __package__:
+        from .moss_modules import _load_modules
+    else:
+        sys.path.insert(0, str(Path(__file__).parent))
+        from moss_modules import _load_modules
+    modules = _load_modules(root, hashes, (
+        "configuration_moss_audio_tokenizer.py", "modeling_moss_audio_tokenizer.py",
+        "proc/_constants.py", "proc/sampling.py", "proc/delay_state.py", "proc/processor.py"))
+    return modules["modeling_moss_audio_tokenizer"].MossAudioTokenizerModel, modules["processor"]
 
 
 def _chunks(lines):

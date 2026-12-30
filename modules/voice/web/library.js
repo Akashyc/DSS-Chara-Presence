@@ -1,5 +1,11 @@
 import { $, post, request, sendSettings, notice } from "./shared.js";
 
+const gb = bytes => (bytes / 1e9).toFixed(2) + " GB";
+
+function filesFor(model, indexes) {
+  return indexes ? indexes.map(i => model.files[i]) : model.files;
+}
+
 export function createLibrary(app) {
   const rows = new Map(), picker = $("#model");
 
@@ -8,7 +14,13 @@ export function createLibrary(app) {
     const find = selector => el.querySelector(selector);
     el.setAttribute("aria-label", model.name);
     find("h3").textContent = model.name;
-    find(".size").textContent = (model.size / 1e9).toFixed(2) + " GB";
+    const moss = key.startsWith("moss-") && model.files[0]?.size;
+    find(".size").textContent = moss ? "GGUF " + gb(model.files[0].size) : gb(model.size);
+    if (moss) {
+      const sizes = document.createElement("span");
+      sizes.className = "dependencies";
+      find(".description").append(sizes);
+    }
     if (model.experimental) {
       const badge = document.createElement("span");
       badge.className = "experimental";
@@ -18,7 +30,7 @@ export function createLibrary(app) {
     find(".description p").textContent = model.advice;
     find(".description span").textContent = [model.hardware, model.warning].filter(Boolean).join(" · ");
     find(".manual").setAttribute("aria-label", "手动安装 " + model.name);
-    find(".manual").onclick = () => manual(model);
+    find(".manual").onclick = () => manual(model, app.state.models[key].missingFiles);
     find(".action").onclick = () => {
       const action = find(".action").dataset.action;
       if (action === "music") location.hash = "music";
@@ -29,12 +41,12 @@ export function createLibrary(app) {
     rows.set(key, el);
   }
 
-  function manual(model) {
+  function manual(model, missingFiles) {
     $("#manualTitle").textContent = "手动安装 · " + model.name;
     const folders = $("#folders");
     folders.replaceChildren();
     const groups = new Map();
-    for (const file of model.files) {
+    for (const file of filesFor(model, missingFiles)) {
       if (!groups.has(file.folder)) groups.set(file.folder, []);
       groups.get(file.folder).push(file);
     }
@@ -75,7 +87,9 @@ export function createLibrary(app) {
 
   function confirmRemoval(key) {
     const dialog = $("#confirmDialog"), model = app.catalog[key];
-    const remove = ["ready", "runtime"].includes(app.state.models[key].status);
+    const {status, removeFiles} = app.state.models[key];
+    const remove = ["ready", "runtime"].includes(status);
+    const files = filesFor(model, removeFiles);
     const current = app.state.active;
     const selected = current === key;
     const assigned = Object.values(app.state.agent.profiles).some(profile => profile.model === key);
@@ -86,9 +100,10 @@ export function createLibrary(app) {
         "将永久删除以下模型文件，不经过回收站。其他模型、共享运行库和所有音色都会保留。"
       : "任务会退出队列，并清理这个模型的下载临时文件。已安装的文件会保留。想保留进度可以选择暂停。";
     $("#filePreview").hidden = !remove;
-    $("#filePreview").open = remove && model.files.length === 1;
-    $("#filePreview summary").textContent = model.files.length + " 个文件 · " + (model.size / 1e9).toFixed(2) + " GB";
-    $("#filePreview ul").replaceChildren(...model.files.map(file => {
+    $("#filePreview").open = remove && files.length === 1;
+    const bytes = removeFiles ? files.reduce((sum, file) => sum + file.size, 0) : model.size;
+    $("#filePreview summary").textContent = files.length + " 个文件 · " + gb(bytes);
+    $("#filePreview ul").replaceChildren(...files.map(file => {
       const li = document.createElement("li");
       li.textContent = file.folder + "\\" + file.name;
       return li;
@@ -96,7 +111,7 @@ export function createLibrary(app) {
     $("#confirmAction").textContent = remove ? (selected ? "停用并删除" : "确认删除") : "确认取消下载";
     $("#confirmAction").onclick = () => {
       dialog.close();
-      manage(remove ? "delete" : "cancel", key, {confirm: true, active: current});
+      manage(remove ? "delete" : "cancel", key, {confirm: true, active: current, removeFiles});
     };
     dialog.showModal();
   }
@@ -110,9 +125,15 @@ export function createLibrary(app) {
     const ready = [];
     let pending = 0, installedCount = 0;
     for (const [key, row] of rows) {
-      const {status, detail, done, total, speed, runtimeOnly} = app.state.models[key];
+      const {status, detail, done, total, speed, runtimeOnly, downloadSize} = app.state.models[key];
       const selected = key === app.state.active;
       const music = app.catalog[key].music;
+      const sizes = row.querySelector(".dependencies");
+      if (sizes) {
+        const {size, files} = app.catalog[key];
+        sizes.textContent = "共用文件 " + gb(size - files[0].size) + " · 合计 " + gb(size) +
+          (downloadSize > 0 ? " · 还需下载 " + (downloadSize < 5e6 ? "不足 0.01 GB" : gb(downloadSize)) : "");
+      }
       if (status === "ready") {
         installedCount++;
         if (!music) ready.push(key);
@@ -294,9 +315,10 @@ export function createLibrary(app) {
       heading.querySelector("span").textContent = entries.length + " 个版本";
       const [key, model] = entries[0];
       if (key.startsWith("breeze-")) heading.append($("#breezeNote").content.cloneNode(true));
+      if (key.startsWith("moss-")) heading.append($("#mossNote").content.cloneNode(true));
       if (key === "yue2") heading.append($("#yueNote").content.cloneNode(true));
       $(model.music ? "#musicModels" : "#voiceModels").append(section);
-      entries.sort(([, a], [, b]) => a.experimental - b.experimental || a.size - b.size);
+      if (!key.startsWith("moss-")) entries.sort(([, a], [, b]) => a.experimental - b.experimental || a.size - b.size);
       for (const [id, item] of entries) makeRow(id, item, section.querySelector(".shelf"));
     }
     $("#proxy").disabled = false;
