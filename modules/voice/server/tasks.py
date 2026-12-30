@@ -9,7 +9,7 @@ from pathlib import Path
 from .. import config
 from ..engines import drama, moss, music, speech
 from . import online, prepare, resources
-from .catalog import CATALOG, ONLINE
+from .catalog import CATALOG, MOSS_ONLINE, ONLINE
 from .voices import InvalidInput
 
 FILE_WAIT = 240
@@ -36,6 +36,7 @@ class Job:
     score: str = ""
     load: float = 0
     elapsed: float = 0
+    sample_rate: int = 24000
     peer: str = ""
     source: int = 0
     legacy: bool = False
@@ -73,7 +74,7 @@ class Job:
             self.clone = online.account.clone_request(self.data)
             self.data = {"model": self.model, "clone": self.clone}
         elif self.voice_model in ONLINE:
-            ref["onlineVoice"] = online.account.resolve(self.voice_model, self.voice)
+            ref["onlineVoice"] = online.for_model(self.voice_model).resolve(self.voice_model, self.voice)
         self.notice = ""
         if (self.data.get("performance") or "").strip() and not CATALOG[self.model].performance:
             self.notice = config.PERFORMANCE_NOTICE
@@ -105,6 +106,7 @@ class Job:
 
     def info(self):
         return {"id": self.id, "host": self.host, "mode": self.mode, "model": self.model,
+                "sampleRate": 48000 if self.song else self.sample_rate,
                 **({"project": self.project.id} if self.project else {}),
                 **({"voiceModel": self.voice_model, "delivery": self.delivery} if self.song else {}),
                 **({"clone": self.clone.info()} if self.mode == "clone" else {}),
@@ -257,7 +259,7 @@ class TaskQueue:
                 if job in self.running.values():
                     job.state = "stopping"
                     if job.voice_model in ONLINE:
-                        online.account.interrupt(job.stop)
+                        online.for_model(job.voice_model).interrupt(job.stop)
                 else:
                     job.state = "failed" if error else "stopped"
                     job.data.clear()
@@ -306,6 +308,8 @@ class TaskQueue:
             if isinstance(item, bytes):
                 if job.play:
                     job.pcm.extend(item)
+            elif "sampleRate" in item:
+                job.sample_rate = item["sampleRate"]
             elif "score" in item:
                 job.score = item["score"]
                 job.truncated = item.get("truncated", False)
@@ -366,7 +370,7 @@ class TaskQueue:
                     files.stage(path.with_suffix(".abc"), job.score.encode("utf-8"))
             else:
                 wav, job.load, job.elapsed = speech.synthesize(
-                    job.data, emit if job.play else None, job.stop, want_wav=True)
+                    job.data, emit if job.play or job.model in MOSS_ONLINE else None, job.stop, want_wav=True)
                 files.stage(path, wav)
             with self.changed:
                 if job.stop.is_set():

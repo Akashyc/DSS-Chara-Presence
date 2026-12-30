@@ -22,13 +22,13 @@ export function createMusic(app) {
   }
 
   const singers = new Map();
-  let onlineSinger;
-  function updateVoices(options, cloud) {
-    if (onlineSinger !== undefined) singers.set(onlineSinger, singer.value);
-    onlineSinger = cloud;
+  let singerSlot;
+  function updateVoices(options, slot) {
+    if (singerSlot !== undefined) singers.set(singerSlot, singer.value);
+    singerSlot = slot;
     singer.replaceChildren(new Option("YuE2 原唱", ""),
       ...[...options].filter(o => o.value).map(o => o.cloneNode(true)));
-    const selected = singers.get(cloud);
+    const selected = singers.get(slot);
     singer.value = selected && [...singer.options].some(o => o.value === selected) ? selected : "";
   }
 
@@ -55,7 +55,8 @@ export function createMusic(app) {
     }
     hint.classList.toggle("warn", !!issue || !!(role && online));
     hint.querySelector("span").textContent = issue || (!role ? "按曲风生成原唱。选择音色可改由角色演唱。" :
-      online ? "将发送最多两行歌词给 Breeze 朗读，可能消耗积分。SoulX 在本机演唱。" :
+      online ? "将发送最多两行歌词给 " + (app.catalog[key].provider === "moss" ? "MOSS" : "Breeze") +
+        " 朗读，可能产生费用。SoulX 在本机演唱。" :
         "在本机朗读最多两行歌词，供 SoulX 演唱。");
     $("#musicState").textContent = app.state.models.yue2.status === "ready" ? "已就绪" : pending ? "安装中" : "待安装";
     $("#lyricsCount").textContent = lyrics.value.length + " / 2000";

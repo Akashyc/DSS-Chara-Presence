@@ -45,7 +45,7 @@ export class LiveAudio {
     this.pcm = new Int16Array(0);
     this.next = 0;
     this.channels = job.mode === "song" ? 2 : 1;
-    this.rate = job.mode === "song" ? 48000 : 24000;
+    this.rate = job.mode === "song" ? 48000 : job.sampleRate || 24000;
     this.position = offset / this.rate;
     this.first = 0;
     this.drained = new Promise(resolve => { this.resolve = resolve; });
@@ -73,10 +73,10 @@ export class LiveAudio {
       this.pcm = joined;
     }
     const ctx = this.context;
-    // MOSS can play its first 320 ms block. Breeze needs a longer lead.
+    // Keep the same warm-up duration for 24 kHz local and 48 kHz online MOSS speech.
     if (!this.next) {
       pcm = this.pcm.subarray(this.offset * this.channels);
-      const minimum = this.job.model?.startsWith("moss-") ? 7680 : 19200;
+      const minimum = Math.round(this.rate * (this.job.model?.startsWith("moss-") ? .32 : .8));
       if (!pcm.length || (!final && this.job.model !== "kitten" && pcm.length < minimum)) return;
     }
     const buffer = ctx.createBuffer(this.channels, pcm.length / this.channels, this.rate);

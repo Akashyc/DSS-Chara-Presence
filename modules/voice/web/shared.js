@@ -6,23 +6,37 @@ export const voices = new Map();
 const languages = new Intl.DisplayNames(["zh-CN"], {type: "language"});
 export const language = code => languages.of(code) || code;
 
+export function voiceSlot(model) {
+  if (!model?.online) return "voice";
+  return model.provider === "moss" ? "mossVoice" : "onlineVoice";
+}
+
+export function voiceSlotForId(id) {
+  if (id.startsWith("moss:")) return "mossVoice";
+  return id.startsWith("breeze:") ? "onlineVoice" : "voice";
+}
+
 export function voiceName(state, id) {
   if (!id) return "未选择音色";
+  if (id.startsWith("moss:")) return state.moss?.voices?.[id]?.name || "MOSS 音色暂不可用";
   if (id.startsWith("breeze:")) return state.online.voices?.[id]?.name || "在线音色暂不可用";
   return voices.get(id)?.name || "本地音色暂不可用";
 }
 
-export function fillVoices(picker, state, saved, cloud = false) {
-  const items = cloud ? new Map(Object.entries(state.online.voices || {}).map(([id, item]) =>
+export function fillVoices(picker, state, saved, slot = "voice") {
+  const moss = slot === "mossVoice", cloud = slot !== "voice";
+  const source = moss ? state.moss : state.online;
+  const items = cloud ? new Map(Object.entries(source?.voices || {}).map(([id, item]) =>
     [id, {...item, id, name: item.name || "暂未核验"}])) : voices;
   picker.replaceChildren(...[...items.values()].map(item => {
-    const label = cloud ? [item.name, language(item.language), item.type === "default" && "官方"].filter(Boolean).join(" · ") : item.name;
-    const option = new Option(label, item.id);
+    const label = moss ? [item.name, item.language, item.type === "private" ? "私有" : "公开"] :
+      cloud ? [item.name, language(item.language), item.type === "default" && "官方"] : [item.name];
+    const option = new Option(label.filter(Boolean).join(" · "), item.id);
     option.disabled = !!item.unverified;
     return option;
   }));
   if (!items.size || ((picker === agentVoice || cloud) && !items.has(saved))) {
-    const placeholder = new Option(cloud ? "请选择在线音色" : "请选择本地音色", "");
+    const placeholder = new Option(moss ? "请选择 MOSS 音色" : cloud ? "请选择在线音色" : "请选择本地音色", "");
     placeholder.disabled = true;
     picker.add(placeholder, 0);
     picker.value = "";

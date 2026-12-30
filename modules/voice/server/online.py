@@ -12,7 +12,8 @@ from dataclasses import dataclass
 
 from ..config import SETTINGS, save_settings
 from ..engines import breeze_blue
-from . import voices
+from . import moss_cloud, voices
+from .catalog import BREEZE_ONLINE, MOSS_ONLINE
 from .voices import InvalidInput
 
 # Use the same character ranges for the editor estimate and the final balance check.
@@ -38,6 +39,14 @@ def choice_id(identity, voice, language):
 
 def valid_choice(key):
     return isinstance(key, str) and bool(re.fullmatch(r"breeze:[0-9a-f]{24}", key))
+
+
+def for_model(model):
+    if model in MOSS_ONLINE:
+        return moss_cloud.account
+    if model in BREEZE_ONLINE:
+        return account
+    raise InvalidInput("请选择支持的在线模型。")
 
 
 @dataclass
@@ -326,6 +335,8 @@ class Account:
         if data.get("authorized") is not True:
             raise InvalidInput("请先确认录音授权、上传内容和预览费用。")
         role, model, language = data.get("voice"), data.get("model"), data.get("language")
+        if not isinstance(model, str) or model not in BREEZE_ONLINE:
+            raise InvalidInput("同步录音需要选择 Breeze 在线模型。")
         _, digest = self.source(role)
         with self.lock:
             self._ready()

@@ -20,13 +20,13 @@ NAME = "DSS-Voice-Windows-x64"
 APP_FILES = (
     "config.py", "requirements.txt", "mcp/agent_mcp.py",
     "engines/breeze.py", "engines/breeze_blue.py", "engines/drama.py", "engines/kitten.py", "engines/ming.py",
-    "engines/moss.py", "engines/moss_backbone.py", "engines/moss_modules.py", "engines/speech.py",
+    "engines/moss.py", "engines/moss_backbone.py", "engines/moss_modules.py", "engines/moss_online.py", "engines/speech.py",
     "engines/music.py", "engines/yue2-requirements.txt", "engines/singing.py", "engines/soulx-requirements.txt",
     "server/agent_audio.py", "server/app.py", "server/catalog.py", "server/prepare.py", "server/voices.py",
     "server/resources.py", "server/tasks.py", "server/session.py", "server/online.py",
-    "server/projects.py", "server/tracks.py", "server/moss_assets.py",
+    "server/projects.py", "server/tracks.py", "server/moss_assets.py", "server/moss_cloud.py",
     "web/index.html", "web/app.js", "web/agent.js", "web/library.js", "web/shared.js", "web/tasks.js",
-    "web/studio.js", "web/music.js", "web/online.js", "web/voice-sync.js", "web/stream.js", "web/projects.js",
+    "web/studio.js", "web/music.js", "web/online.js", "web/moss-online.js", "web/voice-sync.js", "web/stream.js", "web/projects.js",
     "web/studio.css", "web/font.css", "web/OFL.txt",
 )
 MOSS_BIN = {

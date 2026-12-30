@@ -1,7 +1,35 @@
-import { $, request, sendSettings, voice, voices, language } from "./shared.js";
+import { $, request, sendSettings, voice, voices, language, voiceSlot } from "./shared.js";
 import { createVoiceSync } from "./voice-sync.js";
+import { createMossOnline, mossIssue } from "./moss-online.js";
 
 const amount = number => number.toLocaleString("zh-CN", {maximumFractionDigits: 3});
+
+function modelButtons(app, panel, slot) {
+  const actions = new Map();
+  for (const [key, model] of Object.entries(app.catalog)) {
+    if (voiceSlot(model) !== slot) continue;
+    const button = document.createElement("button");
+    button.className = "outline";
+    button.onclick = () => app.library.select(key);
+    panel.append(button);
+    actions.set(key, button);
+  }
+  const studioLink = document.createElement("a");
+  studioLink.href = "#studio";
+  studioLink.textContent = "去语音室选择音色";
+  panel.append(studioLink);
+  return (connected, waiting) => {
+    panel.hidden = !connected;
+    for (const [key, button] of actions) {
+      const selected = key === app.state.active;
+      const available = app.state.models[key]?.status === "ready";
+      button.textContent = app.catalog[key].name + (!available ? " · 不可用" : selected ? " · 使用中" : "");
+      button.setAttribute("aria-pressed", selected);
+      button.disabled = waiting || app.managing || selected || !available;
+    }
+    studioLink.hidden = !actions.has(app.state.active);
+  };
+}
 
 export function createOnline(app, doubleUnits) {
   const settings = $("#cloudDialog"), picker = $("#pickerDialog");
@@ -10,22 +38,10 @@ export function createOnline(app, doubleUnits) {
   const catalog = $("#voiceCatalog"), sync = createVoiceSync(app, language);
   const page = $("#voicePage"), prev = $("#voicePrev"), next = $("#voiceNext");
   const extra = new RegExp(doubleUnits, "gu");
-  const models = Object.keys(app.catalog).filter(key => app.catalog[key].online);
-  const actions = new Map();
+  const showBreeze = modelButtons(app, $("#cloudModels"), "onlineVoice");
+  const showMoss = createMossOnline(app, modelButtons(app, $("#mossModels"), "mossVoice"));
   let busy = false, pickerModel, target, pageRequest, currentPage = 0;
   let loading = false, catalogError = "";
-
-  for (const key of models) {
-    const button = document.createElement("button");
-    button.className = "outline";
-    button.onclick = () => app.library.select(key);
-    $("#cloudModels").append(button);
-    actions.set(key, button);
-  }
-  const studioLink = document.createElement("a");
-  studioLink.href = "#studio";
-  studioLink.textContent = "去语音室选择音色";
-  $("#cloudModels").append(studioLink);
 
   function summary(c) {
     if (!c.account) return "";
@@ -41,6 +57,7 @@ export function createOnline(app, doubleUnits) {
   }
 
   function render() {
+    showMoss();
     const c = app.state.online;
     const waiting = busy || c.busy || !app.connected;
     const exhausted = c.balance === 0 || c.remaining === 0;
@@ -51,15 +68,7 @@ export function createOnline(app, doubleUnits) {
     $("#cloudSummary").textContent = c.error || [summary(c), refreshNotice(c)].filter(Boolean).join(" · ") ||
       "使用 Breeze 账户积分，无需下载模型或导入录音。";
     $("#cloudSettings").disabled = !app.connected;
-    $("#cloudModels").hidden = !c.connected;
-    for (const [key, button] of actions) {
-      const selected = key === app.state.active;
-      const available = app.state.models[key].status === "ready";
-      button.textContent = app.catalog[key].name + (!available ? " · 不可用" : selected ? " · 使用中" : "");
-      button.setAttribute("aria-pressed", selected);
-      button.disabled = waiting || app.managing || selected || !available;
-    }
-    studioLink.hidden = !models.includes(app.state.active);
+    showBreeze(c.connected, waiting);
     $("#creditDetails").hidden = !c.account;
     if (c.account) {
       $("#cloudAccount").textContent = "…" + c.account;
@@ -147,10 +156,11 @@ export function createOnline(app, doubleUnits) {
   $("#disableCloud").onclick = () => configure("disable");
 
   function onlineModel() {
-    return app.catalog[app.state.active]?.online ? app.state.active : Object.keys(app.state.online.models || {})[0];
+    return voiceSlot(app.catalog[app.state.active]) === "onlineVoice" ? app.state.active : Object.keys(app.state.online.models || {})[0];
   }
 
   function issue(state, model, id) {
+    if (voiceSlot(app.catalog[model]) === "mossVoice") return mossIssue(state, model, id);
     const c = state.online;
     if (!c.voices) return "语音服务版本已更新，请在当前任务结束后重启语音室。";
     if (!c.connected) return c.error || "请到模型库连接 Breeze 在线。";
@@ -164,25 +174,31 @@ export function createOnline(app, doubleUnits) {
   }
 
   function preview(model, text) {
-    const c = app.state.online;
-    const cloud = !!app.catalog[model]?.online;
-    if (cloud) ensureCatalog();
+    const slot = voiceSlot(app.catalog[model]);
+    const moss = slot === "mossVoice", cloud = slot !== "voice";
+    const c = moss ? app.state.moss : app.state.online;
+    if (slot === "onlineVoice") ensureCatalog();
     const local = !cloud && voices.has(voice.value);
     const warning = cloud ? issue(app.state, model, voice.value) :
       !local ? "还没有本机音色，请点「克隆音色」导入录音。" : "";
     $("#problem").hidden = !warning;
     $("#problem").textContent = warning;
-    $("#onlinePreview").hidden = !c.connected || (!cloud && !local);
-    if (!c.connected) return warning;
+    const choose = $("#chooseOnline"), upload = $("#syncOnline");
+    choose.hidden = slot !== "onlineVoice";
+    upload.hidden = !local;
+    $("#onlinePreview").hidden = !c?.connected || (!cloud && !local);
+    if (!c?.connected) return warning;
     const item = c.voices?.[voice.value];
+    if (moss) {
+      $("#voiceSource").textContent = item ? (item.type === "private" ? "MOSS 私有音色" : "MOSS 公开音色") : "MOSS 在线";
+      $("#voiceCost").textContent = "台词将发送至 MOSS，按平台规则计费。不会上传本机录音。";
+      return warning;
+    }
     $("#voiceSource").textContent = cloud ?
       (item?.type === "default" ? "Breeze 官方音色" : item?.type === "personal" ? "Breeze 个人音色" : "Breeze 在线") :
       "本地合成使用本机录音";
     const cost = ([...text].length + (text.match(extra)?.length || 0)) / 10;
     $("#voiceCost").textContent = cloud ? "朗读预计 " + cost.toFixed(1) + " 积分 · " + summary(c) : "";
-    const choose = $("#chooseOnline"), upload = $("#syncOnline");
-    choose.hidden = !cloud;
-    upload.hidden = !local;
     upload.textContent = sync.pending(voice.value) ? "查看克隆预览" : "同步到 Breeze";
     choose.disabled = upload.disabled = !app.connected || !c.models[onlineModel()] || busy || c.busy || !c.voices;
     return warning;

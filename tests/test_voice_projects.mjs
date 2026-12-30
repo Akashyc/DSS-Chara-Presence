@@ -16,11 +16,11 @@ test("local and Breeze voices use distinct keys even with identical display name
   globalThis.Option = class { constructor(text, value) { Object.assign(this, {text, value}); } };
   t.after(() => { delete globalThis.Option; voices.clear(); });
   voices.set("local", {name: "演示", id: "local"});
-  assert.equal(fillVoices(picker, state, "local", false).id, "local");
+  assert.equal(fillVoices(picker, state, "local", "voice").id, "local");
   assert.deepEqual(picker.options.map(o => o.value), ["local"]);
-  assert.equal(fillVoices(picker, state, "local", true), undefined);
+  assert.equal(fillVoices(picker, state, "local", "onlineVoice"), undefined);
   assert.equal(picker.value, "");
-  assert.equal(fillVoices(picker, state, id, true).name, "演示");
+  assert.equal(fillVoices(picker, state, id, "onlineVoice").name, "演示");
   assert.deepEqual(picker.options.map(o => o.value), [id]);
   assert.equal(voiceName(state, id), "演示");
 });

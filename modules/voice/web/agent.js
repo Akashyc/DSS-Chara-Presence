@@ -1,10 +1,10 @@
-import { $, sendSettings, voices, voiceName, agentVoice, fillVoices } from "./shared.js";
+import { $, sendSettings, voices, voiceName, agentVoice, fillVoices, voiceSlot } from "./shared.js";
 
 export function createAgent(app) {
   let mcpConfig, mcpName, autoRule;
   const host = $("#agentHost"), model = $("#profileModel");
   const drafts = new Map();
-  const voiceKey = key => app.catalog[key]?.online ? "onlineVoice" : "voice";
+  const voiceKey = key => voiceSlot(app.catalog[key]);
   const chooseOnline = $("#agentOnline button");
 
   const quickReply = $("#quickReply"), replyModes = $("#replyModes");
@@ -13,7 +13,7 @@ export function createAgent(app) {
   const frequency = {interval: $("#autoEvery"), probability: $("#autoChance"), content: $("#autoLevel")};
   const initialFrequency = Object.fromEntries(Object.entries(frequency).map(([mode, input]) => [mode, input.value]));
   const preference = "dss.voice.agentHost";
-  const emptyProfile = {voice: null, onlineVoice: null, model: null, replyMode: selectedMode(), autoReply: selectedAuto()};
+  const emptyProfile = {voice: null, onlineVoice: null, mossVoice: null, model: null, replyMode: selectedMode(), autoReply: selectedAuto()};
 
   function profile(info) {
     return Object.hasOwn(info.profiles, host.value) ? info.profiles[host.value] : emptyProfile;
@@ -158,14 +158,18 @@ export function createAgent(app) {
     const savedVoice = current[voiceKey(active)];
     const choice = model.value || app.state.active;
     const cloud = !!app.catalog[choice]?.online;
-    $("#agentVoiceLabel").textContent = cloud ? "在线音色" : "本地音色";
+    const moss = voiceKey(choice) === "mossVoice";
+    $("#agentVoiceLabel").textContent = moss ? "MOSS 音色" : cloud ? "在线音色" : "本地音色";
     $("#receiver").textContent = app.connected && info.connected ? "本页接收" : "未连接";
     $("#profileVoice").textContent = host.value + " · " + voiceName(app.state, savedVoice);
     $("#agentModel").textContent = active ? app.catalog[active].name +
       (app.state.models[active]?.status === "ready" ? "" : app.catalog[active].online ? "（未连接）" : "（未安装）") : "选择模型";
     $("#noVoices").hidden = cloud || !!voices.size;
     $("#agentOnline").hidden = !cloud;
-    if (cloud) {
+    chooseOnline.hidden = moss;
+    if (moss) {
+      $("#agentOnline span").textContent = "朗读会将台词发给 MOSS，点歌会发送最多两行歌词作参考。按平台规则计费。";
+    } else if (cloud) {
       app.cloud.ensureCatalog();
       const online = app.state.online;
       chooseOnline.disabled = !app.connected || !online.connected || online.busy || !online.voices || !online.models[choice];
@@ -232,7 +236,7 @@ export function createAgent(app) {
 
   function fillVoice(state) {
     const slot = voiceKey(model.value || state.active);
-    fillVoices(agentVoice, state, editor(state)[slot], slot === "onlineVoice");
+    fillVoices(agentVoice, state, editor(state)[slot], slot);
   }
 
   function readEditor() {
@@ -264,7 +268,7 @@ export function createAgent(app) {
 
   function edit() {
     const draft = readEditor(), saved = profile(app.state.agent);
-    if (draft.voice === saved.voice && draft.onlineVoice === saved.onlineVoice &&
+    if (draft.voice === saved.voice && draft.onlineVoice === saved.onlineVoice && draft.mossVoice === saved.mossVoice &&
         draft.model === saved.model && draft.replyMode === saved.replyMode &&
         draft.autoReply.mode === saved.autoReply.mode && draft.autoReply.value === saved.autoReply.value) {
       drafts.delete(host.value);

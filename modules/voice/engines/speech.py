@@ -6,8 +6,8 @@ import unicodedata
 import wave
 from contextlib import nullcontext
 
-from ..server import online, voices
-from ..server.catalog import MODELS, MOSS_VARIANTS, ONLINE
+from ..server import moss_cloud, online, voices
+from ..server.catalog import MODELS, MOSS_ONLINE, MOSS_VARIANTS, ONLINE
 from ..server.voices import InvalidInput
 from . import drama, kitten, ming, moss
 
@@ -55,7 +55,10 @@ def validate(data):
     if key in ONLINE:
         if any(unicodedata.category(ch) == "Cs" for ch in text):
             raise InvalidInput("台词包含无效字符。")
-        if not online.valid_choice(data.get("voice")):
+        if key in MOSS_ONLINE:
+            if not moss_cloud.valid_choice(data.get("voice")):
+                raise InvalidInput("请选择 MOSS 在线音色。")
+        elif not online.valid_choice(data.get("voice")):
             raise InvalidInput("请选择 Breeze 在线音色。")
         reference = None
     else:
@@ -98,8 +101,18 @@ def synthesize(data, emit=None, stop=None, *, want_wav=True):
             audible = audible or np.abs(samples).max() >= .0001
             write_pcm((np.clip(samples, -1, 1) * 32767).astype("<i2").tobytes())
 
-        def receive(pcm):
-            nonlocal audible
+        stream_rate = None
+
+        def receive(pcm, rate=24000):
+            nonlocal audible, stream_rate
+            if stream_rate is None:
+                stream_rate = rate
+                if wav is not None:
+                    wav.setframerate(rate)
+                if emit is not None and key in MOSS_ONLINE:
+                    emit({"sampleRate": rate})
+            elif rate != stream_rate:
+                raise InvalidInput("在线音频的采样率发生变化，已停止播放。")
             samples = np.frombuffer(pcm, dtype="<i2")
             audible = audible or samples.min() < -3 or samples.max() > 3
             write_pcm(pcm)
@@ -111,7 +124,7 @@ def synthesize(data, emit=None, stop=None, *, want_wav=True):
         if key in ONLINE:
             started = time.monotonic()
             try:
-                online.account.generate(data, text, direction, receive, stop, check)
+                online.for_model(key).generate(data, text, direction, receive, stop, check)
             except InvalidInput:
                 check()
                 raise

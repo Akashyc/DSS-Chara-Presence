@@ -17,9 +17,9 @@ import psutil
 from ..config import AUTO_RULE, MCP_NAME, MODULE, PERFORMANCE_NOTICE, PORT, PROJECT, SETTINGS, bridge_host
 from ..engines import drama, kitten, moss, music, speech
 from ..engines.speech import SAMPLE
-from . import agent_audio, online, prepare, projects, resources, session, tracks, voices
+from . import agent_audio, moss_cloud, online, prepare, projects, resources, session, tracks, voices
 from .tasks import FILE_WAIT, Job, TaskQueue
-from .catalog import CATALOG, FOLDER, LIBRARY, MODELS, ONLINE
+from .catalog import BREEZE_ONLINE, CATALOG, FOLDER, LIBRARY, MODELS, MOSS_ONLINE, ONLINE
 from .voices import InvalidInput, sample_path
 
 ADDRESS = ("127.0.0.1", PORT)
@@ -37,7 +37,7 @@ FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/studio.css": ("studio.css", "text/css"), "/font.css": ("font.css", "text/css"),
          "/OFL.txt": ("OFL.txt", "text/plain")}
 for script in ("app.js", "studio.js", "music.js", "library.js", "agent.js", "stream.js", "shared.js", "tasks.js",
-               "online.js", "voice-sync.js", "projects.js"):
+               "online.js", "moss-online.js", "voice-sync.js", "projects.js"):
     FILES["/" + script] = (script, "text/javascript")
 
 models_lock = threading.Lock()
@@ -56,26 +56,30 @@ def initialize():
     global active
     print("正在校验本机语音模型…", flush=True)
     prepare.start()
-    refresh = online.account.start()
+    refreshes = (online.account.start(), moss_cloud.account.start())
     agent.upgrade_profiles()
-    if refresh and "--file-task" in sys.argv:
-        refresh.join()
+    if "--file-task" in sys.argv:
+        for refresh in refreshes:
+            if refresh:
+                refresh.join()
     try:
         saved = selection.read_text(encoding="ascii").strip()
     except (OSError, UnicodeError):
         saved = None
-    if ((saved in ONLINE and online.account.settings["enabled"])
+    if ((saved in ONLINE and online.for_model(saved).settings["enabled"])
             or (saved in LOCAL_MODELS and prepare.states[saved]["status"] == "ready")):
         active = saved
 
 
 def snapshot():
-    cloud = online.account.snapshot()
+    breeze = online.account.snapshot()
+    moss = moss_cloud.account.snapshot()
     models = prepare.states.copy()
     for model in ONLINE:
+        cloud = moss if model in MOSS_ONLINE else breeze
         available = cloud["connected"] and model in cloud["models"]
         models[model] = {"status": "ready" if available else "offline"}
-    return {"active": active, "models": models, "online": cloud, "agent": agent.info()}
+    return {"active": active, "models": models, "online": breeze, "moss": moss, "agent": agent.info()}
 
 
 def select(key):
@@ -101,9 +105,9 @@ def scan(key):
 
 def check_model(key):
     if key in ONLINE:
-        cloud = online.account.snapshot()
+        cloud = online.for_model(key).snapshot()
         if not cloud["connected"] or key not in cloud["models"]:
-            raise InvalidInput(cloud["error"] or "请在模型库连接 Breeze 在线，选择账户可用的模型。")
+            raise InvalidInput(cloud["error"] or f"请在模型库连接并确认账户可用的模型「{MODELS[key]}」。")
         return
     if prepare.states.get(key, {}).get("status") in prepare.installing:
         raise InvalidInput(f"{CATALOG[key].name} 正在安装，请稍后重试。")
@@ -426,7 +430,7 @@ class Studio(BaseHTTPRequestHandler):
         if self.path not in ("/api/speech", "/api/music", "/api/select", "/api/download", "/api/rescan",
                              "/api/pause", "/api/cancel", "/api/delete", "/api/voices", "/api/project",
                              "/api/proxy", "/api/probe", "/api/stop", "/api/mcp", "/api/agent",
-                             "/api/page", "/api/leave", "/api/playback", "/api/agent/connection", "/api/online"):
+                             "/api/page", "/api/leave", "/api/playback", "/api/agent/connection", "/api/online", "/api/moss"):
             return self.reply(404, "没有这个接口。")
         if self.headers.get_content_type() != "application/json":
             return self.reply(415, "请求格式有误。")
@@ -496,16 +500,19 @@ class Studio(BaseHTTPRequestHandler):
             except OSError:
                 return self.reply(500, "语音设置保存失败，请检查 data/settings 的写入权限。")
             return self.send_json(snapshot())
-        if self.path == "/api/online":
+        if self.path in ("/api/online", "/api/moss"):
             try:
                 action = data.get("action")
-                if action == "source":
+                is_moss = self.path == "/api/moss"
+                if is_moss:
+                    moss_cloud.account.configure(action)
+                elif action == "source":
                     audio, digest = online.account.source(data.get("voice"))
                     return self.reply(200, audio, "audio/wav", **{"X-DSS-Sample": digest})
-                if action == "clone":
+                elif action == "clone":
                     request = {k: data.get(k) for k in ("model", "voice", "language", "sample", "authorized")}
                     return self.send_json({"id": tasks.submit(Job(request, "clone")).id})
-                if action == "saveClone":
+                elif action == "saveClone":
                     job_id = data.get("id")
                     with tasks.changed:
                         job = tasks.jobs.get(job_id) if valid_id(job_id) else None
@@ -520,7 +527,7 @@ class Studio(BaseHTTPRequestHandler):
                         return self.send_json({"choice": choice, "state": snapshot()})
                 if action == "disable":
                     with models_lock:
-                        if active in ONLINE:
+                        if active in (MOSS_ONLINE if is_moss else BREEZE_ONLINE):
                             select(None)
                 return self.send_json(snapshot())
             except InvalidInput as error:

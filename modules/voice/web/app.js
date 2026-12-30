@@ -28,7 +28,8 @@ document.querySelectorAll("dialog .close").forEach(btn => btn.onclick = () => bt
 
 function applyState(next) {
   const changed = !app.state || app.state.active !== next.active;
-  const voicesChanged = JSON.stringify(next.online.voices) !== JSON.stringify(app.state?.online.voices);
+  const voicesChanged = JSON.stringify(next.online.voices) !== JSON.stringify(app.state?.online.voices) ||
+    JSON.stringify(next.moss?.voices) !== JSON.stringify(app.state?.moss?.voices);
   app.library.onState(next, changed);
   app.studio.restoreOnline(next);
   app.agent.onState(next, changed || voicesChanged);
@@ -123,6 +124,7 @@ async function init() {
     app.agent.configure(data.mcp, data.mcpName, data.autoRule);
     if (!window.AudioContext || !window.TextDecoderStream || !crypto.randomUUID) {
       $("#stream").checked = false;
+      $("#stream").disabled = true;
       $("#liveOption").hidden = true;
     }
     const example = await request("/api/example");

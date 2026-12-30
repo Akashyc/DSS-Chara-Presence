@@ -1,4 +1,4 @@
-import { $, request, sendSettings, voice, voices, notice, fillVoices, voiceName } from "./shared.js";
+import { $, request, sendSettings, voice, voices, notice, fillVoices, voiceName, voiceSlot } from "./shared.js";
 import { canvasSize, clock, draw, songPeaks } from "./stream.js";
 import { quality } from "./projects.js";
 
@@ -10,7 +10,7 @@ export function createStudio(app) {
   const exampleButtons = [...document.querySelectorAll("#examples button")];
   const tracks = new Map();
   let currentTrack = null;
-  const preferred = {voice: "", onlineVoice: ""};
+  const preferred = {voice: "", onlineVoice: "", mossVoice: ""};
   let oldVoice;
   script.value = examples[0];
 
@@ -41,11 +41,13 @@ export function createStudio(app) {
 
   function showTrack(selected) {
     const key = app.state.active;
-    const cloud = !!app.catalog[key]?.online;
-    $("#studioVoiceLabel").textContent = cloud ? "在线音色" : "本地音色";
-    const item = fillVoices(voice, app.state, selected ?? (cloud ? preferred.onlineVoice : preferred.voice), cloud);
-    $("#clone").hidden = cloud;
-    app.music?.updateVoices(voice.options, cloud);
+    const model = app.catalog[key], slot = voiceSlot(model);
+    $("#studioVoiceLabel").textContent = slot === "mossVoice" ? "MOSS 音色" : model?.online ? "在线音色" : "本地音色";
+    const item = fillVoices(voice, app.state, selected ?? preferred[slot], slot);
+    $("#clone").hidden = !!model?.online;
+    $("#liveOption").hidden = $("#stream").disabled || model?.supportsStreaming === false;
+    $("#wholeOnly").hidden = model?.supportsStreaming !== false;
+    app.music?.updateVoices(voice.options, slot);
     if (currentTrack && currentTrack.key === key && currentTrack.voice === item?.id) return;
     if (currentTrack) {
       currentTrack.audio.pause();
@@ -93,7 +95,7 @@ export function createStudio(app) {
     }
   }
   function remember() {
-    if (voice.value) preferred[app.catalog[app.state.active]?.online ? "onlineVoice" : "voice"] = voice.value;
+    if (voice.value) preferred[voiceSlot(app.catalog[app.state.active])] = voice.value;
     persist();
   }
   voice.onchange = () => { remember(); showTrack(); update(); };
@@ -293,7 +295,7 @@ export function createStudio(app) {
       metrics[i].textContent = value === null ? "—" : value.toFixed(2) + (i < 4 ? " s" : "");
     });
     track.lastText = text;
-    track.status = sample ? "本机问候样音" : song ? "歌曲已生成" : "已生成 · 24 kHz";
+    track.status = sample ? "本机问候样音" : song ? "歌曲已生成" : "已生成 · " + rate / 1000 + " kHz";
     if (sameTrack(app.tasks.live?.job, track)) showLive(app.tasks.live, $("#agentProgress").textContent);
     else {
       if (track === currentTrack) notice.textContent = track.status;
@@ -393,7 +395,8 @@ export function createStudio(app) {
     track.error.textContent = "";
     try {
       const {id} = await sendSettings("speech", {model: track.key, voice: track.voice, text,
-        performance: direction.disabled ? undefined : direction.value || undefined, stream: $("#stream").checked});
+        performance: direction.disabled ? undefined : direction.value || undefined,
+        stream: $("#stream").checked && app.catalog[track.key].supportsStreaming !== false});
       (track.captions ||= new Map()).set(id, text);
       if (track === currentTrack) notice.textContent = "已加入任务列表";
     } catch (err) {
@@ -415,6 +418,7 @@ export function createStudio(app) {
       const saved = JSON.parse(localStorage.getItem(preference));
       preferred.voice = saved?.voice || "";
       preferred.onlineVoice = saved?.onlineVoice || "";
+      preferred.mossVoice = saved?.mossVoice || "";
       if (saved && !Object.hasOwn(saved, "onlineVoice")) oldVoice = saved.voice;
       if (!$("#liveOption").hidden && typeof saved?.stream === "boolean") $("#stream").checked = saved.stream;
     } catch { /* Use the default voice and playback mode. */ }

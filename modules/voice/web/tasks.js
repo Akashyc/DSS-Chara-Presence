@@ -1,4 +1,4 @@
-import { $, request, sendSettings, voiceName, voice, agentVoice, fillVoices } from "./shared.js";
+import { $, request, sendSettings, voiceName, voice, agentVoice, fillVoices, voiceSlot, voiceSlotForId } from "./shared.js";
 import { LiveAudio, clock, draw, packetBytes, playbackOutput } from "./stream.js";
 
 const modes = {preview: "音色试听", clone: "在线克隆预览", song: "合成歌曲", speak: "仅播放", both: "播放并返回 WAV", message: "仅返回 WAV"};
@@ -65,7 +65,7 @@ async function createVolume(app) {
       const inAgent = !$("#agentView").hidden;
       const id = active?.id || (inAgent ? agentVoice : voice).value;
       const key = (inAgent && $("#profileModel").value) || app.state.active;
-      fillVoices(picker, app.state, id, id ? id.startsWith("breeze:") : !!app.catalog[key]?.online);
+      fillVoices(picker, app.state, id, id ? voiceSlotForId(id) : voiceSlot(app.catalog[key]));
       selectVoice();
       apply();
     } else if (panel.contains(document.activeElement)) open.focus();
@@ -103,7 +103,7 @@ async function createVolume(app) {
     if (audio && context?.state === "suspended") context.resume().catch(() => audio.pause());
     active = {id, audio, song};
     if (id && !panel.hidden) {
-      fillVoices(picker, app.state, id, id.startsWith("breeze:"));
+      fillVoices(picker, app.state, id, voiceSlotForId(id));
       selectVoice();
     }
     apply(true);

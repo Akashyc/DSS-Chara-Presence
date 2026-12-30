@@ -278,10 +278,17 @@ MOSS_VARIANTS = {
 
 
 # Free VRAM includes headroom over the upstream weight estimates. These are not hard limits.
-ONLINE = {
+BREEZE_ONLINE = {
     "breeze-tts-2": Model("Breeze 在线 · 中英", "中文、英语", "无需下载", [], performance=True),
     "breeze-tts-2-multilingual": Model("Breeze 在线 · 多语种", "按账户可用语言选择", "无需下载", [], performance=True),
 }
+MOSS_ONLINE = {
+    "moss-tts-2.0-flash-preview": Model("MOSS 在线 · 2.0 Flash Preview", "支持流式朗读", "无需下载", []),
+    "moss-tts-2.0-pro-preview": Model("MOSS 在线 · 2.0 Pro Preview", "支持流式朗读", "无需下载", []),
+    "moss-tts-1.5-flash": Model("MOSS 在线 · 1.5 Flash", "支持流式朗读", "无需下载", []),
+    "moss-tts-1.0-pro": Model("MOSS 在线 · 1.0 Pro", "生成完整语音后播放", "无需下载", []),
+}
+ONLINE = BREEZE_ONLINE | MOSS_ONLINE
 CATALOG = {
     **ONLINE,
     "yue2": Model("YuE2 · 3B", "在音乐室用歌词和曲风生成歌曲。首次另下载约 2.94 GB 运行库，建议预留 22 GB 磁盘空间。",

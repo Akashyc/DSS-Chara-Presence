@@ -13,7 +13,7 @@ from ctypes import wintypes
 from email.utils import parsedate_to_datetime
 from urllib.parse import quote, urlencode
 
-from ..server.catalog import ONLINE
+from ..server.catalog import BREEZE_ONLINE
 from ..server.voices import InvalidInput
 
 TARGET = "DSS-Voice-BreezeBlue"
@@ -53,22 +53,24 @@ class _Credential(ctypes.Structure):
                 ("size", wintypes.DWORD), ("blob", ctypes.c_void_p)]
 
 
-def credential():
+def credential(target=TARGET, *, with_version=False):
     credential_ptr = ctypes.POINTER(_Credential)()
     win = ctypes.WinDLL("Advapi32.dll", use_last_error=True)
     win.CredReadW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(type(credential_ptr)))
     win.CredReadW.restype = wintypes.BOOL
     win.CredFree.argtypes = (ctypes.c_void_p,)
     win.CredFree.restype = None
-    if not win.CredReadW(TARGET, 1, 0, ctypes.byref(credential_ptr)):  # CRED_TYPE_GENERIC
-        raise CredentialError(f"请在 Windows 凭据管理器中配置普通凭据 {TARGET}。")
+    if not win.CredReadW(target, 1, 0, ctypes.byref(credential_ptr)):  # CRED_TYPE_GENERIC
+        raise CredentialError(f"请在 Windows 凭据管理器中配置普通凭据 {target}。")
     try:
         record = credential_ptr.contents
         if record.blob and 0 < record.size <= 2560 and record.size % 2 == 0:
             value = ctypes.string_at(record.blob, record.size).decode("utf-16-le", "replace").rstrip("\0")
             if re.fullmatch(r"[!-~]+", value):
+                if with_version:
+                    return value, record.last.dwHighDateTime << 32 | record.last.dwLowDateTime
                 return value
-        raise CredentialError("Breeze 凭据格式无效，请在 Windows 凭据管理器中更新。")
+        raise CredentialError(f"{target} 凭据格式无效，请在 Windows 凭据管理器中更新。")
     finally:
         win.CredFree(credential_ptr)
 
@@ -197,7 +199,7 @@ class Client:
         models = {}
         for model in self.get("models"):
             key = model["model_id"]
-            if key in ONLINE:
+            if key in BREEZE_ONLINE:
                 languages = [lang["language_id"] for lang in model["languages"]]
                 models[key] = [lang for lang in languages if re.fullmatch("[a-z]{2}", lang)]
         return {**account, "models": {k: v for k, v in models.items() if v}, "slots": rights.get("saved_voice_limit"),

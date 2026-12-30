@@ -8,29 +8,36 @@ from dataclasses import dataclass, field
 
 from ..config import save_settings
 from ..engines import speech
-from . import online, voices
-from .catalog import MODELS, ONLINE
+from . import moss_cloud, online, voices
+from .catalog import BREEZE_ONLINE, MODELS, MOSS_ONLINE, ONLINE
 from .tasks import Job, TaskQueue
 
 FREQUENCIES = {"off": (0, 0), "interval": (1, 100), "probability": (0, 100), "content": (1, 3)}
 SCENES = ("chat", "answer", "report")
 CLIENT_TTL = 12
 HOSTS = ("Codex", "DeepSeek Harness")
-DEFAULTS = {"voice": None, "onlineVoice": None, "model": None, "replyMode": "speak",
+DEFAULTS = {"voice": None, "onlineVoice": None, "mossVoice": None, "model": None, "replyMode": "speak",
             "autoReply": {"mode": "content", "value": 2}}
 
 
 def selected_voice(profile, active):
-    return profile.get("onlineVoice") if (profile["model"] or active) in ONLINE else profile["voice"]
+    model = profile["model"] or active
+    if model in MOSS_ONLINE:
+        return profile.get("mossVoice")
+    if model in BREEZE_ONLINE:
+        return profile.get("onlineVoice")
+    return profile["voice"]
 
 
 def validate_profile(profile):
-    if not isinstance(profile, dict) or (profile.keys() | {"onlineVoice"}) != DEFAULTS.keys():
+    if not isinstance(profile, dict) or (profile.keys() | {"onlineVoice", "mossVoice"}) != DEFAULTS.keys():
         raise voices.InvalidInput("请检查宿主语音设置。")
     if profile["voice"] is not None and not voices.valid_name(profile["voice"]):
         raise voices.InvalidInput("请选择有效的本地音色。")
     if profile.get("onlineVoice") is not None and not online.valid_choice(profile["onlineVoice"]):
         raise voices.InvalidInput("请选择有效的在线音色。")
+    if profile.get("mossVoice") is not None and not moss_cloud.valid_choice(profile["mossVoice"]):
+        raise voices.InvalidInput("请选择有效的 MOSS 在线音色。")
     model = profile["model"]
     if model is not None and (not isinstance(model, str) or model not in MODELS):
         raise voices.InvalidInput("请选择有效模型。")
@@ -80,6 +87,7 @@ class AgentAudio:
                 if not host or not host.isprintable():
                     raise ValueError("请检查宿主名称。")
                 validate_profile(profile)
+                profile.setdefault("mossVoice", None)
             self.profiles = profiles
         self.clients = {}
         self.restrictions_path = restrictions_path
@@ -174,10 +182,10 @@ class AgentAudio:
             validate_profile(profile)
             model = profile["model"] or active
             if model in ONLINE:
-                online.account.resolve(model, profile["onlineVoice"])
+                online.for_model(model).resolve(model, selected_voice(profile, active))
             else:
                 voices.reference(profile["voice"])
-            if profile["onlineVoice"] and (model in ONLINE or profile["onlineVoice"] != old.get("onlineVoice")):
+            if profile["onlineVoice"] and (model in BREEZE_ONLINE or profile["onlineVoice"] != old.get("onlineVoice")):
                 online.account.remember(profile["onlineVoice"])
             if self.profiles.get(host) != profile:
                 updated = {**self.profiles, host: profile}
@@ -209,6 +217,7 @@ class AgentAudio:
                 profile = self._profile(self.clients[owner].host) if owner in connected else DEFAULTS
                 result.update(profile, voice=selected_voice(profile, active))
                 result.pop("onlineVoice", None)
+                result.pop("mossVoice", None)
             if owner is None:
                 result.update(hosts=self._hosts(), profiles=self.profiles, jobHost=job.host if job else None)
                 running = {j.owner for j in jobs if j.active}

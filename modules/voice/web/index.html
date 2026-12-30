@@ -173,7 +173,7 @@
           <p id="autoReconnect" role="status" hidden></p>
         </div>
         <p>设置按宿主保存。关闭本页会停播，已接收的任务继续生成。</p>
-        <p id="noVoices" hidden>请到<a href="#studio">语音室</a>克隆本地音色，或在<a href="#library">模型库</a>连接 Breeze 在线。</p>
+        <p id="noVoices" hidden>请到<a href="#studio">语音室</a>克隆本地音色，或在<a href="#library">模型库</a>连接 Breeze 或 MOSS 在线。</p>
         <div class="confirm-actions">
           <span role="status" id="profileStatus"></span>
           <button type="button" id="saveProfile" disabled class="primary">保存设置</button>
@@ -269,6 +269,7 @@
           <a href="#library" id="openLibrary">模型库</a>
         </div>
         <label id="liveOption" title="MOSS-TTS、Breeze 和 Ming 按音频块播放，Kitten 和 Drama 3 按句段播放"><input type="checkbox" id="stream" checked>边生成边播</label>
+        <span id="wholeOnly" hidden>仅支持整段生成</span>
         <div class="tools"><span id="counter">0 / 120</span>
           <button id="clearBtn"><svg aria-hidden="true"><use href="#clear"/></svg>清空</button>
         </div>
@@ -281,7 +282,7 @@
         <span id="notice" role="status"></span>
       </div>
       <div id="tracks"></div>
-      <p id="empty" hidden>请到<a href="#library">模型库</a>选择本地模型或连接 Breeze 在线，即可试听。</p>
+      <p id="empty" hidden>请到<a href="#library">模型库</a>选择本地模型或连接在线语音，即可试听。</p>
     </section>
     <p class="foot">实时率 = 合成耗时 ÷ 音频时长。小于 1 时，合成速度快于播放速度。</p>
   </section>
@@ -344,7 +345,7 @@
     </div>
     <p class="hint">可安装多个模型，切换只影响新任务。下方为单路合成的建议配置，显存按可用余量估算。</p>
     <p id="libraryStatus" role="status"></p>
-    <section id="breezePanel" class="card" aria-labelledby="breezeTitle">
+    <section id="breezePanel" class="card cloud-panel" aria-labelledby="breezeTitle">
       <div class="row">
         <div>
           <h2 id="breezeTitle">Breeze 在线 <span id="cloudStatus" role="status">未启用</span></h2>
@@ -352,7 +353,17 @@
         </div>
         <button id="cloudSettings" class="outline" aria-haspopup="dialog" disabled>连接设置</button>
       </div>
-      <div id="cloudModels" hidden></div>
+      <div id="cloudModels" class="cloud-models" hidden></div>
+    </section>
+    <section id="mossPanel" class="card cloud-panel" aria-labelledby="mossTitle" hidden>
+      <div class="row">
+        <div>
+          <h2 id="mossTitle">MOSS 在线 <span id="mossStatus" role="status">未启用</span></h2>
+          <p id="mossSummary" class="hint"></p>
+        </div>
+        <button id="mossSettings" class="outline" aria-haspopup="dialog" disabled>连接设置</button>
+      </div>
+      <div id="mossModels" class="cloud-models" hidden></div>
     </section>
     <div id="voiceModels"></div>
     <div id="musicModels" hidden></div>
@@ -580,7 +591,7 @@
   <div id="folders"></div>
   <button class="outline" id="manualScan"><svg aria-hidden="true"><use href="#reset"/></svg>重新扫描</button>
 </dialog>
-<dialog class="settings" id="cloudDialog" aria-labelledby="cloudTitle">
+<dialog class="settings cloud-dialog" id="cloudDialog" aria-labelledby="cloudTitle">
   <div class="row">
     <h2 id="cloudTitle">Breeze 在线</h2>
     <button class="close" aria-label="关闭"><svg aria-hidden="true"><use href="#close"/></svg></button>
@@ -604,6 +615,25 @@
     <button class="destructive" id="disableCloud" hidden>停用在线</button>
     <button class="outline" id="testCloud">测试连接</button>
     <button class="primary" id="enableCloud" disabled>启用在线</button>
+  </div>
+</dialog>
+<dialog class="settings cloud-dialog" id="mossDialog" aria-labelledby="mossDialogTitle">
+  <div class="row">
+    <h2 id="mossDialogTitle">MOSS 在线</h2>
+    <button class="close" aria-label="关闭"><svg aria-hidden="true"><use href="#close"/></svg></button>
+  </div>
+  <p>使用当前 Windows 用户的普通凭据。测试连接不会合成语音，也不会切换正在使用的模型。</p>
+  <details id="mossGuide">
+    <summary>如何配置凭据</summary>
+    <p>打开「凭据管理器 → Windows 凭据 → 添加普通凭据」。网络地址填 <code>DSS-Voice-MOSS</code>，用户名填 MOSS，密码栏在 Windows 中填写平台 API 密钥。</p>
+    <p>请勿将密钥发给 Agent。<a href="https://platform.moss.cn/" target="_blank" rel="noreferrer">打开 MOSS 开放平台</a></p>
+  </details>
+  <p class="cloud-note">仅使用平台已有的公开或私有音色，不上传本机录音。合成时会将台词、音色编号和合成参数发送至 MOSS。已提交的请求即使停止播放也可能计费。</p>
+  <p id="mossMessage" role="status"></p>
+  <div class="confirm-actions">
+    <button class="destructive" id="disableMoss" hidden>停用在线</button>
+    <button class="outline" id="testMoss">测试连接</button>
+    <button class="primary" id="enableMoss" disabled>启用在线</button>
   </div>
 </dialog>
 <dialog class="settings" id="syncDialog" aria-labelledby="syncTitle">
@@ -665,15 +695,16 @@
 <dialog id="helpDialog" aria-labelledby="helpTitle">
   <div class="row"><h2 id="helpTitle">使用说明</h2><button class="close" aria-label="关闭"><svg aria-hidden="true"><use href="#close"/></svg></button></div>
   <h3>选择和下载模型</h3>
-  <p>本地模型只列出本机录音。在线模型直接选择 Breeze 个人或官方音色，点「更多在线音色与语言」可翻页和更换朗读语言。需要上传录音时，在本地模型下选好音色，点「同步到 Breeze」，单独确认上传并试听后保存。日常本地合成不上传录音，在线合成按账户积分计费。下载、重播同一条结果不重复合成。</p>
+  <p>本地模型只列出本机录音。Breeze 在线可选个人或官方音色，点「更多在线音色与语言」可翻页和更换朗读语言。需要上传录音时，在本地模型下选好音色，点「同步到 Breeze」，单独确认上传并试听后保存。</p>
+  <p>MOSS 在线单独连接。测试通过后点「启用在线」，再选择模型。在语音室可选平台已有的公开或私有音色，语音室不会向 MOSS 上传本机录音。在线合成按各平台规则计费，下载、重播同一条结果不重复合成。</p>
   <p>在模型库点「一键下载」，多个任务会依次下载。也可用「手动安装」查看下载链接和存放目录。下载完成后点「切换使用」，或从编辑区下方选择已安装的模型。选择会在本机保存。已排队的任务继续使用提交时的模型。</p>
   <h3>生成歌曲</h3>
   <p>在模型库安装 YuE2，进入音乐室填写歌词和曲风。保留「YuE2 原唱」即可独立作曲。选角色演唱还需安装 SoulX-Singer，并在语音室选好语音模型。生成后可下载立体声 WAV，也可载入乐谱修改后再生成。</p>
-  <p>明确请 Agent 唱歌时，avatar_sing 会使用该宿主的音色和语音模型。角色演唱会朗读最多两行歌词作为参考。在线模型会把这段歌词发给 Breeze，可能消耗积分。分轨、演唱和混音在本机完成。仅播放时歌曲排队播放，允许返回文件时可在原会话用任务号取回 WAV。</p>
+  <p>明确请 Agent 唱歌时，avatar_sing 会使用该宿主的音色和语音模型。角色演唱会朗读最多两行歌词作为参考。在线模型会把这段歌词发给所选的 Breeze 或 MOSS 平台，可能产生费用。分轨、演唱和混音在本机完成。仅播放时歌曲排队播放，允许返回文件时可在原会话用任务号取回 WAV。</p>
   <h3>暂停、取消与删除</h3>
   <p>暂停会保留已写入的分段，继续时重新排队。取消会清理该模型的下载临时文件。删除会移除已安装的模型文件。清理前会要求确认，角色录音和共享运行库会保留。</p>
   <h3>选择和克隆音色</h3>
-  <p>在「语音室」选音色，本地和在线分别记住上次的选择。点「克隆音色」，导入本人或获授权的录音，核对逐字稿后保存。模型会根据录音和逐字稿合成新台词，无需训练。每份音色单独保存在项目的 data/voices 文件夹下。</p>
+  <p>语音室分别记住本地、Breeze 在线和 MOSS 在线的音色。本地模型可点「克隆音色」，导入本人或获授权的录音，核对逐字稿后保存。模型会根据录音和逐字稿合成新台词，无需训练。每份本地音色单独保存在项目的 data/voices 文件夹下。</p>
   <h3>生成语音</h3>
   <p>选择示例或输入 1 至 120 字，点「生成语音」。每次试听和作曲都有独立编号，切回原音色可听最近一次结果。</p>
   <p>使用 Breeze 或 Ming 时，可在「表演控制」写一行读法，例如「带一点惊喜，第一句后停一下」。留空自然朗读。这一栏只用于手动试听，不会传给 Agent。</p>
@@ -681,9 +712,10 @@
   <h3>下载慢怎么办</h3>
   <p>在模型库打开「下载代理」，留空测试当前线路，或填入其他 HTTP 代理地址对比。测速包含连接耗时，实际下载还会并行读取多个分段。</p>
   <h3>边生成边播</h3>
-  <p>MOSS-TTS 按 320 毫秒分段，收到第一段就开播。Breeze 和 Ming 收到一小段音频后开播，Kitten 和 Drama 3 按句段播放。合成跟不上时会等下一段。首播是从点击生成到浏览器安排第一段播放的时间，包含载入和缓冲。可暂停、继续或停止。取消勾选后仍可等整段生成再手动播放。</p>
+  <p>本地 MOSS-TTS 按 320 毫秒分段，收到第一段就开播。MOSS 在线 2.0 和 1.5 支持边生成边播，1.0 Pro 整段返回。试听结果显示 WAV 文件的实际采样率。</p>
+  <p>Breeze 和 Ming 收到一小段音频后开播，Kitten 和 Drama 3 按句段播放。合成跟不上时会等下一段。首播是从点击生成到浏览器安排第一段播放的时间，包含载入和缓冲。可暂停、继续或停止。取消勾选后仍可等整段生成再手动播放。</p>
   <h3>让 Agent 开口</h3>
-  <p>在「Agent 连接」复制 MCP 配置。每个宿主都要单独选择音色、语音模型、回复方式和自动语音频率，保存后才能发声。「跟随语音室」使用试听模型，指定模型只影响这个宿主。每个宿主分别保存本地和在线音色，首次切到另一类模型时请选好音色并保存。电脑每次只合成一条语音。</p>
+  <p>在「Agent 连接」复制 MCP 配置。每个宿主都要单独选择音色、语音模型、回复方式和自动语音频率，保存后才能发声。「跟随语音室」使用试听模型，指定模型只影响这个宿主。每个宿主分别保存本地、Breeze 在线和 MOSS 在线音色，首次切到另一类模型时请选好音色并保存。电脑每次只合成一条语音。</p>
   <p>保存后连接即可使用。顶部只切换所选宿主的回复方式。仅播放也会保存 WAV，Agent 只收到回执。选择返回文件后，Agent 可将同一份 WAV 发到会话里。排队较久时，原会话可凭任务号用 avatar_voice_result 取回。旧连接可能只收到本机文件链接，重连 MCP 后可直接接收音频。</p>
   <p>普通对话由 Agent 主动提交一句口语，语音室再按频率决定是否开口。支持共享的 Codex 按会话分别计次和停止，其他客户端按连接处理。明确要求朗读时直接发，要求安静时跳过。</p>
   <p>使用 Breeze 或 Ming 时，Agent 可根据角色和上下文决定语气，优先遵从指定的读法。升级后请在宿主重连 MCP，以加载演唱等新工具。若 Agent 没有主动调用，可从「MCP 连接配置」选择「自动语音规则」，复制给 Agent。</p>
@@ -699,9 +731,9 @@
   <p>点顶部的扬声器调节语音总音量、单个音色和音乐，0% 为静音。音色音量叠加在语音总音量上，切换模型时保留。设置由当前浏览器记住。恢复默认只重置面板中显示的设置。</p>
   <p>自动均衡会平缓调整过轻或过响的语音。关闭均衡仍保留峰值保护。拖动波形可定位。保存、下载或返回给 Agent 的 WAV 均保持原始音量。</p>
   <h3>怎么看耗时</h3>
-  <p>载入是准备模型的时间。合成耗时包含参考音处理，实时率越低，生成同样时长的语音就越快。Breeze 和 Ming 在每段合成后释放模型，MOSS-TTS、Kitten 和 Drama 3 在切换前复用。</p>
+  <p>载入是准备模型的时间。合成耗时包含参考音处理，实时率越低，生成同样时长的语音就越快。本地 Breeze 和 Ming 在每段合成后释放模型，本地 MOSS-TTS、Kitten 和 Drama 3 在切换前复用。</p>
   <h3>怎么看资源占用</h3>
-  <p>「Agent 连接」显示整机 CPU、物理内存、NVIDIA 显卡和显存的使用情况，底部单列试听服务的 CPU 和驻留内存。MOSS-TTS 用 NVIDIA 显卡运行全部模型层，由 CPU 逐段解码音频。Breeze 用 CPU 处理文字，优先用显卡生成声音。Kitten 使用 CPU。</p>
+  <p>「Agent 连接」显示整机 CPU、物理内存、NVIDIA 显卡和显存的使用情况，底部单列试听服务的 CPU 和驻留内存。本地 MOSS-TTS 用 NVIDIA 显卡运行全部模型层，由 CPU 逐段解码音频。本地 Breeze 用 CPU 处理文字，优先用显卡生成声音。Kitten 使用 CPU。</p>
 </dialog>
 </body>
 </html>

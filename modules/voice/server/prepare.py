@@ -22,7 +22,7 @@ from pathlib import Path
 from ..config import CACHE, KITTEN_ENV, MODEL_ROOT, MODELS_DIR, MODULE, PORTABLE, PROJECT, SETTINGS, YUE_ENV
 from .catalog import (ARCHIVE, CATALOG, DECODER, DECODER_REV, DRAMA, DRAMA_ENV, DRAMA_FILES,
                       DRAMA_PARTS, DRAMA_PYTHON, KITTEN_WHEELS, LIBRARY, MOSS_ENV, MOSS_VARIANTS, ONLINE, RELEASE, UV_WHEEL,
-                      SOULX_ENV, YUE_REV, YUE_SOURCE, YUE_TORCH)
+                      MOSS_ONLINE, SOULX_ENV, YUE_REV, YUE_SOURCE, YUE_TORCH)
 
 PROXY_FILE = SETTINGS / "download-proxy.txt"
 DIGEST_CACHE_FILE = CACHE / "sha256-cache.json"
@@ -336,6 +336,8 @@ def catalog_info():
     return {
         key: {"name": model.name, "family": model.family or model.name, "hardware": model.hardware, "advice": model.advice,
               "experimental": model.experimental, "music": model.music, "online": key in ONLINE,
+              "provider": "moss" if key in MOSS_ONLINE else "breeze" if key in ONLINE else "",
+              "supportsStreaming": key != "moss-tts-1.0-pro",
               "supportsPerformance": model.performance,
               "size": sum(f.size for f in model.files),
               "files": [{"folder": str(f.path.parent), "name": f.path.name, "url": f.url, "size": f.size}

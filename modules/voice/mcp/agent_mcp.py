@@ -63,6 +63,7 @@ def connect(connection, action):
         if action not in ("file", "reply", "sing"):
             raise
         from modules.voice.server.agent_audio import AgentAudio, selected_voice
+        from modules.voice.server.catalog import BREEZE_ONLINE
         settings = AgentAudio(SETTINGS / "mcp-connections.json")
         owner = hashlib.sha256(bridge.encode("ascii")).hexdigest()
         host = bridge_host(os.getpid())
@@ -75,8 +76,10 @@ def connect(connection, action):
                 model = (SETTINGS / "active-model.txt").read_text(encoding="ascii").strip()
             except (OSError, UnicodeError):
                 model = None
-        # Only the studio resolves old shared names against its online settings.
-        voice = selected_voice(profile, model) if "onlineVoice" in profile else profile["voice"]
+        voice = selected_voice(profile, model)
+        # Only Breeze had legacy aliases shared with local recordings.
+        if model in BREEZE_ONLINE and "onlineVoice" not in profile:
+            voice = profile["voice"]
         if not model or not voice:
             raise
     worker = subprocess.Popen(

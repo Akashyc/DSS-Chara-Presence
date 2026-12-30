@@ -164,7 +164,8 @@ h2 { font-size: 20px; font-weight: 650 }
 .primary svg { height: 21px; width: 21px; stroke-width: 2 }
 .primary:hover:enabled { background: #ffa17c }
 .compose-actions { gap: 20px }
-#liveOption { font-size: 14px; font-weight: 500; gap: 7px; color: #e4e8ea; cursor: pointer; white-space: nowrap }
+#liveOption, #wholeOnly { font-size: 14px; font-weight: 500; gap: 7px; color: #e4e8ea; white-space: nowrap }
+#liveOption { cursor: pointer }
 #stream { width: 16px; height: 16px; margin: 0; accent-color: #ff986f; cursor: pointer }
 .model-picker, .select-wrap, .model, #libraryTitle, .model-actions, .edition, .transfer {
   display: flex; align-items: center; gap: 12px;
@@ -321,22 +322,23 @@ dialog.settings { width: min(510px,92vw); max-width: none; max-height: 92dvh }
 #libraryTitle { gap: 8px; flex-wrap: wrap }
 #installed { font-weight: 400; margin-left: 6px }
 #libraryStatus:not(:empty) { margin-top: 9px; color: #176b62 }
-#breezePanel { padding: 17px 22px; margin-top: 16px }
-#breezeTitle { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; font-size: 17px }
-#cloudStatus { font-size: 12px; padding: 2px 8px; border-radius: 5px; color: #595f64; background: #f2f3f4 }
-#cloudStatus.ok, #cloudModels [aria-pressed=true] { color: #10685d; background: #ecf8f5; opacity: 1; border-color: #87bab1 }
-#cloudSummary { margin-top: 4px; overflow-wrap: anywhere }
-#cloudSettings, #chooseOnline, #cloudModels a, #agentOnline button { color: #10685d; font-weight: 600 }
-#cloudModels, #onlinePreview { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 14px }
-#cloudModels { border-top: 1px solid var(--line); padding-top: 13px; margin-top: 13px }
-#cloudModels a { margin-left: auto }
-#cloudGuide { margin-bottom: 15px; padding: 12px 14px; background: #f4f7f7; border-radius: 9px; font-size: 14px }
-#cloudGuide summary { cursor: pointer; color: #10685d; font-weight: 600 }
-#cloudGuide p, #pickerMessage:not(:empty), #cloudMessage:not(:empty) { margin-top: 8px }
-#cloudDialog a { color: #10685d; text-underline-offset: 3px }
+.cloud-panel { padding: 17px 22px; margin-top: 16px }
+.cloud-panel h2 { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; font-size: 17px }
+.cloud-panel [role=status] { font-size: 12px; padding: 2px 8px; border-radius: 5px; color: #595f64; background: #f2f3f4 }
+.cloud-panel .ok, .cloud-models [aria-pressed=true] { color: #10685d; background: #ecf8f5; opacity: 1; border-color: #87bab1 }
+.cloud-panel .hint { margin-top: 4px; overflow-wrap: anywhere }
+.cloud-panel .row button, #chooseOnline, .cloud-models a, #agentOnline button { color: #10685d; font-weight: 600 }
+.cloud-models, #onlinePreview { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 14px }
+.cloud-models { border-top: 1px solid var(--line); padding-top: 13px; margin-top: 13px }
+.cloud-models .outline { max-width: 100%; white-space: normal; overflow-wrap: anywhere }
+.cloud-models a { margin-left: auto }
+.cloud-dialog details { margin-bottom: 15px; padding: 12px 14px; background: #f4f7f7; border-radius: 9px; font-size: 14px }
+.cloud-dialog summary { cursor: pointer; color: #10685d; font-weight: 600 }
+.cloud-dialog details p, #pickerMessage:not(:empty), .cloud-dialog [role=status]:not(:empty) { margin-top: 8px }
+.cloud-dialog a { color: #10685d; text-underline-offset: 3px }
 #creditDetails { padding: 12px 16px; background: #eff8f6; border-radius: 9px; margin: 12px 0 }
 #creditDetails .row { font-size: 14px; padding: 4px 0; flex-wrap: wrap }
-#creditDetails strong, #cloudMessage { color: #10685d }
+#creditDetails strong, .cloud-dialog [role=status] { color: #10685d }
 #creditDetails p { margin-top: 6px }
 #pickerForm select, #syncLanguage { width: 100% }
 #voicePager { margin-top: 8px; gap: 6px; color: var(--muted); font-size: 13px }
@@ -345,9 +347,9 @@ dialog.settings { width: min(510px,92vw); max-width: none; max-height: 92dvh }
   border: 1px solid var(--line); border-radius: 6px }
 .settings .cloud-note, #creditDetails p { color: #596269; font-size: 13px }
 .settings .cloud-note { margin-top: 12px }
-#disableCloud { margin-right: auto }
-#cloudDialog .confirm-actions, #pickerForm .confirm-actions { flex-wrap: wrap }
-#cloudMessage.error, #pickerMessage.error, #syncStatus.error { color: #a6331c }
+.cloud-dialog .destructive { margin-right: auto }
+.cloud-dialog .confirm-actions, #pickerForm .confirm-actions { flex-wrap: wrap }
+.cloud-dialog [role=status].error, #pickerMessage.error, #syncStatus.error { color: #a6331c }
 #onlinePreview {
   color: #14645b; background: #e7f4f0; border-radius: 10px; padding: 9px 15px;
   margin: 0 0 12px; justify-content: space-between; font-size: 13px; overflow-wrap: anywhere;
@@ -355,6 +357,7 @@ dialog.settings { width: min(510px,92vw); max-width: none; max-height: 92dvh }
 #voiceSource { font-weight: 600 }
 #voiceCost:not(:empty) { display: block; margin-top: 2px }
 .voice-actions { display: flex; gap: 8px; flex-wrap: wrap }
+.voice-actions:not(:has(button:not([hidden]))) { display: none }
 .voice-actions button { color: #10685d; font-weight: 600; font-size: 14px }
 #syncOnline, #syncOnline:hover:enabled { background: #126f63; color: white; border-color: transparent }
 #syncOnline:hover:enabled { background: #0b5e54 }
@@ -508,8 +511,8 @@ progress::-webkit-progress-value { background: #228477; border-radius: 4px }
   #reference { font-size: 12px }
   #clone { margin-left: auto }
   #voice { min-width: 0; width: 100%; max-width: 100% }
-  #breezePanel { padding: 14px }
-  #cloudModels a { width: 100% }
+  .cloud-panel { padding: 14px }
+  .cloud-models a { width: 100% }
   #onlinePreview { gap: 10px; padding: 12px }
   .voice-actions { width: 100% }
   .voice-actions button { flex: 1; padding: 0 8px }
@@ -533,7 +536,7 @@ progress::-webkit-progress-value { background: #228477; border-radius: 4px }
   .compose-actions { display: grid; grid-template-columns: 1fr auto; gap: 10px }
   .model-picker { gap: 12px; width: auto }
   .compose-actions .tools { margin-left: 0 }
-  #liveOption { margin-left: auto }
+  #liveOption, #wholeOnly { margin-left: auto }
   .compose-actions .primary { margin-left: auto }
   #notice { font-size: 12px; max-width: 60% }
   #output h2, #monitorTitle { font-size: 17px }
@@ -580,10 +583,10 @@ progress::-webkit-progress-value { background: #228477; border-radius: 4px }
   #autoReply { column-gap: 8px }
   #autoReply input { width: 58px; padding: 0 4px }
   #replyModes label { padding: 10px 8px }
-  #liveOption { gap: 5px; font-size: 12px }
+  #liveOption, #wholeOnly { gap: 5px; font-size: 12px }
   .compose-actions { display: flex; flex-wrap: wrap }
   .model-picker { justify-content: space-between; width: 100% }
-  #liveOption { margin: 0 }
+  #liveOption, #wholeOnly { margin: 0 }
   .compose-actions .tools { margin-left: auto }
   .compose-actions .primary { margin: 0; padding: 0 12px }
   #clearBtn svg { display: none }
