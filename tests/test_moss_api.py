@@ -37,6 +37,7 @@ class MossApiTests(unittest.TestCase):
         response = http.client.HTTPResponse(self.conn.sock)
         response.begin()
         self.conn.getresponse.return_value = response
+        return response
 
     def generate(self, model=FLASH, deliver=None):
         self.client.generate(model, "voice_1", "今天晴。", deliver or self.receive, self.before)
@@ -143,8 +144,30 @@ class MossApiTests(unittest.TestCase):
         self.conn.sock.shutdown.assert_called_once_with(socket.SHUT_RDWR)
         self.conn.close.assert_called_once()
 
+    @patch.object(moss_online.time, "sleep")
+    def test_gateway_retry_is_bounded_and_repeats_only_the_same_list_page(self, sleep):
+        self.conn.getresponse.side_effect = [
+            self.reply({}, status=502), self.reply({"data": [{"id": FLASH}]}),
+            self.reply({}, status=503), self.reply({}, status=504),
+        ]
+        self.assertEqual(self.client.models(), {FLASH})
+        with self.assertRaisesRegex(InvalidInput, "音色列表.*504"):
+            self.client.voice_page("private", "next")
+        self.assertEqual([c.args[:2] for c in self.conn.request.call_args_list],
+                         [("GET", "/v1/models")] * 2 + [("GET", "/v1/audio/voices/private?limit=150&after=next")] * 2)
+        self.assertEqual(sleep.call_count, 2)
+
+    def test_list_does_not_retry_auth_rate_limits_or_explicit_retry_after(self):
+        for status in (401, 403, 429, 503):
+            self.conn.request.reset_mock()
+            headers = {"Retry-After": "30"} if status == 503 else {}
+            self.reply({}, status=status, **headers)
+            with self.subTest(status=status), self.assertRaises(InvalidInput):
+                self.client.models()
+            self.conn.request.assert_called_once()
+
     def test_errors_do_not_echo_data_or_retry(self):
-        for status in (302, 400, 401, 402, 403, 404, 429, 500):
+        for status in (302, 400, 401, 402, 403, 404, 429, 500, 502, 503, 504):
             self.reply({"error": "private response"}, status=status)
             self.conn.request.reset_mock()
             kind = breeze_blue.CredentialError if status in (401, 403) else InvalidInput

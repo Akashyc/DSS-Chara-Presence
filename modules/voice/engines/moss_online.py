@@ -3,6 +3,7 @@ import http.client
 import io
 import json
 import socket
+import time
 import wave
 from contextlib import contextmanager
 from urllib.parse import urlencode
@@ -16,6 +17,10 @@ INVALID_REPLY = "MOSS 在线返回的数据不完整，请重新测试连接。"
 INVALID_AUDIO = "MOSS 返回的语音格式不支持或音频不完整，未保存文件。"
 MAX_AUDIO = 32 * 1024 * 1024
 MAX_JSON = 4 * 1024 * 1024
+
+
+class _ListUnavailable(InvalidInput):
+    """A temporary gateway error on a read-only MOSS request."""
 
 
 def _read(response, limit, error):
@@ -132,6 +137,12 @@ class Client:
                     raise breeze_blue.AccountError("MOSS 在线请求过于频繁，请稍后再试。")
                 if response.status in (400, 404, 422):
                     raise InvalidInput("MOSS 未接受请求，请刷新模型和音色后重试。")
+                if body is None and response.status in (502, 503, 504):
+                    resource = "模型列表" if path == "models" else "音色列表"
+                    message = f"MOSS {resource}暂时无法读取（HTTP {response.status}），请稍后再试。"
+                    if response.headers.get("Retry-After"):
+                        raise InvalidInput(message)
+                    raise _ListUnavailable(message)
                 if response.status != 200:
                     raise InvalidInput(f"MOSS 服务异常（HTTP {response.status}），未自动重试。")
                 yield response
@@ -145,8 +156,15 @@ class Client:
             conn.close()
 
     def _list(self, path):
-        with self._request(path) as response:
-            raw = _read(response, MAX_JSON, INVALID_REPLY)
+        for attempt in range(2):
+            try:
+                with self._request(path) as response:
+                    raw = _read(response, MAX_JSON, INVALID_REPLY)
+                break
+            except _ListUnavailable:
+                if attempt:
+                    raise
+                time.sleep(0.5)
         try:
             page = json.loads(raw)
         except (ValueError, RecursionError):
