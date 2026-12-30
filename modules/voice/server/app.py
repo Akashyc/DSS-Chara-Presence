@@ -435,7 +435,7 @@ class Studio(BaseHTTPRequestHandler):
         if self.headers.get_content_type() != "application/json":
             return self.reply(415, "请求格式有误。")
         size = self.headers.get("Content-Length", "")
-        limit = {"/api/voices": voices.MAX_ENCODED + 8192, "/api/music": 128 * 1024,
+        limit = {"/api/voices": voices.MAX_ENCODED + 8192, "/api/music": 128 * 1024, "/api/moss": 8192,
                  "/api/mcp": 32 * 1024, "/api/project": 256 * 1024}.get(self.path, 4096)
         if not size.isascii() or not size.isdecimal() or len(size) > 8 or int(size) > limit:
             return self.reply(413, "请求过大，请检查录音大小或文本长度。")
@@ -505,6 +505,12 @@ class Studio(BaseHTTPRequestHandler):
                 action = data.get("action")
                 is_moss = self.path == "/api/moss"
                 if is_moss:
+                    if action == "page":
+                        return self.send_json(moss_cloud.account.voice_page(
+                            data.get("source"), data.get("after"), data.get("keyword", "")))
+                    if action == "choose":
+                        choice = moss_cloud.account.choose(data.get("model"), data.get("voice"))
+                        return self.send_json({"choice": choice, "state": snapshot()})
                     moss_cloud.account.configure(action)
                 elif action == "source":
                     audio, digest = online.account.source(data.get("voice"))

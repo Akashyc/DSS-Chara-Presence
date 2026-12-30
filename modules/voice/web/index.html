@@ -675,17 +675,27 @@
   <p id="pickerHint"></p>
   <form id="pickerForm">
     <label for="voiceCatalog">音色来源</label>
-    <select id="voiceCatalog"><option value="personal">我的 Breeze 音色</option><option value="default">官方音色</option></select>
+    <select id="voiceCatalog"></select>
+    <div id="mossSearch" hidden>
+      <label for="voiceKeyword">搜索音色<span>搜索词会发送至 MOSS</span></label>
+      <div class="row">
+        <input id="voiceKeyword" type="text" maxlength="200" autocomplete="off" placeholder="输入音色名称或编号">
+        <button type="button" id="findVoice" class="outline">搜索</button>
+      </div>
+    </div>
     <label for="officialVoice">在线音色<span id="voiceCount"></span></label>
     <select id="officialVoice" required></select>
     <div id="voicePager" class="row" hidden>
       <button type="button" id="voicePrev" class="outline">上一页</button>
-      <span>第 <input id="voicePage" type="number" min="1" aria-label="音色页码"> / <span id="voicePages"></span> 页</span>
+      <span id="breezePage">第 <input id="voicePage" type="number" min="1" aria-label="音色页码"> / <span id="voicePages"></span> 页</span>
+      <span id="mossPage" hidden></span>
       <button type="button" id="voiceNext" class="outline">下一页</button>
     </div>
-    <label for="cloudLanguage">朗读语言</label>
-    <select id="cloudLanguage" required></select>
-    <p class="cloud-note">音色来自当前 Breeze 账户。选择音色不会上传录音或生成语音。</p>
+    <div id="pickerLanguage">
+      <label for="cloudLanguage">朗读语言</label>
+      <select id="cloudLanguage" required></select>
+    </div>
+    <p class="cloud-note">选择音色不会上传录音或生成语音。</p>
     <p id="pickerMessage" role="status"></p>
     <div class="confirm-actions">
       <button class="primary" id="selectVoice">使用这个音色</button>
@@ -696,7 +706,7 @@
   <div class="row"><h2 id="helpTitle">使用说明</h2><button class="close" aria-label="关闭"><svg aria-hidden="true"><use href="#close"/></svg></button></div>
   <h3>选择和下载模型</h3>
   <p>本地模型只列出本机录音。Breeze 在线可选个人或官方音色，点「更多在线音色与语言」可翻页和更换朗读语言。需要上传录音时，在本地模型下选好音色，点「同步到 Breeze」，单独确认上传并试听后保存。</p>
-  <p>MOSS 在线单独连接。测试通过后点「启用在线」，再选择模型。在语音室可选平台已有的公开或私有音色，语音室不会向 MOSS 上传本机录音。在线合成按各平台规则计费，下载、重播同一条结果不重复合成。</p>
+  <p>MOSS 在线单独连接。测试通过后点「启用在线」，再选择模型。下拉框显示首批音色和已选音色，点「更多 MOSS 音色」可翻页或按名称、编号查找公开和私有音色。语音室不会向 MOSS 上传本机录音。在线合成按各平台规则计费，下载、重播同一条结果不重复合成。</p>
   <p>在模型库点「一键下载」，多个任务会依次下载。也可用「手动安装」查看下载链接和存放目录。下载完成后点「切换使用」，或从编辑区下方选择已安装的模型。选择会在本机保存。已排队的任务继续使用提交时的模型。</p>
   <h3>生成歌曲</h3>
   <p>在模型库安装 YuE2，进入音乐室填写歌词和曲风。保留「YuE2 原唱」即可独立作曲。选角色演唱还需安装 SoulX-Singer，并在语音室选好语音模型。生成后可下载立体声 WAV，也可载入乐谱修改后再生成。</p>

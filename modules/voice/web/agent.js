@@ -166,9 +166,11 @@ export function createAgent(app) {
       (app.state.models[active]?.status === "ready" ? "" : app.catalog[active].online ? "（未连接）" : "（未安装）") : "选择模型";
     $("#noVoices").hidden = cloud || !!voices.size;
     $("#agentOnline").hidden = !cloud;
-    chooseOnline.hidden = moss;
+    chooseOnline.textContent = moss ? "更多 MOSS 音色" : "更多在线音色与语言";
     if (moss) {
-      $("#agentOnline span").textContent = "朗读会将台词发给 MOSS，点歌会发送最多两行歌词作参考。按平台规则计费。";
+      const online = app.state.moss;
+      chooseOnline.disabled = !app.connected || !online?.connected || online.busy || !online.models.includes(choice);
+      $("#agentOnline span").textContent = "朗读会将台词发给 MOSS，点歌会发送最多两行歌词作参考。按平台规则计费。" + (online?.warning || "");
     } else if (cloud) {
       app.cloud.ensureCatalog();
       const online = app.state.online;

@@ -17,10 +17,15 @@ INVALID_REPLY = "MOSS 在线返回的数据不完整，请重新测试连接。"
 INVALID_AUDIO = "MOSS 返回的语音格式不支持或音频不完整，未保存文件。"
 MAX_AUDIO = 32 * 1024 * 1024
 MAX_JSON = 4 * 1024 * 1024
+VOICE_PAGE_SIZE = 50
 
 
-class _ListUnavailable(InvalidInput):
-    """A temporary gateway error on a read-only MOSS request."""
+class ListUnavailable(InvalidInput):
+    """Temporary failure of one read-only MOSS endpoint."""
+
+    def __init__(self, message, *, retry=False):
+        super().__init__(message)
+        self.retry = retry
 
 
 def _read(response, limit, error):
@@ -138,11 +143,10 @@ class Client:
                 if response.status in (400, 404, 422):
                     raise InvalidInput("MOSS 未接受请求，请刷新模型和音色后重试。")
                 if body is None and response.status in (502, 503, 504):
-                    resource = "模型列表" if path == "models" else "音色列表"
+                    resource = "模型列表" if path == "models" else (
+                        "私有音色列表" if path.startswith("audio/voices/private?") else "公开音色列表")
                     message = f"MOSS {resource}暂时无法读取（HTTP {response.status}），请稍后再试。"
-                    if response.headers.get("Retry-After"):
-                        raise InvalidInput(message)
-                    raise _ListUnavailable(message)
+                    raise ListUnavailable(message, retry=not response.headers.get("Retry-After"))
                 if response.status != 200:
                     raise InvalidInput(f"MOSS 服务异常（HTTP {response.status}），未自动重试。")
                 yield response
@@ -150,7 +154,9 @@ class Client:
         except (OSError, http.client.HTTPException):
             self._check()
             message = "MOSS 在线连接中断或超时，未自动重试。"
-            raise InvalidInput(message + ("已提交的生成可能计费。" if payload else "")) from None
+            if body is None:
+                raise ListUnavailable(message) from None
+            raise InvalidInput(message + "已提交的生成可能计费。") from None
         finally:
             self._socket = None
             conn.close()
@@ -161,8 +167,8 @@ class Client:
                 with self._request(path) as response:
                     raw = _read(response, MAX_JSON, INVALID_REPLY)
                 break
-            except _ListUnavailable:
-                if attempt:
+            except ListUnavailable as error:
+                if attempt or not error.retry:
                     raise
                 time.sleep(0.5)
         try:
@@ -179,15 +185,21 @@ class Client:
     def models(self):
         return {row["id"] for row in self._list("models")["data"] if row["id"] in MOSS_ONLINE}
 
-    def voice_page(self, source="public", after=None):
+    def voice_page(self, source="public", after=None, keyword=""):
         if source not in ("public", "private"):
             raise InvalidInput("请选择 MOSS 公开音色或私有音色。")
-        query = {"limit": 150}
+        if not isinstance(keyword, str) or len(keyword) > 200 or (keyword and not keyword.isprintable()):
+            raise InvalidInput("请输入有效的 MOSS 音色名称或编号。")
+        query = {"limit": VOICE_PAGE_SIZE}
         if after is not None:
+            if not isinstance(after, str) or not 0 < len(after) <= 4096 or not after.isprintable():
+                raise InvalidInput("MOSS 音色页码已失效，请重新查询。")
             query["after"] = after
+        if keyword.strip():
+            query["keyword"] = keyword.strip()
         page = self._list(f"audio/voices/{source}?" + urlencode(query))
         cursor = page.get("next_cursor") if page.get("has_more") else None
-        if type(page.get("has_more")) is not bool or len(page["data"]) > 150:
+        if type(page.get("has_more")) is not bool or len(page["data"]) > VOICE_PAGE_SIZE:
             raise InvalidInput(INVALID_REPLY)
         if page["has_more"] and (not isinstance(cursor, str) or not 0 < len(cursor) <= 4096 or cursor == after):
             raise InvalidInput(INVALID_REPLY)

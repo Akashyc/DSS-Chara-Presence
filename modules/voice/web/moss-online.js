@@ -5,7 +5,7 @@ export function mossIssue(state, model, id) {
   if (c?.busy) return "正在连接 MOSS…";
   if (!c?.connected) return c?.error || "请到模型库连接 MOSS 在线。";
   if (state.models[model]?.status !== "ready") return "这款 MOSS 模型暂不可用，请更换模型或在模型库刷新连接。";
-  if (!Object.keys(c.voices).length) return "暂无可用的 MOSS 音色，请在模型库刷新音色。";
+  if (!Object.keys(c.voices).length) return c.warning || "暂无可用的 MOSS 音色，请在模型库刷新音色。";
   return c.voices[id] ? "" : "请选择 MOSS 音色。";
 }
 
@@ -23,7 +23,8 @@ export function createMossOnline(app, showModels) {
       c.enabled ? "连接不可用" : c.tested ? "已测试 · 未启用" : "未启用";
     status.classList.toggle("ok", c.connected);
     $("#mossSummary").textContent = c.error || (c.connected ?
-      c.models.length + " 款模型 · " + Object.keys(c.voices).length + " 个音色 · 按 MOSS 平台规则计费。" :
+      c.models.length + " 款模型 · 已加载 " + Object.keys(c.voices).length + " 个音色 · 按 MOSS 平台规则计费。" +
+      (c.hasMore ? "可在「更多 MOSS 音色」中查找其余音色。" : "") + (c.warning || "") :
       "直接使用 MOSS 平台的公开或私有音色，无需下载模型或上传录音。");
     $("#mossSettings").disabled = !app.connected || app.managing;
     showModels(c.connected, waiting);
@@ -47,7 +48,7 @@ export function createMossOnline(app, showModels) {
       app.applyState(next);
       if (next.moss.error) throw new Error(next.moss.error);
       if (action === "test" || action === "refresh") {
-        message.textContent = next.moss.connected ? "已刷新，共有 " + Object.keys(next.moss.voices).length + " 个音色。" :
+        message.textContent = next.moss.connected ? "已加载 " + Object.keys(next.moss.voices).length + " 个音色。" + (next.moss.warning || "") :
           "连接正常，未生成语音。点「启用在线」后可选择模型。";
       } else {
         settings.close();
@@ -68,7 +69,7 @@ export function createMossOnline(app, showModels) {
     const c = app.state.moss;
     $("#mossGuide").open = !c.tested && !c.enabled;
     if (!busy) {
-      message.textContent = c.error || "";
+      message.textContent = c.error || c.warning || "";
       message.classList.toggle("error", !!c.error);
     }
     settings.showModal();

@@ -30,15 +30,17 @@ class MossCloudTest(unittest.TestCase):
         self.addCleanup(self.queue.close)
 
     @staticmethod
-    def page(source, after):
-        name = after or source
+    def page(source, after=None, keyword=""):
+        name = keyword.removeprefix("id-") or after or source
         return ({"id-" + name: {"type": source, "name": name, "language": "zh-CN"}},
                 "next" if source == "public" and not after else None)
 
     def enable(self):
         self.account.configure("test")
         self.account.configure("enable")
-        self.choice = next(k for k, item in self.account.snapshot()["voices"].items() if item["name"] == "next")
+        first = self.account.voice_page("public")
+        page = self.account.voice_page("public", first["next"])
+        self.choice = self.account.choose(FLASH, next(iter(page["voices"])))
         self.data = {"model": FLASH, "voice": self.choice, "text": "这是一句试听。", "stream": True}
 
     def test_opt_in_and_restart(self):
@@ -54,7 +56,9 @@ class MossCloudTest(unittest.TestCase):
         self.account.configure("enable")
         snapshot = self.account.snapshot()
         self.assertEqual(snapshot["models"], [FLASH, PRO])
-        self.assertEqual(len(snapshot["voices"]), 3)
+        self.assertEqual(len(snapshot["voices"]), 2)
+        self.assertTrue(snapshot["hasMore"])
+        self.assertEqual(self.api.voice_page.call_count, 2)
         self.assertNotIn("id-next", json.dumps(snapshot))
         self.assertEqual(json.loads(self.account.path.read_text()), {"enabled": True, "version": 7})
         choice = next(iter(snapshot["voices"]))
@@ -73,6 +77,71 @@ class MossCloudTest(unittest.TestCase):
         with self.assertRaises(InvalidInput):
             changed.resolve(FLASH, choice)
         self.api.generate.assert_not_called()
+
+    def test_picked_voice_restored_by_exact_id_without_crawling(self):
+        self.enable()
+        self.api.voice_page.reset_mock()
+        restored = moss_cloud.Account(self.account.path)
+        restored.start().join(2)
+        self.assertEqual(restored.resolve(FLASH, self.choice), (7, "id-next"))
+        self.assertEqual(self.api.voice_page.call_count, 3)
+        self.api.voice_page.assert_called_with("public", keyword="id-next")
+        self.api.voice_page.side_effect = lambda source, after=None, keyword="": self.page(source)
+        restored.configure("refresh")
+        with self.assertRaises(InvalidInput):
+            restored.resolve(FLASH, self.choice)
+        self.api.generate.assert_not_called()
+
+    def test_one_bad_gateway_keeps_verified_voices_but_auth_failure_blocks_access(self):
+        failure = moss_online.ListUnavailable("公开音色列表 HTTP 502")
+        self.api.voice_page.side_effect = [self.page("private"), failure]
+        self.account.configure("test")
+        self.account.configure("enable")
+        state = self.account.snapshot()
+        self.assertTrue(state["connected"])
+        self.assertIn("502", state["warning"])
+        self.assertFalse(state["error"])
+        self.assertEqual(len(state["voices"]), 1)
+        choice = next(iter(state["voices"]))
+        self.assertEqual(self.account.resolve(FLASH, choice), (7, "id-private"))
+        self.api.voice_page.side_effect = [self.page("private"), breeze_blue.CredentialError("无权限")]
+        with self.assertRaises(breeze_blue.CredentialError):
+            self.account.configure("refresh")
+        self.assertFalse(self.account.connected)
+        self.assertEqual(self.account.snapshot()["voices"], {})
+
+    def test_no_usable_voice_on_gateway_failure_and_stale_pages_are_not_accepted(self):
+        self.account.configure("test")
+        self.api.voice_page.side_effect = [({}, None), moss_online.ListUnavailable("HTTP 502")]
+        with self.assertRaisesRegex(InvalidInput, "502"):
+            self.account.configure("enable")
+        self.assertFalse(self.account.connected)
+        self.api.voice_page.side_effect = self.page
+        self.enable()
+        self.account.configure("refresh")
+        with self.assertRaises(InvalidInput):
+            self.account.choose(FLASH, self.choice)
+        self.key.return_value = ("another-fixture", 8)
+        self.api.voice_page.reset_mock()
+        with self.assertRaises(breeze_blue.CredentialError):
+            self.account.voice_page("private")
+        self.api.voice_page.assert_not_called()
+        self.assertFalse(self.account.connected)
+
+    def test_late_page_cannot_replace_a_newer_selection(self):
+        self.enable()
+        latest = {}
+
+        def load(source, after, keyword):
+            if source == "public":
+                latest.update(self.account.voice_page("private"))
+            return self.page(source, after, keyword)
+
+        self.api.voice_page.side_effect = load
+        with self.assertRaises(InvalidInput):
+            self.account.voice_page("public")
+        choice = self.account.choose(FLASH, next(iter(latest["voices"])))
+        self.assertEqual(self.account.resolve(FLASH, choice), (7, "id-private"))
 
     def test_no_cross_provider_fallback_or_recording_upload(self):
         self.enable()

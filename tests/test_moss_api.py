@@ -53,15 +53,25 @@ class MossApiTests(unittest.TestCase):
         self.reply({"data": [row], "has_more": True, "next_cursor": "demo+/page=2"})
         voices, cursor = self.client.voice_page()
         self.assertEqual(voices, {"voice_1": {"name": "测试", "language": "zh-CN", "type": "public"}})
-        self.assertEqual(self.conn.request.call_args.args[1], "/v1/audio/voices/public?limit=150")
+        self.assertEqual(self.conn.request.call_args.args[1], "/v1/audio/voices/public?limit=50")
         self.reply({"data": [], "has_more": False, "next_cursor": "unused"})
         self.assertEqual(self.client.voice_page("public", cursor), ({}, None))
         self.assertEqual(self.conn.request.call_args.args[1],
-                         "/v1/audio/voices/public?limit=150&after=demo%2B%2Fpage%3D2")
+                         "/v1/audio/voices/public?limit=50&after=demo%2B%2Fpage%3D2")
         self.reply({"data": [{"id": "mine", "name": "我的", "status": "ACTIVE"}], "has_more": False})
         self.assertEqual(self.client.voice_page("private"),
                          ({"mine": {"name": "我的", "language": "", "type": "private"}}, None))
-        self.assertEqual(self.conn.request.call_args.args[1], "/v1/audio/voices/private?limit=150")
+        self.assertEqual(self.conn.request.call_args.args[1], "/v1/audio/voices/private?limit=50")
+
+    def test_filtered_cursor_is_encoded_once_and_invalid_parameters_stay_local(self):
+        self.reply({"data": [], "has_more": False})
+        self.client.voice_page("public", "a+b", " 风 & ")
+        self.assertEqual(self.conn.request.call_args.args[1],
+                         "/v1/audio/voices/public?limit=50&after=a%2Bb&keyword=%E9%A3%8E+%26")
+        for args in (("other",), ("public", 1), ("private", "x" * 4097), ("public", None, "\x00")):
+            with self.assertRaises(InvalidInput):
+                self.client.voice_page(*args)
+        self.conn.request.assert_called_once()
 
     def test_incomplete_and_looping_pages_rejected(self):
         for page in ({"data": []}, {"data": [], "has_more": True},
@@ -154,7 +164,7 @@ class MossApiTests(unittest.TestCase):
         with self.assertRaisesRegex(InvalidInput, "音色列表.*504"):
             self.client.voice_page("private", "next")
         self.assertEqual([c.args[:2] for c in self.conn.request.call_args_list],
-                         [("GET", "/v1/models")] * 2 + [("GET", "/v1/audio/voices/private?limit=150&after=next")] * 2)
+                         [("GET", "/v1/models")] * 2 + [("GET", "/v1/audio/voices/private?limit=50&after=next")] * 2)
         self.assertEqual(sleep.call_count, 2)
 
     def test_list_does_not_retry_auth_rate_limits_or_explicit_retry_after(self):

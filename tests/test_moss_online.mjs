@@ -5,6 +5,7 @@ import { LiveAudio } from "../modules/voice/web/stream.js";
 globalThis.document = {querySelector: () => null};
 const { fillVoices, voiceName, voiceSlot, voiceSlotForId } = await import("../modules/voice/web/shared.js");
 const { createMossOnline, mossIssue } = await import("../modules/voice/web/moss-online.js");
+const { createOnline } = await import("../modules/voice/web/online.js");
 delete globalThis.document;
 
 const model = "moss-tts-2.0-flash-preview";
@@ -65,7 +66,8 @@ test("MOSS settings send only the requested action and require a separate enable
     requests.push([path, data]);
     const connected = ["enable", "refresh"].includes(data.action);
     return Response.json({moss: {tested: data.action !== "disable", enabled: connected, connected,
-      models: [model], voices: connected ? state.moss.voices : {}}});
+      models: [model], voices: connected ? {[personal]: state.moss.voices[personal]} : {},
+      hasMore: connected, warning: connected ? "公开音色暂时不可用。" : ""}});
   };
   const render = createMossOnline(app, () => {});
   render();
@@ -75,10 +77,88 @@ test("MOSS settings send only the requested action and require a separate enable
   assert.equal(control("#enableMoss").disabled, false);
   await control("#enableMoss").onclick();
   assert.equal(app.state.moss.connected, true);
+  assert.match(control("#mossSummary").textContent, /已加载 1 个音色.*公开音色暂时不可用/);
+  assert.equal(mossIssue({...state, ...app.state}, model, personal), "");
   await control("#testMoss").onclick();
+  assert.match(control("#mossMessage").textContent, /公开音色暂时不可用/);
   await control("#disableMoss").onclick();
   assert.equal(app.state.moss.connected, false);
   assert.deepEqual(requests, ["test", "enable", "refresh", "disable"].map(action => ["/api/moss", {action}]));
+});
+
+test("MOSS pages, search and selection use their own source and cursor, without changing the voice on failure", async t => {
+  const controls = new Map(), requests = [], original = globalThis.fetch;
+  const control = id => {
+    if (!controls.has(id)) controls.set(id, {
+      value: "", elements: [], classList: {add() {}, remove() {}}, append() {},
+      replaceChildren(...items) { this.value = items[0]?.value || ""; this.selectedOptions = items; },
+      add(item) { this.selectedOptions.push(item); this.value ||= item.value; },
+      showModal() { this.open = true; }, close() { this.open = false; this.onclose(); },
+    });
+    return controls.get(id);
+  };
+  globalThis.document = {querySelector: control, createElement: () => ({})};
+  globalThis.Option = class { constructor(text, value) { Object.assign(this, {text, value, dataset: {}}); } };
+  t.after(() => { delete globalThis.document; delete globalThis.Option; globalThis.fetch = original; });
+  const later = "moss:" + "d".repeat(24);
+  const app = {
+    catalog: {[model]: {online: true, provider: "moss"}}, revision: 0, studio: {update() {}},
+    state: {...state, active: model, moss: {...state.moss, models: [model]}},
+    applyState(next) { this.state = next; },
+  };
+  const target = {value: personal, focus() {}, dispatchEvent(event) { this.event = event.type; }};
+  let fail = false;
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url, "/api/moss");
+    const data = JSON.parse(options.body);
+    requests.push(data);
+    if (fail) return new Response("暂时无法读取。", {status: 400});
+    if (data.action === "choose") {
+      return Response.json({choice: later, state: {...app.state, moss: {...app.state.moss,
+        voices: {...state.moss.voices, [later]: state.moss.voices[official]}}}});
+    }
+    const key = data.source === "private" ? personal : data.after ? later : official;
+    return Response.json({voices: {[key]: state.moss.voices[official]}, next: data.after ? null : "cursor+/="});
+  };
+  const online = createOnline(app, "x");
+  await online.openPicker(model, target);
+  assert.deepEqual(requests[0], {action: "page", source: "private", keyword: "", after: null});
+  assert.ok(control("#pickerLanguage").hidden && control("#cloudLanguage").disabled);
+  control("#voiceCatalog").value = "public";
+  await control("#voiceCatalog").onchange();
+  control("#voiceKeyword").value = " 晴天 ";
+  control("#voiceKeyword").oninput();
+  assert.equal(control("#selectVoice").disabled, true);
+  await control("#findVoice").onclick();
+  await control("#voiceNext").onclick();
+  assert.deepEqual(requests.at(-1), {action: "page", source: "public", keyword: "晴天", after: "cursor+/="});
+  assert.equal(control("#voiceNext").disabled, true);
+  fail = true;
+  await control("#voicePrev").onclick();
+  assert.equal(requests.at(-1).after, null);
+  assert.equal(control("#officialVoice").value, later);
+  assert.equal(target.value, personal);
+  fail = false;
+  await control("#pickerForm").onsubmit({preventDefault() {}});
+  assert.deepEqual(requests.at(-1), {action: "choose", model, voice: later});
+  assert.equal(target.value, later);
+  assert.equal(target.event, "change");
+  assert.equal(control("#pickerDialog").open, false);
+
+  const other = "breeze-tts-2";
+  app.catalog[other] = {online: true, provider: "breeze"};
+  app.state.online = {connected: true, models: {[other]: ["zh"]}, voices: {}};
+  const calls = [];
+  globalThis.fetch = async url => {
+    calls.push(url);
+    return Response.json({page: 1, pages: 2, total: 25, voices: {demo: {name: "晴", language: "zh"}}});
+  };
+  await online.openPicker(other, target);
+  assert.equal(calls[0], "/api/online/voices?page=1&type=personal");
+  assert.equal(control("#mossSearch").hidden, true);
+  assert.equal(control("#pickerLanguage").hidden, false);
+  assert.equal(control("#cloudLanguage").value, "zh");
+  assert.equal(control("#voiceNext").disabled, false);
 });
 
 test("48 kHz streaming MOSS starts after 320 ms and retains the sample rate on resume", () => {
