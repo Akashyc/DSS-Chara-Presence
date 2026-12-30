@@ -33,8 +33,15 @@ test("MOSS, Breeze and local selections stay separate for identical voice names"
   assert.deepEqual(["local", breeze, personal].map(voiceSlotForId), ["voice", "onlineVoice", "mossVoice"]);
   assert.equal(fillVoices(picker, state, breeze, "mossVoice"), undefined);
   assert.equal(picker.value, "");
+  assert.deepEqual(picker.options.filter(o => o.value).map(o => o.value), [personal]);
   assert.equal(fillVoices(picker, state, official, "mossVoice").id, official);
-  assert.deepEqual(picker.options.map(o => o.text), ["演示 · 私有", "演示 · 普通话 · 公开"]);
+  assert.equal(picker.value, official);
+  assert.deepEqual(picker.options.filter(o => !o.hidden).map(o => o.text), ["演示 · 私有"]);
+  assert.equal(fillVoices(picker, state, personal, "mossVoice").id, personal);
+  assert.deepEqual(picker.options.map(o => o.value), [personal]);
+  const none = {moss: {voices: {[official]: state.moss.voices[official]}}};
+  assert.equal(fillVoices(picker, none, "", "mossVoice"), undefined);
+  assert.deepEqual(picker.options.map(o => o.value), [""]);
   assert.equal(voiceName(state, personal), "演示");
   assert.equal(fillVoices(picker, state, personal, "onlineVoice"), undefined);
   assert.equal(picker.value, "");
@@ -77,7 +84,7 @@ test("MOSS settings send only the requested action and require a separate enable
   assert.equal(control("#enableMoss").disabled, false);
   await control("#enableMoss").onclick();
   assert.equal(app.state.moss.connected, true);
-  assert.match(control("#mossSummary").textContent, /已加载 1 个音色.*公开音色暂时不可用/);
+  assert.match(control("#mossSummary").textContent, /已加载 1 个私有音色.*公开音色暂时不可用/);
   assert.equal(mossIssue({...state, ...app.state}, model, personal), "");
   await control("#testMoss").onclick();
   assert.match(control("#mossMessage").textContent, /公开音色暂时不可用/);
@@ -106,7 +113,8 @@ test("MOSS pages, search and selection use their own source and cursor, without 
     state: {...state, active: model, moss: {...state.moss, models: [model]}},
     applyState(next) { this.state = next; },
   };
-  const target = {value: personal, focus() {}, dispatchEvent(event) { this.event = event.type; }};
+  const target = {value: personal, replaceChildren(...options) { this.options = options; },
+    focus() {}, dispatchEvent(event) { this.event = event.type; }};
   let fail = false;
   globalThis.fetch = async (url, options) => {
     assert.equal(url, "/api/moss");
@@ -142,6 +150,7 @@ test("MOSS pages, search and selection use their own source and cursor, without 
   await control("#pickerForm").onsubmit({preventDefault() {}});
   assert.deepEqual(requests.at(-1), {action: "choose", model, voice: later});
   assert.equal(target.value, later);
+  assert.deepEqual(target.options.filter(o => !o.hidden).map(o => o.value), [personal]);
   assert.equal(target.event, "change");
   assert.equal(control("#pickerDialog").open, false);
 

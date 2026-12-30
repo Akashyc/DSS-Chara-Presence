@@ -166,6 +166,7 @@ export function createAgent(app) {
       (app.state.models[active]?.status === "ready" ? "" : app.catalog[active].online ? "（未连接）" : "（未安装）") : "选择模型";
     $("#noVoices").hidden = cloud || !!voices.size;
     $("#agentOnline").hidden = !cloud;
+    $("#agentBalance").hidden = !moss || !app.state.moss?.connected;
     chooseOnline.textContent = moss ? "更多 MOSS 音色" : "更多在线音色与语言";
     if (moss) {
       const online = app.state.moss;

@@ -56,9 +56,9 @@ class MossCloudTest(unittest.TestCase):
         self.account.configure("enable")
         snapshot = self.account.snapshot()
         self.assertEqual(snapshot["models"], [FLASH, PRO])
-        self.assertEqual(len(snapshot["voices"]), 2)
-        self.assertTrue(snapshot["hasMore"])
-        self.assertEqual(self.api.voice_page.call_count, 2)
+        self.assertEqual(len(snapshot["voices"]), 1)
+        self.assertFalse(snapshot["hasMore"])
+        self.api.voice_page.assert_called_once_with("private", None)
         self.assertNotIn("id-next", json.dumps(snapshot))
         self.assertEqual(json.loads(self.account.path.read_text()), {"enabled": True, "version": 7})
         choice = next(iter(snapshot["voices"]))
@@ -84,7 +84,7 @@ class MossCloudTest(unittest.TestCase):
         restored = moss_cloud.Account(self.account.path)
         restored.start().join(2)
         self.assertEqual(restored.resolve(FLASH, self.choice), (7, "id-next"))
-        self.assertEqual(self.api.voice_page.call_count, 3)
+        self.assertEqual(self.api.voice_page.call_count, 2)
         self.api.voice_page.assert_called_with("public", keyword="id-next")
         self.api.voice_page.side_effect = lambda source, after=None, keyword="": self.page(source)
         restored.configure("refresh")
@@ -92,11 +92,23 @@ class MossCloudTest(unittest.TestCase):
             restored.resolve(FLASH, self.choice)
         self.api.generate.assert_not_called()
 
-    def test_one_bad_gateway_keeps_verified_voices_but_auth_failure_blocks_access(self):
-        failure = moss_online.ListUnavailable("公开音色列表 HTTP 502")
-        self.api.voice_page.side_effect = [self.page("private"), failure]
+    def test_no_private_voices_does_not_auto_load_public_catalog(self):
+        self.api.voice_page.side_effect = [({}, None), self.page("public")]
         self.account.configure("test")
         self.account.configure("enable")
+        self.assertTrue(self.account.connected)
+        self.assertEqual(self.account.snapshot()["voices"], {})
+        self.api.voice_page.assert_called_once_with("private", None)
+        page = self.account.voice_page("public")
+        chosen = self.account.choose(FLASH, next(iter(page["voices"])))
+        self.assertEqual(self.account.resolve(FLASH, chosen), (7, "id-public"))
+        self.api.generate.assert_not_called()
+
+    def test_one_bad_gateway_keeps_verified_voices_but_auth_failure_blocks_access(self):
+        self.enable()
+        failure = moss_online.ListUnavailable("公开音色列表 HTTP 502")
+        self.api.voice_page.side_effect = [self.page("private"), failure]
+        self.account.configure("refresh")
         state = self.account.snapshot()
         self.assertTrue(state["connected"])
         self.assertIn("502", state["warning"])
@@ -112,7 +124,7 @@ class MossCloudTest(unittest.TestCase):
 
     def test_no_usable_voice_on_gateway_failure_and_stale_pages_are_not_accepted(self):
         self.account.configure("test")
-        self.api.voice_page.side_effect = [({}, None), moss_online.ListUnavailable("HTTP 502")]
+        self.api.voice_page.side_effect = [moss_online.ListUnavailable("HTTP 502")]
         with self.assertRaisesRegex(InvalidInput, "502"):
             self.account.configure("enable")
         self.assertFalse(self.account.connected)

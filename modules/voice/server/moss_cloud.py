@@ -9,6 +9,7 @@ from ..config import SETTINGS, save_settings
 from ..engines import breeze_blue, moss_online
 from .catalog import MOSS_ONLINE
 from .voices import InvalidInput
+from .moss_balance import Balance
 
 
 def valid_choice(key):
@@ -21,15 +22,16 @@ def _choices(entries, version):
 
 
 def _voices(api, version, picked):
-    # A public catalog can contain thousands of entries. Only fetch the first page and prior picks.
+    # Only the private catalog populates the dropdown. Verify explicit public picks by ID.
     voices, warnings, more = {}, [], False
     for source in ("private", "public"):
         try:
-            entries, cursor = api.voice_page(source, None)
-            more |= bool(cursor)
-            voices.update(entries)
+            if source == "private":
+                entries, cursor = api.voice_page(source, None)
+                more = bool(cursor)
+                voices.update(entries)
             for voice, kind in picked.items():
-                if kind == source and voice not in entries:
+                if kind == source and voice not in voices:
                     match, _ = api.voice_page(source, keyword=voice)
                     if voice in match:
                         voices[voice] = match[voice]
@@ -50,6 +52,7 @@ class Account:
         self._clear()
 
     def _clear(self, error=""):
+        self.balance = Balance()
         self.version = 0
         self.models = []
         self.voices = {}
@@ -92,6 +95,7 @@ class Account:
             return {"enabled": self.settings["enabled"], "connected": self.connected,
                     "tested": bool(self.version), "busy": self.busy, "error": self.error,
                     "models": self.models, "hasMore": self.more, "warning": self.warning,
+                    **self.balance.snapshot(),
                     "voices": {k: v for k, (_, v) in self.voices.items()} if self.connected else {}}
 
     def _save(self, enabled, version, picked):
@@ -104,6 +108,11 @@ class Account:
 
     def configure(self, action):
         with self.lock:
+            if action == "balance":
+                if not self.connected:
+                    raise InvalidInput("请先连接 MOSS 在线。")
+                self.balance.refresh(interactive=True)
+                return
             if self.busy:
                 raise InvalidInput("正在核对 MOSS 在线账户，请稍后再试。")
             if action == "disable":
@@ -140,6 +149,8 @@ class Account:
                     self._save(True, version, picked)
                 elif action == "test" and self.settings["enabled"] and not enabled:
                     self._save(False, 0, {})
+                if version != self.version:
+                    self.balance = Balance()
                 self.page_request = None
                 self.page, self.more, self.warning = {}, more, warning
                 self.version, self.models, self.voices, self.error = version, models, voices, ""
@@ -220,6 +231,9 @@ class Account:
                 self.running[stop] = api
             try:
                 api.generate(data["model"], voice, text, deliver, before_send)
+                with self.lock:
+                    if self.connected and self.version == version:
+                        self.balance.refresh()
             finally:
                 with self.lock:
                     self.running.pop(stop, None)

@@ -26,12 +26,15 @@ export function voiceName(state, id) {
 export function fillVoices(picker, state, saved, slot = "voice") {
   const moss = slot === "mossVoice", cloud = slot !== "voice";
   const source = moss ? state.moss : state.online;
-  const items = cloud ? new Map(Object.entries(source?.voices || {}).map(([id, item]) =>
-    [id, {...item, id, name: item.name || "暂未核验"}])) : voices;
+  const items = cloud ? new Map(Object.entries(source?.voices || {})
+    .filter(([id, item]) => !moss || item.type === "private" || id === saved)
+    .map(([id, item]) => [id, {...item, id, name: item.name || "暂未核验"}])) : voices;
   picker.replaceChildren(...[...items.values()].map(item => {
     const label = moss ? [item.name, item.language, item.type === "private" ? "私有" : "公开"] :
       cloud ? [item.name, language(item.language), item.type === "default" && "官方"] : [item.name];
     const option = new Option(label.filter(Boolean).join(" · "), item.id);
+    // Show an explicit public selection when collapsed without adding it to the private list.
+    option.hidden = moss && item.type !== "private";
     option.disabled = !!item.unverified;
     return option;
   }));

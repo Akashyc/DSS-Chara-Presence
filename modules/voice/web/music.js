@@ -27,7 +27,7 @@ export function createMusic(app) {
     if (singerSlot !== undefined) singers.set(singerSlot, singer.value);
     singerSlot = slot;
     singer.replaceChildren(new Option("YuE2 原唱", ""),
-      ...[...options].filter(o => o.value).map(o => o.cloneNode(true)));
+      ...[...options].filter(o => o.value && !o.hidden).map(o => o.cloneNode(true)));
     const selected = singers.get(slot);
     singer.value = selected && [...singer.options].some(o => o.value === selected) ? selected : "";
   }

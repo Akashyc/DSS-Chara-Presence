@@ -1,4 +1,4 @@
-import { $, request, sendSettings, voice, voices, language, voiceSlot } from "./shared.js";
+import { $, request, sendSettings, voice, voices, language, voiceSlot, fillVoices } from "./shared.js";
 import { createVoiceSync } from "./voice-sync.js";
 import { createMossOnline, mossIssue } from "./moss-online.js";
 
@@ -187,6 +187,7 @@ export function createOnline(app, doubleUnits) {
     $("#problem").textContent = warning;
     const choose = $("#chooseOnline"), upload = $("#syncOnline");
     choose.hidden = !cloud;
+    $("#studioBalance").hidden = !moss || !c?.connected;
     choose.textContent = moss ? "更多 MOSS 音色" : "更多在线音色与语言";
     upload.hidden = !local;
     $("#onlinePreview").hidden = !c?.connected || (!cloud && !local);
@@ -372,7 +373,8 @@ export function createOnline(app, doubleUnits) {
       app.applyState(state);
       const active = target === voice ? state.active : $("#profileModel").value || state.active;
       if (active !== pickerModel || !state[provider].voices[choice]) throw new Error("语音模型或账户已更改，请重新选择。");
-      target.value = choice;
+      if (mossPicker) fillVoices(target, state, choice, "mossVoice");
+      else target.value = choice;
       target.dispatchEvent(new Event("change"));
       picker.close();
       target.focus();

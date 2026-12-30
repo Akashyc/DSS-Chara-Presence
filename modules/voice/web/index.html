@@ -146,7 +146,8 @@
           <label><span id="agentVoiceLabel">音色</span><select id="agentVoice" disabled></select></label>
         </div>
         <p id="profileIssue" role="alert" hidden></p>
-        <p id="agentOnline" hidden><span></span> <button type="button" aria-haspopup="dialog">更多在线音色与语言</button></p>
+        <p id="agentOnline" hidden><span></span> <button type="button" aria-haspopup="dialog">更多在线音色与语言</button>
+          <button type="button" id="agentBalance" hidden>查询积分余额</button></p>
         <fieldset id="replyModes">
           <legend>回复方式</legend>
           <label><input type="radio" name="replyMode" value="speak" checked>在本页播放<small>边生成边播，可暂停</small></label>
@@ -238,6 +239,7 @@
       <div><strong id="voiceSource"></strong><span id="voiceCost" role="status"></span></div>
       <div class="voice-actions">
         <button id="chooseOnline" class="outline" aria-haspopup="dialog" hidden>更多在线音色与语言</button>
+        <button id="studioBalance" class="outline" hidden>查询积分余额</button>
         <button id="syncOnline" class="outline" hidden>同步到 Breeze</button>
       </div>
     </div>
@@ -360,6 +362,7 @@
         <div>
           <h2 id="mossTitle">MOSS 在线 <span id="mossStatus" role="status">未启用</span></h2>
           <p id="mossSummary" class="hint"></p>
+          <button id="mossBalance" type="button" hidden>查询积分余额</button>
         </div>
         <button id="mossSettings" class="outline" aria-haspopup="dialog" disabled>连接设置</button>
       </div>
