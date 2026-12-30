@@ -12,7 +12,22 @@ See data/models/voice/breeze/LICENSE and THIRD_PARTY_NOTICES.txt in the same dir
 Figtree · https://github.com/erikdkennedy/figtree
 See modules/voice/web/OFL.txt.
 
+MOSS native runtime (when included in .runtime/moss-native)
+The streaming executable is adapted from OpenMOSS llama.cpp, revision
+019bda336bfa5d0546fffdde24d8b24546da82c8, with a persistent process and frame output.
+https://github.com/OpenMOSS/llama.cpp/tree/019bda336bfa5d0546fffdde24d8b24546da82c8
+See LICENSE-llama.cpp.txt and LICENSE-jsonhpp.txt in that directory.
+NVIDIA CUDA 12.9.1 Runtime and cuBLAS components are for use only by this application
+on systems with NVIDIA GPUs, subject to the terms in LICENSE-CUDA.txt.
+https://docs.nvidia.com/cuda/archive/12.9.1/eula/index.html
+
 Optional downloads
+
+MOSS-TTS Q4_K_M and MOSS Audio Tokenizer · Apache License 2.0
+https://huggingface.co/OpenMOSS-Team/MOSS-TTS-GGUF
+https://huggingface.co/OpenMOSS-Team/MOSS-Audio-Tokenizer
+https://github.com/OpenMOSS/MOSS-TTS/blob/main/LICENSE
+CPU audio decoding shares the packages listed in tools/kitten-requirements.txt.
 
 Ming 3.0 TTS 0.5B · https://huggingface.co/audio-cpp/Ming-3.0-TTS-0.5B-GGUF
 See LICENSE in each installed variant under data/models/voice/ming-3.0-tts-0.5b.

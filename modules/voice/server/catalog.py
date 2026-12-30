@@ -23,6 +23,43 @@ class Asset(NamedTuple):
     url: str
 
 
+MOSS = MODELS_DIR / "moss-tts-q4km"
+MOSS_ENV = PROJECT / ".runtime/moss-native"
+MOSS_GGUF = "https://www.modelscope.cn/models/openmoss/MOSS-TTS-GGUF/resolve/96b9a2c8d986a14686c28695f5b472addc261800/"
+MOSS_CODEC = "https://www.modelscope.cn/models/openmoss/MOSS-Audio-Tokenizer/resolve/255aa1aefa90aad938bceba364e78969e9e2573b/"
+MOSS_PROCESSOR = ("https://raw.githubusercontent.com/OpenMOSS/MOSS-TTS/"
+                  "6d24d68d3cb785c9ce8b627e18e1ae83c162c7f0/moss_tts_delay/llama_cpp/")
+MOSS_FILES = [
+    Asset(MOSS / folder / name, size, sha, url + name)
+    for folder, name, size, sha, url in (
+        ("", "MOSS_TTS_FIRST_CLASS_Q4_K_M.gguf", 5200037152,
+         "4576dbbe792a8fd36bb851dc245b2d3bc7be41649d510e20be25644b47a68fde", MOSS_GGUF + "first_class/"),
+        ("", "tokenizer.json", 11422691,
+         "cb3c8fa82993d515469c2800cc455bff4aaa3c4fed9da1f2b0c0668c304f335a", MOSS_GGUF + "tokenizer/"),
+        ("", "config.json", 6601,
+         "0f669e288d39c9c0ffae4e39babe5167b57e89d3132f0785655d1096a8da8e45", MOSS_CODEC),
+        ("", "model-00001-of-00002.safetensors", 4998259168,
+         "037f441ed30a0ab59f6049de83b824a1b3bd6feb7dbd46c3fbca41fc2f649f28", MOSS_CODEC),
+        ("", "model-00002-of-00002.safetensors", 2100202560,
+         "a187d73d2cda1c2d0676586d9d03c09c0a5813450266af32029c871493fc9582", MOSS_CODEC),
+        ("", "model.safetensors.index.json", 148113,
+         "e107e83fee64adc3ccdb993975290cecb00fcf7d72cdaa388011abad16bcc82d", MOSS_CODEC),
+        ("", "configuration_moss_audio_tokenizer.py", 12933,
+         "349b7ff7e1b3f160f9c80df9a0311672b326b8b73e90459122fb39e6878962bf", MOSS_CODEC),
+        ("", "modeling_moss_audio_tokenizer.py", 70906,
+         "65cae7744845f1b8ac65957e918cea508efe331a38e87b882b7530b6c8d7caa5", MOSS_CODEC),
+        ("proc", "_constants.py", 2135,
+         "ed9eb9a021c728fb793fc3d1192fca05ae5c91a0b06368a762fe60ec353de575", MOSS_PROCESSOR),
+        ("proc", "delay_state.py", 9835,
+         "6c45bb7903f13277b6db3652a93ca186aaf2d535b0121cc3a167be82ef333e63", MOSS_PROCESSOR),
+        ("proc", "processor.py", 8628,
+         "3eca2c3b86a6ad77efdcbbf40d3cb2deff1594081625c7e5c09690ba5edceef3", MOSS_PROCESSOR),
+        ("proc", "sampling.py", 4687,
+         "cd39e2b0011f575bb90d819c533ef984def350932f0bc0cf0eecfc2de9a796c3", MOSS_PROCESSOR),
+    )
+]
+
+
 # Drama3 Studio v1.5.2, model-download-catalog.json and release-parts.json.
 DRAMA_URL = "https://huggingface.co/fishaudio/drama-3/resolve/e0a9218aa48888270f06ef1ed9ea67622c0e17d2/"
 DRAMA_RELEASE = "https://github.com/nkxx188/Drama3-Studio/releases/download/v1.5.2/"
@@ -183,13 +220,14 @@ class Model(NamedTuple):
     gpu_gib: float = 0
     performance: bool = False
     audio_runtime: AudioRuntime | None = None
+    family: str = ""
 
 
 def breeze(variant, size, sha, free_vram, advice):
     name = f"breeze-tts-2-{variant.lower()}.gguf"
     return Model("Breeze " + variant, advice, f"8 线程 CPU · 16 GB 内存 · 空闲显存 {free_vram} GB",
                  [Asset(FOLDER / name, size, sha, BREEZE_URL + name)], "-dd" in variant,
-                 gpu_gib=free_vram, performance=True)
+                 gpu_gib=free_vram, performance=True, family="Breeze 本地")
 
 
 def ming(variant, size, sha, free_vram, advice):
@@ -201,7 +239,7 @@ def ming(variant, size, sha, free_vram, advice):
                    url + "LICENSE")]
     return Model("Ming 3.0 · 0.5B " + variant, advice,
                  f"Windows x64 · Vulkan 显卡 · 建议空闲显存 {free_vram} GB", files,
-                 gpu_gib=free_vram, performance=True, audio_runtime=MING_RUNTIME)
+                 gpu_gib=free_vram, performance=True, audio_runtime=MING_RUNTIME, family="Ming 3.0")
 
 
 # Free VRAM includes headroom over the upstream weight estimates. These are not hard limits.
@@ -212,10 +250,10 @@ ONLINE = {
 CATALOG = {
     **ONLINE,
     "yue2": Model("YuE2 · 3B", "在音乐室用歌词和曲风生成歌曲。首次另下载约 2.94 GB 运行库，建议预留 22 GB 磁盘空间。",
-                  "Windows x64 · 建议 32 GB 内存 · NVIDIA RTX 30 系或更新，8 GB 显存起", YUE_FILES, music=True, gpu_gib=8),
+                  "Windows x64 · 建议 32 GB 内存 · NVIDIA RTX 30 系或更新，8 GB 显存起", YUE_FILES, music=True, gpu_gib=8, family="YuE2"),
     "soulx-singer": Model("SoulX-Singer · Q8", "角色演唱。配合 YuE2 和当前语音模型使用，含 Kim Vocal 2 人声分离。",
                           "Windows x64 · Vulkan 显卡 · 另需 YuE2", [SOULX_MODEL, VOCAL_MODEL], music=True,
-                          audio_runtime=SINGER_RUNTIME),
+                          audio_runtime=SINGER_RUNTIME, family="SoulX-Singer"),
     "ming-q8": ming("Q8_0", 1742280896, "fcf2aa25e8e9cf2065a936e506581735c64d6255fb7869f09fbb61a2dde09aa1",
                     3, "轻量版，支持本机音色克隆。部分音色可能带有电流声。"),
     "ming-bf16": ming("BF16", 2998284288, "43f108a4e6bb54af13071d0cb345a094e0b011b3b8318d8fb2c61753733f5312",
@@ -230,8 +268,11 @@ CATALOG = {
                          8, "高精度音质参照，适合细听音色和气息。"),
     "kitten": Model("KittenTTS 2", "适合没有独显或希望把显卡留给其他程序的电脑。",
                     "8 线程 CPU · 16 GB 内存 · 无需独显", KITTEN_FILES),
+    "moss-q4km": Model("MOSS-TTS 8B Q4_K_M", "使用本机录音前 6 秒，首次加载后常驻，按 320 毫秒分段播放。",
+                       "Windows x64 · 32 GB 内存 · NVIDIA RTX 50 系列 · 建议空闲显存 6 GB",
+                       MOSS_FILES, True, gpu_gib=6, family="MOSS-TTS"),
     "drama3-w4a8": Model("Drama 3 W4A8", "角色配音，可在台词中加入 [laughs] 或 [sighs]。首次另装 5.56 GB 运行库。",
-                         "Windows x64 · 32 GB 内存 · NVIDIA RTX 8 GB 显存", DRAMA_FILES, True, gpu_gib=8),
+                         "Windows x64 · 32 GB 内存 · NVIDIA RTX 8 GB 显存", DRAMA_FILES, True, gpu_gib=8, family="Drama 3"),
     "breeze-q8-dd4": breeze("Q8_0-dd4", 3401072320, "5248f348388cb7fd904a8bde3e65383a0fbc562d2fe48d7c375cf17372d3751b",
                             5, "使用 4 位深度解码器，适合对比 Q8_0 的短句速度。"),
     "breeze-q8-dd2": breeze("Q8_0-dd2", 3322429120, "c43155fdd783e459f84c78b88f6cd91e833cf8b54649f289de7825139ee2d1c9",

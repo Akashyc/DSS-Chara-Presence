@@ -21,7 +21,7 @@ from pathlib import Path
 
 from ..config import CACHE, KITTEN_ENV, MODEL_ROOT, MODELS_DIR, MODULE, PORTABLE, PROJECT, SETTINGS, YUE_ENV
 from .catalog import (ARCHIVE, CATALOG, DECODER, DECODER_REV, DRAMA, DRAMA_ENV, DRAMA_FILES,
-                      DRAMA_PARTS, DRAMA_PYTHON, KITTEN_WHEELS, LIBRARY, ONLINE, RELEASE, UV_WHEEL,
+                      DRAMA_PARTS, DRAMA_PYTHON, KITTEN_WHEELS, LIBRARY, MOSS_ENV, ONLINE, RELEASE, UV_WHEEL,
                       SOULX_ENV, YUE_REV, YUE_SOURCE, YUE_TORCH)
 
 PROXY_FILE = SETTINGS / "download-proxy.txt"
@@ -32,6 +32,7 @@ pending = deque()
 downloads = threading.Condition()
 interrupted = threading.Event()
 installing = {"queued", "downloading", "checking", "pausing", "cancelling"}
+KITTEN_RUNTIME_MODELS = ("kitten", "moss-q4km")
 _digest_lock = threading.Lock()
 _digest_cache = None
 _digest_dirty = False
@@ -166,6 +167,30 @@ def drama_ready(root=DRAMA_ENV):
     return True
 
 
+def moss_ready():
+    manifest = MOSS_ENV / "manifest.json"
+    check_location(manifest, PROJECT / ".runtime")
+    if not manifest.is_file():
+        return False
+    expected = {"moss-stream.exe", "llama.dll", "ggml.dll", "ggml-base.dll", "ggml-cpu.dll",
+                "ggml-cuda.dll", "cublas64_12.dll", "cublasLt64_12.dll", "cudart64_12.dll"}
+    try:
+        hashes = json.loads(manifest.read_bytes())
+    except ValueError:
+        hashes = None
+    if not isinstance(hashes, dict) or hashes.keys() != expected:
+        raise InstallError("MOSS 运行库清单不完整，请重新构建。")
+    for name in expected:
+        path = MOSS_ENV / name
+        check_location(path, MOSS_ENV)
+        if not path.is_file():
+            return False
+        stat = path.stat()
+        if digest(path, (stat.st_ino, stat.st_ctime_ns, stat.st_mtime_ns, stat.st_size)) != hashes[name]:
+            raise InstallError(f"MOSS 运行库 {name} 校验失败，请重新构建。")
+    return True
+
+
 def needs_kitten_runtime():
     if not PORTABLE:
         return False
@@ -218,6 +243,8 @@ def audio_ready(runtime, folder=None):
 
 
 def file_state(key):
+    if key == "moss-q4km" and not moss_ready():
+        raise InstallError("缺少 MOSS CUDA 运行库，请先构建 .runtime/moss-native 或使用包含该运行库的版本。")
     files = CATALOG[key].files
     missing = [f for f in files if not present(f)]
     total = sum(f.size for f in files)
@@ -236,8 +263,8 @@ def file_state(key):
                 return {"status": "runtime", "runtimeOnly": True, "detail": "模型文件已齐，还需安装 Drama 3 运行库。"}
         if key == "kitten":
             ensure_decoder_index()
-            if needs_kitten_runtime():
-                return {"status": "runtime", "runtimeOnly": True, "detail": "模型文件已齐，安装 Kitten 依赖后即可使用。"}
+        if key in KITTEN_RUNTIME_MODELS and needs_kitten_runtime():
+            return {"status": "runtime", "runtimeOnly": True, "detail": "模型文件已齐，安装语音依赖后即可使用。"}
         return {"status": "ready"}
     done = total - sum(f.size for f in missing)
     paused = False
@@ -267,7 +294,7 @@ def scan(key):
 
 def catalog_info():
     return {
-        key: {"name": model.name, "hardware": model.hardware, "advice": model.advice,
+        key: {"name": model.name, "family": model.family or model.name, "hardware": model.hardware, "advice": model.advice,
               "experimental": model.experimental, "music": model.music, "online": key in ONLINE,
               "supportsPerformance": model.performance,
               "size": sum(f.size for f in model.files),
@@ -441,13 +468,14 @@ def install_audio(runtime, client, progress):
 
 
 def needs_packages(key):
-    return ((key == "kitten" and needs_kitten_runtime()) or (key == "yue2" and needs_yue_runtime())
+    return ((key in KITTEN_RUNTIME_MODELS and needs_kitten_runtime()) or (key == "yue2" and needs_yue_runtime())
             or (key == "soulx-singer" and needs_soulx_packages()))
 
 
 def install_packages(key, client, proxy):
     music = key == "yue2"
     name, target = {"yue2": ("YuE2", YUE_ENV), "kitten": ("Kitten", KITTEN_ENV),
+                    "moss-q4km": ("MOSS", KITTEN_ENV),
                     "soulx-singer": ("SoulX-Singer", SOULX_ENV)}[key]
 
     def note(message):
@@ -615,7 +643,10 @@ def install(key):
 def stop_transfer(key, cancel):
     if cancel:
         files = [] if states[key].get("runtimeOnly") else CATALOG[key].files
-        dependencies = KITTEN_WHEELS if PORTABLE and key == "kitten" else []
+        dependencies = []
+        if PORTABLE and key in KITTEN_RUNTIME_MODELS and not any(
+                other != key and states.get(other, {}).get("status") in installing for other in KITTEN_RUNTIME_MODELS):
+            dependencies = KITTEN_WHEELS
         if key == "drama3-w4a8":
             dependencies = DRAMA_PARTS
         if key == "yue2":

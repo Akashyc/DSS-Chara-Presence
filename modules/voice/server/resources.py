@@ -7,7 +7,7 @@ from typing import NamedTuple
 import psutil
 import pynvml as nv
 
-from ..engines import drama, kitten, ming, music
+from ..engines import drama, kitten, ming, moss, music
 from .catalog import CATALOG
 
 GiB = 2**30
@@ -39,7 +39,7 @@ def usage():
     # Each HTTP request has its own thread. Sample both CPU counters over the same interval.
     processes = [psutil.Process()]
     pids = {kitten.pid}
-    for process in (drama.worker, ming.worker, music.worker):
+    for process in (drama.worker, ming.worker, moss.worker, moss.codec, music.worker):
         if process and process.poll() is None:
             pids.add(process.pid)
     for pid in pids - {None}:
@@ -104,6 +104,8 @@ def resident(job):
         engine = music
     elif job.model == "drama3-w4a8":
         engine = drama
+    elif job.model == "moss-q4km":
+        engine = moss
     elif job.model.startswith("ming-"):
         engine = ming
     if engine:
@@ -113,10 +115,12 @@ def resident(job):
         pid = worker.pid
     else:
         pid = os.getpid()
-    processes = (nv.nvmlDeviceGetComputeRunningProcesses if engine in (music, drama)
+    processes = (nv.nvmlDeviceGetComputeRunningProcesses if engine in (music, drama, moss)
                  else nv.nvmlDeviceGetGraphicsRunningProcesses)
     try:
         ram = psutil.Process(pid).memory_info().rss
+        if engine is moss and (codec := moss.codec) and codec.poll() is None:
+            ram += psutil.Process(codec.pid).memory_info().rss
     except psutil.Error:
         return 0, 0
     try:

@@ -4,7 +4,7 @@
 
 **Nexus 整合设计**　音色、配音和歌曲制作归 [09 艺术工坊](../DSS-Soul-Docs/02-业务模块/09-艺术工坊/架构设计.md#语音室与音乐室)。[08 灵魂具现](../DSS-Soul-Docs/02-业务模块/08-灵魂具现/00-方案总览.md)为伙伴选用声音，按播放进度驱动口型和表演。整合版在探索鲸影终端内重做界面，语音和歌曲工具[复用 Nexus 接入器](../DSS-Soul-Docs/01-主系统/操作终端/双宿主操作终端.md#每套宿主配置只接一次-nexus)，无需单独登记。下文的网页、启动命令和 MCP 配置适用于当前独立原型。
 
-Breeze TTS 2、Ming 3.0 TTS、KittenTTS 2 和 Drama 3 W4A8 共用本机音色库，可同时安装多个模型。语音和 YuE2 歌曲分别排队，资源允许时可同时生成。本地合成无需联网或启动众声。也可自行启用 Breeze 在线，直接选用个人或官方音色，也可单独确认上传录音。接入 MCP 后，Agent 可按宿主设置朗读和唱歌，也可按需返回 WAV 文件。
+Breeze TTS 2、Ming 3.0 TTS、KittenTTS 2、MOSS-TTS 8B 和 Drama 3 W4A8 共用本机音色库，可同时安装多个模型。语音和 YuE2 歌曲分别排队，资源允许时可同时生成。本地合成无需联网或启动众声。也可自行启用 Breeze 在线，直接选用个人或官方音色，也可单独确认上传录音。接入 MCP 后，Agent 可按宿主设置朗读和唱歌，也可按需返回 WAV 文件。
 
 | 板块 | 可以做什么 |
 |---|---|
@@ -43,7 +43,7 @@ Breeze TTS 2、Ming 3.0 TTS、KittenTTS 2 和 Drama 3 W4A8 共用本机音色库
 
 完整解压到新的可写短路径，双击「启动语音室.cmd」。包内 `tools/python/` 自带 Python 3.12、音频处理、资源监控和 MCP 依赖，也已包括 Breeze 的 Vulkan 运行库。首次启动可离线打开[分发版](http://127.0.0.1:8727/)。本地试听从「模型库」安装语音模型，再点「切换使用」。在线试听按[Breeze 在线](#breeze-在线可选)配置。Breeze Q4_K 只需另外准备一个约 2.54 GB 的 GGUF 文件。只做歌曲可直接[安装 YuE2](#用-yue2-生成歌曲)。
 
-选用 KittenTTS 2 时，模型库会先在包内安装专用依赖，已手动放齐模型文件时点「安装依赖」。安装工具与下载缓存位于 `.runtime/cache/`，专用依赖位于 `.runtime/kitten/`，只由 Kitten 推理进程加载。首次安装需要网络，建议给 Kitten 预留至少 5 GB 磁盘空间。下载代理同时用于模型和这些依赖。安装工具与四个大依赖合计约 261 MB，支持分段下载、暂停、继续和 SHA-256 校验。其余依赖由包内下载的 uv 按锁定版本安装。已安装的模型可离线使用。
+选用 KittenTTS 2 时，模型库会先在包内安装专用依赖，已手动放齐模型文件时点「安装依赖」。安装工具与下载缓存位于 `.runtime/cache/`，专用依赖位于 `.runtime/kitten/`，由 Kitten 推理进程和 MOSS 音频编解码进程共用。首次安装需要网络，建议给 Kitten 预留至少 5 GB 磁盘空间。下载代理同时用于模型和这些依赖。安装工具与四个大依赖合计约 261 MB，支持分段下载、暂停、继续和 SHA-256 校验。其余依赖由包内下载的 uv 按锁定版本安装。已安装的模型可离线使用。
 
 分发版使用独立的 `8727` 和 `dss_voice_demo`。在「Agent 连接」复制当前解压路径的配置。四音色版包含克劳德、哈基米、大肥鱼和龙娘，默认使用大肥鱼。各版从自己的 `data/voices/` 读取本地音色，空音色版请先导入录音。按宿主保存语音配置后，连接 MCP 即可使用。
 
@@ -162,7 +162,7 @@ Breeze TTS 2、Ming 3.0 TTS、KittenTTS 2 和 Drama 3 W4A8 共用本机音色库
 
 ## 选择模型
 
-模型库的常规版和实验版各按文件总大小从小到大排列。语音室和 Agent 的模型列表只提供语音模型。Breeze 和 Kitten 按 8 线程 CPU、16 GB 系统内存估算。Breeze 优先使用支持 Vulkan 的显卡。Drama 3 需要 NVIDIA 显卡和更多系统内存。具体余量取决于驱动、桌面角色和其他程序。文件大小用十进制 GB，监控容量用 GiB。
+模型库按模型系列分组。每组先列常规版本，再列带「实验版」标记的版本，同类按文件总大小从小到大排列。语音室和 Agent 的模型列表只提供语音模型。Breeze 和 Kitten 按 8 线程 CPU、16 GB 系统内存估算。Breeze 优先使用支持 Vulkan 的显卡。Drama 3 需要 NVIDIA 显卡和更多系统内存。具体余量取决于驱动、桌面角色和其他程序。文件大小用十进制 GB，监控容量用 GiB。
 
 | 模型 | 文件大小 | 显卡建议 | 适合场景 |
 |---|---:|---:|---|
@@ -176,19 +176,28 @@ Breeze TTS 2、Ming 3.0 TTS、KittenTTS 2 和 Drama 3 W4A8 共用本机音色库
 | Breeze Q4_K-dd2 | 2.46 GB | 3.5 GB | 实验版，低显存短句 |
 | Breeze Q8_0-dd2 | 3.32 GB | 4.5 GB | 实验版，检查 2 位深度解码器的短句音色 |
 | Breeze Q8_0-dd4 | 3.40 GB | 5 GB | 实验版，比较 4 位深度解码器的速度 |
+| MOSS-TTS 8B Q4_K_M | 12.31 GB | RTX 50 系列，建议空闲 6 GB | 实验版，32 GB 系统内存，CPU 流式解码 |
 | Drama 3 W4A8 | 26.50 GB | NVIDIA RTX 8 GB 起 | 实验版，中文角色配音。建议至少 32 GB 内存，多任务时建议 64 GB |
 
 [Breeze 权重说明](https://github.com/HoppouAI/Breeze-TTS-2.cpp#weights)给出 Breeze 常规版的大致显存用量。Ming 的建议按[上游显存记录](https://huggingface.co/audio-cpp/Ming-3.0-TTS-0.5B-GGUF)预留余量，实际占用会随驱动和输入变化。三个 `-dd` 版本额外压缩了深度解码器，上游提示连续生成超过约 45 秒时音色可能逐渐发闷。
 
 ### 选用 Ming 3.0 TTS
 
-到「模型库 → 常规版」任选 Q8_0 或 BF16。首次安装会下载约 38 MB 的 [audio.cpp v0.9.9](https://github.com/0xShug0/audio.cpp/releases/tag/v0.9.9) Windows x64 Vulkan 运行库，两版共用。手动安装时，把[对应的 GGUF 和 LICENSE](https://huggingface.co/audio-cpp/Ming-3.0-TTS-0.5B-GGUF/tree/2eb8d37c7f10672e69c8aa33091baa04c461b66c)放到 `data/models/voice/ming-3.0-tts-0.5b/` 下的 `q8_0/` 或 `bf16/`。点「重新扫描」，若提示缺少运行库，点「安装依赖」。
+到「模型库 → Ming 3.0」任选 Q8_0 或 BF16。首次安装会下载约 38 MB 的 [audio.cpp v0.9.9](https://github.com/0xShug0/audio.cpp/releases/tag/v0.9.9) Windows x64 Vulkan 运行库，两版共用。手动安装时，把[对应的 GGUF 和 LICENSE](https://huggingface.co/audio-cpp/Ming-3.0-TTS-0.5B-GGUF/tree/2eb8d37c7f10672e69c8aa33091baa04c461b66c)放到 `data/models/voice/ming-3.0-tts-0.5b/` 下的 `q8_0/` 或 `bf16/`。点「重新扫描」，若提示缺少运行库，点「安装依赖」。
 
 安装后需手动切换。使用现有本机录音和逐字稿，支持表演控制。每次合成在独立进程中运行，按音频块将 44.1 kHz 输出连续转换成语音室的 24 kHz 单声道，完成或停止后释放模型。删除一个版本会保留另一个版本和共享运行库。
 
+### 使用 MOSS-TTS 8B Q4_K_M
+
+在「模型库 → MOSS-TTS」安装后切换使用，或在「语音室」和「Agent 连接」分别选择。用本机音色前 6 秒（不足 6 秒取整段）按中文生成。首次加载较慢，连续生成复用主模型和编解码器。勾选「边生成边播」后，每 4 帧输出 320 毫秒音频，末段按实际长度播放。取消正在生成的语音、空闲时切换模型、单独制作音乐或退出服务会释放进程。显卡忙时可能等待下一段。
+
+[OpenMOSS 整合版 GGUF](https://huggingface.co/OpenMOSS-Team/MOSS-TTS-GGUF/tree/main/first_class) 的 37 层全部使用 CUDA，[音频编解码器](https://huggingface.co/OpenMOSS-Team/MOSS-Audio-Tokenizer) 用 CPU。模型库按固定版本下载和校验文件。手动安装时按页面列出的路径放到 `data/models/voice/moss-tts-q4km/` 和其中的 `proc/`，再重新扫描。仅放 GGUF 无法合成。无需 TensorRT。
+
+开发机在 VS 2022 x64 开发者命令行中准备 CMake、Ninja、Python 3.12 和 CUDA 12.9，将 `CUDA_PATH` 指向工具包根目录，执行 `python packaging/moss/build.py`。脚本校验并编译[固定版 llama.cpp](https://github.com/OpenMOSS/llama.cpp/tree/019bda336bfa5d0546fffdde24d8b24546da82c8)，目标架构为 sm_120。运行库位于 `.runtime/moss-native/`，构建时请先释放正在使用的 MOSS 进程。分发版只在构建机已备好原生运行库时包含它。
+
 ### 试听 Drama 3 W4A8
 
-在「模型库 → 实验版」安装并切换。在「语音室」选择已有音色，试读「[sighs] 我还以为，今天一定能赶上呢。」表演提示也计入 120 字。首次加载可能需要几分钟，连续试听会复用模型。按句段返回音频，短句通常整句生成后开播。推理进程把 44.1 kHz 的音频交给语音室转为 24 kHz，网页、下载和 Agent 共用同一份结果。停止流式生成或切换模型会释放推理进程。
+在「模型库 → Drama 3」安装并切换。在「语音室」选择已有音色，试读「[sighs] 我还以为，今天一定能赶上呢。」表演提示也计入 120 字。首次加载可能需要几分钟，连续试听会复用模型。按句段返回音频，短句通常整句生成后开播。推理进程把 44.1 kHz 的音频交给语音室转为 24 kHz，网页、下载和 Agent 共用同一份结果。停止流式生成或切换模型会释放推理进程。
 
 8 GB 显卡上，语音室把约 1.4 GiB 的注意力层权重留在内存，计算时逐层传到显卡。RTX 5060 Laptop 实测，约 5 秒的问候首次用时 96 秒，连续换音色用时 45 至 61 秒。三次生成期间推理进程驻留内存最高 27.63 GiB，整机显存最高 7,306 MiB。适合预先配音，实时对话建议继续用 Breeze。语音室的选项与「Agent 连接」中按宿主保存的模型相互独立。
 
@@ -196,7 +205,7 @@ Windows x64 使用独立的 [Drama 3 Studio v1.5.2](https://github.com/nkxx188/D
 
 ## 用 YuE2 生成歌曲
 
-分发版自带 Python，无需 ComfyUI。打开「模型库 → 音乐生成」，在 YuE2 一行点「一键下载」。模型和解码器共 7.79 GB，首次安装还需联网下载约 2.94 GB 运行库。手动放齐模型后点「重新扫描」和「安装依赖」。安装完即可离线生成。只用语音的用户无需安装音乐模型。
+分发版自带 Python，无需 ComfyUI。打开「模型库 → YuE2」，在 YuE2 一行点「一键下载」。模型和解码器共 7.79 GB，首次安装还需联网下载约 2.94 GB 运行库。手动放齐模型后点「重新扫描」和「安装依赖」。安装完即可离线生成。只用语音的用户无需安装音乐模型。
 
 建议使用 Windows x64、32 GB 内存、支持原生 BF16 的 NVIDIA 显卡（RTX 30 系或更新，8 GB 显存起）和支持 CUDA 12.8 的驱动。含缓存建议预留 22 GB 磁盘。运行库独立存放在 `.runtime/yue2-1116bea-cu128/`。若首次载入提示缺少 DLL，请检查 [Microsoft Visual C++ v14 x64 运行库](https://learn.microsoft.com/zh-cn/cpp/windows/latest-supported-vc-redist)。
 

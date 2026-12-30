@@ -268,7 +268,7 @@
           </div>
           <a href="#library" id="openLibrary">模型库</a>
         </div>
-        <label id="liveOption" title="Breeze 和 Ming 按音频块播放，Kitten 和 Drama 3 按句段播放"><input type="checkbox" id="stream" checked>边生成边播</label>
+        <label id="liveOption" title="MOSS-TTS、Breeze 和 Ming 按音频块播放，Kitten 和 Drama 3 按句段播放"><input type="checkbox" id="stream" checked>边生成边播</label>
         <div class="tools"><span id="counter">0 / 120</span>
           <button id="clearBtn"><svg aria-hidden="true"><use href="#clear"/></svg>清空</button>
         </div>
@@ -354,17 +354,20 @@
       </div>
       <div id="cloudModels" hidden></div>
     </section>
-    <div class="edition"><h2>常规版</h2></div>
-    <div class="card shelf" id="standard"></div>
-    <div id="musicModels" hidden>
-      <div class="edition"><h2>音乐生成</h2><p>独立运行，无需 ComfyUI。<a href="https://huggingface.co/m-a-p/YuE2-3B/blob/8f24312f187763b9854adeec87e437e2b03bbff1/LICENSE" target="_blank" rel="noreferrer">模型许可</a></p></div>
-      <div class="card shelf" id="songs"></div>
-    </div>
-    <div class="edition"><h2>实验版</h2><p>Breeze 的 dd 版本适合短对白。连续朗读超过约 45 秒，声音可能逐渐发闷。</p></div>
-    <div class="card shelf" id="experimental"></div>
-    <p class="foot">首次安装 Ming 需另下载约 38 MB 的共享运行库。便携包已含 Breeze 运行库，首次安装 Kitten 需联网下载专用依赖。<br>
+    <div id="voiceModels"></div>
+    <div id="musicModels" hidden></div>
+    <template id="modelFamily">
+      <section>
+        <div class="edition"><h2></h2><span></span></div>
+        <div class="card shelf"></div>
+      </section>
+    </template>
+    <template id="breezeNote"><p>dd 版本适合短对白。连续朗读超过约 45 秒，声音可能逐渐发闷。</p></template>
+    <template id="yueNote"><p>音乐生成，无需 ComfyUI。<a href="https://huggingface.co/m-a-p/YuE2-3B/blob/8f24312f187763b9854adeec87e437e2b03bbff1/LICENSE" target="_blank" rel="noreferrer">模型许可</a></p></template>
+    <p class="foot">首次安装 Ming 需另下载约 38 MB 的共享运行库。便携包已含 Breeze 运行库，Kitten 和 MOSS-TTS 共用按需下载的 Python 依赖。<br>
       <a href="https://github.com/HoppouAI/Breeze-TTS-2.cpp#weights" target="_blank" rel="noreferrer">Breeze-TTS-2.cpp</a> ·
       <a href="https://huggingface.co/audio-cpp/Ming-3.0-TTS-0.5B-GGUF" target="_blank" rel="noreferrer">Ming 3.0 TTS</a> ·
+      <a href="https://huggingface.co/OpenMOSS-Team/MOSS-TTS-GGUF" target="_blank" rel="noreferrer">MOSS-TTS GGUF</a> ·
       <a href="https://github.com/KittenML/KittenTTS" target="_blank" rel="noreferrer">Powered by KittenML</a> ·
       <a href="https://huggingface.co/fishaudio/drama-3" target="_blank" rel="noreferrer">Built with Fish Audio</a> ·
       <a href="https://github.com/nkxx188/Drama3-Studio" target="_blank" rel="noreferrer">Drama 3 Studio</a>
@@ -677,7 +680,7 @@
   <h3>下载慢怎么办</h3>
   <p>在模型库打开「下载代理」，留空测试当前线路，或填入其他 HTTP 代理地址对比。测速包含连接耗时，实际下载还会并行读取多个分段。</p>
   <h3>边生成边播</h3>
-  <p>Breeze 和 Ming 收到一小段音频后开播，Kitten 和 Drama 3 按句段播放。合成跟不上时会等下一段。首播是从点击生成到浏览器安排第一段播放的时间，包含载入和缓冲。可暂停、继续或停止。取消勾选后仍可等整段生成再手动播放。</p>
+  <p>MOSS-TTS 按 320 毫秒分段，收到第一段就开播。Breeze 和 Ming 收到一小段音频后开播，Kitten 和 Drama 3 按句段播放。合成跟不上时会等下一段。首播是从点击生成到浏览器安排第一段播放的时间，包含载入和缓冲。可暂停、继续或停止。取消勾选后仍可等整段生成再手动播放。</p>
   <h3>让 Agent 开口</h3>
   <p>在「Agent 连接」复制 MCP 配置。每个宿主都要单独选择音色、语音模型、回复方式和自动语音频率，保存后才能发声。「跟随语音室」使用试听模型，指定模型只影响这个宿主。每个宿主分别保存本地和在线音色，首次切到另一类模型时请选好音色并保存。电脑每次只合成一条语音。</p>
   <p>保存后连接即可使用。顶部只切换所选宿主的回复方式。仅播放也会保存 WAV，Agent 只收到回执。选择返回文件后，Agent 可将同一份 WAV 发到会话里。排队较久时，原会话可凭任务号用 avatar_voice_result 取回。旧连接可能只收到本机文件链接，重连 MCP 后可直接接收音频。</p>
@@ -695,9 +698,9 @@
   <p>点顶部的扬声器调节语音总音量、单个音色和音乐，0% 为静音。音色音量叠加在语音总音量上，切换模型时保留。设置由当前浏览器记住。恢复默认只重置面板中显示的设置。</p>
   <p>自动均衡会平缓调整过轻或过响的语音。关闭均衡仍保留峰值保护。拖动波形可定位。保存、下载或返回给 Agent 的 WAV 均保持原始音量。</p>
   <h3>怎么看耗时</h3>
-  <p>载入是准备模型的时间。合成耗时包含参考音处理，实时率越低，生成同样时长的语音就越快。Breeze 和 Ming 在每段合成后释放模型，Kitten 和 Drama 3 在切换前复用。</p>
+  <p>载入是准备模型的时间。合成耗时包含参考音处理，实时率越低，生成同样时长的语音就越快。Breeze 和 Ming 在每段合成后释放模型，MOSS-TTS、Kitten 和 Drama 3 在切换前复用。</p>
   <h3>怎么看资源占用</h3>
-  <p>「Agent 连接」显示整机 CPU、物理内存、NVIDIA 显卡和显存的使用情况，底部单列试听服务的 CPU 和驻留内存。Breeze 用 CPU 处理文字，优先用显卡生成声音。Kitten 使用 CPU。</p>
+  <p>「Agent 连接」显示整机 CPU、物理内存、NVIDIA 显卡和显存的使用情况，底部单列试听服务的 CPU 和驻留内存。MOSS-TTS 用 NVIDIA 显卡运行全部模型层，由 CPU 逐段解码音频。Breeze 用 CPU 处理文字，优先用显卡生成声音。Kitten 使用 CPU。</p>
 </dialog>
 </body>
 </html>

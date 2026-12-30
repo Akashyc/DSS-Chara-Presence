@@ -389,6 +389,8 @@ dialog.settings { width: min(510px,92vw); max-width: none; max-height: 92dvh }
 .selected .action::before { content: ""; width: 10px; height: 5px; border: solid currentColor; border-width: 0 0 2px 2px; transform: translateY(-2px) rotate(-45deg) }
 .edition { margin: 22px 0 12px; color: #595f64; font-size: 13px }
 .edition h2 { font-size: 17px; color: var(--ink); white-space: nowrap }
+.edition > span { white-space: nowrap; font-variant-numeric: tabular-nums }
+.experimental { margin-left: 9px; padding: 1px 6px; border-radius: 5px; font-size: 12px; background: #fff1e4; color: #894018; white-space: nowrap }
 .model-row .progress, .transfer { grid-column: 2 / -1; margin: 9px 0 0; font-size: 13px; overflow-wrap: anywhere }
 .transfer, .progress[role="status"] { color: #226d66 }
 .transfer span { white-space: nowrap }

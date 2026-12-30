@@ -15,7 +15,7 @@ from urllib.parse import quote
 import psutil
 
 from ..config import AUTO_RULE, MCP_NAME, MODULE, PERFORMANCE_NOTICE, PORT, PROJECT, SETTINGS, bridge_host
-from ..engines import drama, kitten, music, speech
+from ..engines import drama, kitten, moss, music, speech
 from ..engines.speech import SAMPLE
 from . import agent_audio, online, prepare, projects, resources, session, tracks, voices
 from .tasks import FILE_WAIT, Job, TaskQueue
@@ -609,6 +609,8 @@ class Studio(BaseHTTPRequestHandler):
                     kitten.release()
                 elif key == "drama3-w4a8":
                     drama.release()
+                elif key == "moss-q4km":
+                    moss.release()
                 prepare.remove(key)
             else:
                 request = {"model": key, "voice": data.get("voice", None if key in ONLINE else voices.DEFAULT),

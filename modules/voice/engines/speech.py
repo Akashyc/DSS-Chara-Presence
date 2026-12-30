@@ -9,7 +9,7 @@ from contextlib import nullcontext
 from ..server import online, voices
 from ..server.catalog import MODELS, ONLINE
 from ..server.voices import InvalidInput
-from . import drama, kitten, ming
+from . import drama, kitten, ming, moss
 
 SAMPLE = "欢迎回来。窗边那本书，还翻在昨天那一页呢。"
 
@@ -18,9 +18,10 @@ class Cancelled(Exception):
     pass
 
 
-def release():
-    kitten.release()
-    drama.release()
+def release(keep=None):
+    for key, engine in (("kitten", kitten), ("drama3-w4a8", drama), ("moss-q4km", moss)):
+        if key != keep:
+            engine.release()
 
 
 def phrases(text):
@@ -104,6 +105,7 @@ def synthesize(data, emit=None, stop=None, *, want_wav=True):
         check()
         if reference is not None:
             path, transcript, _ = reference
+        release(keep=key)
         if key in ONLINE:
             started = time.monotonic()
             try:
@@ -113,7 +115,6 @@ def synthesize(data, emit=None, stop=None, *, want_wav=True):
                 raise
             loading, elapsed = 0, time.monotonic() - started
         elif key == "kitten":
-            drama.release()
             loading = elapsed = 0
             for phrase in phrases(text) if emit is not None else [text]:
                 check()
@@ -121,14 +122,12 @@ def synthesize(data, emit=None, stop=None, *, want_wav=True):
                 deliver(samples, rate)
                 loading += load
                 elapsed += duration
-        elif key == "drama3-w4a8":
-            kitten.release()
-            loading, elapsed = drama.generate(text, path, transcript, deliver, check)
+        elif key in ("drama3-w4a8", "moss-q4km"):
+            engine = moss if key == "moss-q4km" else drama
+            loading, elapsed = engine.generate(text, path, transcript, deliver, check)
         elif key.startswith("ming-"):
-            release()
             loading, elapsed = ming.generate(key, text, path, transcript, direction, deliver, check)
         else:
-            release()
             from . import breeze
             loading, elapsed = breeze.generate(key, text, path, transcript, deliver, performance=direction)
         check()

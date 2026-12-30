@@ -73,10 +73,11 @@ export class LiveAudio {
       this.pcm = joined;
     }
     const ctx = this.context;
-    // Breeze starts with tiny packets. Give it a short lead before scheduling playback.
+    // MOSS can play its first 320 ms block. Breeze needs a longer lead.
     if (!this.next) {
       pcm = this.pcm.subarray(this.offset * this.channels);
-      if (!pcm.length || (!final && this.job.model !== "kitten" && pcm.length < 19200)) return;
+      const minimum = this.job.model === "moss-q4km" ? 7680 : 19200;
+      if (!pcm.length || (!final && this.job.model !== "kitten" && pcm.length < minimum)) return;
     }
     const buffer = ctx.createBuffer(this.channels, pcm.length / this.channels, this.rate);
     for (let c = 0; c < this.channels; c++) {

@@ -3,12 +3,18 @@ import { $, post, request, sendSettings, notice } from "./shared.js";
 export function createLibrary(app) {
   const rows = new Map(), picker = $("#model");
 
-  function makeRow(key, model) {
+  function makeRow(key, model, shelf) {
     const el = $("#modelRow").content.firstElementChild.cloneNode(true);
     const find = selector => el.querySelector(selector);
     el.setAttribute("aria-label", model.name);
     find("h3").textContent = model.name;
     find(".size").textContent = (model.size / 1e9).toFixed(2) + " GB";
+    if (model.experimental) {
+      const badge = document.createElement("span");
+      badge.className = "experimental";
+      badge.textContent = "实验版";
+      find(".size").append(badge);
+    }
     find(".description p").textContent = model.advice;
     find(".description span").textContent = [model.hardware, model.warning].filter(Boolean).join(" · ");
     find(".manual").setAttribute("aria-label", "手动安装 " + model.name);
@@ -19,7 +25,7 @@ export function createLibrary(app) {
       else manage(action, key);
     };
     find(".destructive").onclick = () => confirmRemoval(key);
-    $(model.music ? "#songs" : model.experimental ? "#experimental" : "#standard").append(el);
+    shelf.append(el);
     rows.set(key, el);
   }
 
@@ -274,8 +280,25 @@ export function createLibrary(app) {
   }
 
   function load() {
-    const bySize = Object.entries(app.catalog).sort(([, a], [, b]) => a.size - b.size);
-    for (const [key, model] of bySize) if (!model.online) makeRow(key, model);
+    const families = new Map();
+    for (const [key, model] of Object.entries(app.catalog)) {
+      if (model.online) continue;
+      const family = model.family || model.name;
+      if (!families.has(family)) families.set(family, []);
+      families.get(family).push([key, model]);
+    }
+    for (const [family, entries] of families) {
+      const section = $("#modelFamily").content.firstElementChild.cloneNode(true);
+      const heading = section.querySelector(".edition");
+      heading.querySelector("h2").textContent = family;
+      heading.querySelector("span").textContent = entries.length + " 个版本";
+      const [key, model] = entries[0];
+      if (key.startsWith("breeze-")) heading.append($("#breezeNote").content.cloneNode(true));
+      if (key === "yue2") heading.append($("#yueNote").content.cloneNode(true));
+      $(model.music ? "#musicModels" : "#voiceModels").append(section);
+      entries.sort(([, a], [, b]) => a.experimental - b.experimental || a.size - b.size);
+      for (const [id, item] of entries) makeRow(id, item, section.querySelector(".shelf"));
+    }
     $("#proxy").disabled = false;
   }
 

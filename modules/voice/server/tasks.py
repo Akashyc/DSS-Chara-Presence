@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .. import config
-from ..engines import drama, music, speech
+from ..engines import drama, moss, music, speech
 from . import online, prepare, resources
 from .catalog import CATALOG, ONLINE
 from .voices import InvalidInput
@@ -290,8 +290,9 @@ class TaskQueue:
                     job.wait = "memory"
                     break
             else:
-                if job.song and drama.worker:
+                if job.song:
                     drama.release()
+                    moss.release()
                 self.budget.begin(job, resources.capacity())
             job.state, job.wait = "generating", ""
             self.running[job.song] = job

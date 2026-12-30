@@ -3,6 +3,7 @@ from argparse import ArgumentParser
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from io import BytesIO
+import json
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from urllib.request import urlopen
@@ -19,7 +20,7 @@ NAME = "DSS-Voice-Windows-x64"
 APP_FILES = (
     "config.py", "requirements.txt", "mcp/agent_mcp.py",
     "engines/breeze.py", "engines/breeze_blue.py", "engines/drama.py", "engines/kitten.py", "engines/ming.py",
-    "engines/speech.py",
+    "engines/moss.py", "engines/speech.py",
     "engines/music.py", "engines/yue2-requirements.txt", "engines/singing.py", "engines/soulx-requirements.txt",
     "server/agent_audio.py", "server/app.py", "server/catalog.py", "server/prepare.py", "server/voices.py",
     "server/resources.py", "server/tasks.py", "server/session.py", "server/online.py",
@@ -28,6 +29,10 @@ APP_FILES = (
     "web/studio.js", "web/music.js", "web/online.js", "web/voice-sync.js", "web/stream.js", "web/projects.js",
     "web/studio.css", "web/font.css", "web/OFL.txt",
 )
+MOSS_BIN = {
+    "moss-stream.exe", "llama.dll", "ggml.dll", "ggml-base.dll", "ggml-cpu.dll", "ggml-cuda.dll",
+    "cublas64_12.dll", "cublasLt64_12.dll", "cudart64_12.dll",
+}
 BREEZE = {
     "data/models/voice/breeze/libbreeze.dll": "e1f8e7441d902ae9fa0a9477477e1a14cc3a76da1920bc4a3b620f5e83cda412",
     "data/models/voice/breeze/LICENSE": "df89273eb9affbff74ec83e30a0ce317a23d10bb598306f2e02b1b265139ef8b",
@@ -82,12 +87,36 @@ def public_file(path):
     return data
 
 
+def moss_files():
+    folder = ASSETS / ".runtime/moss-native"
+    if not folder.exists():
+        return
+    manifest = json.loads(public_file(folder / "manifest.json"))
+    if not isinstance(manifest, dict) or manifest.keys() != MOSS_BIN:
+        raise ValueError("MOSS 运行库清单不匹配")
+    for name, digest in manifest.items():
+        data = public_file(folder / name)
+        if sha256(data).hexdigest() != digest:
+            raise ValueError(f"MOSS 运行库校验失败：{name}")
+        # Locally compiled DLLs may embed the source directory in assertion messages.
+        if not name.startswith("cu"):
+            binary = data.lower().replace(b"\\", b"/")
+            for path in {ASSETS, PROJECT, Path.home()}:
+                if any(path.as_posix().encode(enc).lower() in binary for enc in ("utf-8", "utf-16le")):
+                    raise ValueError(f"MOSS 运行库含构建机路径：{name}")
+        yield f".runtime/moss-native/{name}", data
+    yield ".runtime/moss-native/manifest.json", json.dumps(manifest, sort_keys=True).encode()
+    for name in ("LICENSE-CUDA.txt", "LICENSE-llama.cpp.txt", "LICENSE-jsonhpp.txt"):
+        yield f".runtime/moss-native/{name}", public_file(folder / name)
+
+
 def build(voices):
     files = {(MODULE / name).as_posix(): public_file(PROJECT / MODULE / name) for name in APP_FILES}
     files[(MODULE / "profile.json").as_posix()] = public_file(HERE / "profile.json")
     files["启动语音室.cmd"] = public_file(PROJECT / "start.cmd").decode().replace("\r\n", "\n").replace("\n", "\r\n").encode()
     files["使用说明.txt"] = public_file(HERE / "使用说明.txt").decode("utf-8-sig").encode("utf-8-sig")
     files["NOTICE.txt"] = public_file(HERE / "NOTICE.txt")
+    files.update(moss_files())
     with ThreadPoolExecutor(max_workers=3) as pool:
         files.update(pool.map(fetch, DOWNLOADS))
     if voices:
@@ -100,7 +129,7 @@ def build(voices):
     private = ("estella", "艾斯特拉", "si_siyin", "祀", "dss-souls-data", "8726", "dss_tts",
                "/workspace/", "/users/", "/application/众声", "data:audio/")
     for name, data in files.items():
-        if name.endswith((".dll", ".wav")):
+        if name.endswith((".dll", ".exe", ".wav")) or name == ".runtime/moss-native/manifest.json":
             continue
         content = data.decode("utf-8").casefold().replace("\\", "/")
         if any(word in content for word in private):
