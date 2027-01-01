@@ -25,7 +25,7 @@ APP_FILES = (
     "server/agent_audio.py", "server/app.py", "server/catalog.py", "server/prepare.py", "server/voices.py",
     "server/resources.py", "server/tasks.py", "server/session.py", "server/online.py",
     "server/projects.py", "server/tracks.py", "server/moss_assets.py", "server/moss_cloud.py", "server/moss_balance.py",
-    "web/index.html", "web/app.js", "web/agent.js", "web/library.js", "web/shared.js", "web/tasks.js",
+    "web/index.html", "web/nexus.js", "web/app.js", "web/agent.js", "web/library.js", "web/shared.js", "web/tasks.js",
     "web/studio.js", "web/music.js", "web/online.js", "web/moss-online.js", "web/voice-sync.js", "web/stream.js", "web/projects.js",
     "web/studio.css", "web/font.css", "web/OFL.txt",
 )

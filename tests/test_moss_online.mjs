@@ -5,12 +5,59 @@ import { LiveAudio } from "../modules/voice/web/stream.js";
 globalThis.document = {querySelector: () => null};
 const { fillVoices, voiceName, voiceSlot, voiceSlotForId } = await import("../modules/voice/web/shared.js");
 const { createMossOnline, mossIssue } = await import("../modules/voice/web/moss-online.js");
-const { createOnline } = await import("../modules/voice/web/online.js");
+const { createOnline, createCredits } = await import("../modules/voice/web/online.js");
 delete globalThis.document;
 
 const model = "moss-tts-2.0-flash-preview";
 const personal = "moss:" + "a".repeat(24), official = "moss:" + "b".repeat(24);
 const breeze = "breeze:" + "a".repeat(24);
+
+test("积分入口按平台同步，区分零余额、授权中和失败，不重复查询", async t => {
+  const original = globalThis.fetch;
+  const lines = new Map(), calls = [];
+  globalThis.document = {querySelector(id) {
+    if (!lines.has(id)) {
+      const button = {setAttribute() {}}, span = {};
+      lines.set(id, {button, span, classList: {toggle() {}}, querySelector: key => key === 'button' ? button : span});
+    }
+    return lines.get(id);
+  }};
+  t.after(() => { delete globalThis.document; globalThis.fetch = original; });
+  const app = {connected:true, revision:0, state:{online:{connected:true, balance:1234}, moss:{connected:true}},
+    applyState(next) { this.state = next; }};
+  const show = createCredits(app);
+  show('#agentBalance','online');
+  show('#breezeBalance','online');
+  show('#mossBalance','moss');
+  const agent = lines.get('#agentBalance'), cloud = lines.get('#breezeBalance'), moss = lines.get('#mossBalance');
+  assert.equal(agent.span.textContent,'可用积分 1,234');
+  assert.equal(moss.button.textContent,'授权查询');
+  globalThis.fetch = async (url, options) => {
+    calls.push([url, JSON.parse(options.body)]);
+    return Response.json({online:{connected:true, balance:0}, moss:{connected:true, balanceBusy:true}});
+  };
+  const first = agent.button.onclick();
+  assert.equal(cloud.button.disabled, true);
+  await cloud.button.onclick();
+  await first;
+  assert.equal(agent.span.textContent,'可用积分 0');
+  assert.equal(cloud.span.textContent,agent.span.textContent);
+  show('#agentBalance','moss');
+  await moss.button.onclick();
+  assert.equal(agent.span.textContent, '正在查询积分…');
+  assert.equal(agent.button.disabled,true);
+  assert.deepEqual(calls, [['/api/online',{action:'balance'}],['/api/moss',{action:'balance'}]]);
+  app.state.moss = {connected:true,balance:'1,234.5'};
+  show('#agentBalance','moss');
+  assert.equal(agent.span.textContent,'可用积分 1,234.5');
+  globalThis.fetch = async () => new Response('private', {status:400});
+  await agent.button.onclick();
+  assert.equal(moss.button.textContent,'重试');
+  assert.equal(moss.span.textContent,'积分查询失败');
+  assert.equal(cloud.span.textContent,'可用积分 0');
+  show('#agentBalance',null);
+  assert.equal(agent.hidden,true);
+});
 const state = {
   models: {[model]: {status: "ready"}},
   online: {voices: {[breeze]: {name: "演示", type: "personal", language: "zh"}}},

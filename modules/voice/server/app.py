@@ -36,7 +36,7 @@ if voices.LEGACY_SAMPLE:
 FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/studio.css": ("studio.css", "text/css"), "/font.css": ("font.css", "text/css"),
          "/OFL.txt": ("OFL.txt", "text/plain")}
-for script in ("app.js", "studio.js", "music.js", "library.js", "agent.js", "stream.js", "shared.js", "tasks.js",
+for script in ("nexus.js", "app.js", "studio.js", "music.js", "library.js", "agent.js", "stream.js", "shared.js", "tasks.js",
                "online.js", "moss-online.js", "voice-sync.js", "projects.js"):
     FILES["/" + script] = (script, "text/javascript")
 

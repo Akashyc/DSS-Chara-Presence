@@ -6,3 +6,4 @@ await build({
   format: 'esm', target: 'es2022', minify: true, legalComments: 'eof'
 })
 await copyFile('renderers/index.html', 'dist/index.html')
+await copyFile('../voice/web/nexus.js', 'dist/nexus.js')

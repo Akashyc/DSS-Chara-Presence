@@ -133,6 +133,26 @@ class OnlineTest(unittest.TestCase):
         self.assertEqual(sum(url.startswith("/v1/voices?") for _, url, _ in self.platform.calls), 1)
         self.assertFalse(self.platform.sent)
 
+    def test_balance_only_updates_current_account_without_reloading_voices(self):
+        with self.assertRaises(online.InvalidInput):
+            self.account.configure("balance", {})
+        self.enable()
+        before = self.account.snapshot()["voices"]
+        self.platform.calls.clear()
+        self.platform.balance = 0
+        self.platform.remaining = 4
+        self.account.configure("balance", {})
+        state = self.account.snapshot()
+        self.assertEqual(state["balance"], 0)
+        self.assertEqual(state["remaining"], 4)
+        self.assertEqual(state["voices"], before)
+        self.assertEqual([url for _, url, _ in self.platform.calls], ["/v1/api-keys/current", "/v1/balance"])
+        self.platform.identity = "key_other"
+        with self.assertRaises(breeze_blue.CredentialError):
+            self.account.configure("balance", {})
+        self.assertFalse(self.account.snapshot()["busy"])
+        self.assertNotIn("balance", self.account.snapshot())
+
     def test_refresh_isolates_usage_without_bypassing_account_checks(self):
         self.enable()
         self.platform.lookup_errors["/v1/usage"] = ConnectionResetError("private response")

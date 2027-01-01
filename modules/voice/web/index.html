@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Agent 连接 · 艺术工坊</title>
-  <link rel="stylesheet" href="font.css">
   <link rel="stylesheet" href="studio.css">
+  <script src="nexus.js"></script>
   <script type="module" src="app.js"></script>
 </head>
 <body>
@@ -23,7 +23,6 @@
   <symbol id="muted" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 10l5 5m0-5-5 5"/></symbol>
   <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></symbol>
   <symbol id="layers" viewBox="0 0 24 24"><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/></symbol>
-  <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
   <symbol id="star" viewBox="0 0 24 24"><path d="M10 4c1.1 6.3 2.6 7.8 9 9-6.4 1.2-7.9 2.7-9 9-1.2-6.3-2.7-7.8-9-9 6.3-1.2 7.8-2.7 9-9Z"/><path d="M19 2v6m-3-3h6"/></symbol>
   <symbol id="reset" viewBox="0 0 24 24"><path d="M4 11a8 8 0 1 1 1.5 6M4 5v6h6"/></symbol>
   <symbol id="pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
@@ -33,21 +32,11 @@
   <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v10a1 1 0 0 0 1 1h1"/></symbol>
   <symbol id="jobIcon" viewBox="0 0 24 24"><path d="M9 6h12M9 12h12M9 18h12M3 6h1M3 12h1M3 18h1"/></symbol>
 </svg>
-<header>
-  <div class="bar wrap">
-    <div class="brand"><svg aria-hidden="true"><use href="#wave"/></svg>DSS</div>
-    <span class="product">艺术工坊 · 声音制作</span>
-    <nav aria-label="语音模块">
-      <a href="#agent" aria-current="page"><svg aria-hidden="true"><use href="#link"/></svg>Agent 连接</a>
-      <a href="#studio"><svg aria-hidden="true"><use href="#wave"/></svg>语音室</a>
-      <a href="#music" hidden><svg aria-hidden="true"><use href="#musicNote"/></svg>音乐室</a>
-      <a href="#library"><svg aria-hidden="true"><use href="#layers"/></svg>模型库</a>
-    </nav>
+<div id="voiceTools">
     <span id="online" role="status">正在连接</span>
-    <button id="helpBtn" aria-label="使用说明"><svg aria-hidden="true"><use href="#help"/></svg>使用说明</button>
-  </div>
-</header>
-<main class="wrap">
+    <button id="helpBtn" aria-label="使用说明" title="使用说明"><svg aria-hidden="true"><use href="#help"/></svg></button>
+</div>
+<div id="voiceSources" hidden>
   <p id="offline" role="alert" hidden>请双击项目根目录的启动脚本，在自动打开的页面使用语音室。</p>
   <div id="taskZone">
     <div id="agentTransport">
@@ -67,7 +56,7 @@
       <button id="volumeOpen" aria-controls="volumePanel" aria-expanded="false" title="播放音量" disabled>
         <svg aria-hidden="true"><use href="#speaker"/></svg><span>100%</span>
       </button>
-      <section id="volumePanel" aria-labelledby="volumeTitle" hidden>
+      <section id="volumePanel" data-dss-select-port aria-labelledby="volumeTitle" hidden>
         <div class="row">
           <h2 id="volumeTitle">播放音量</h2>
           <button id="volumeClose" aria-label="收起音量设置"><svg aria-hidden="true"><use href="#close"/></svg></button>
@@ -133,7 +122,7 @@
   </template>
   <p class="progress" id="agentError" role="alert"></p>
   <section id="agentView" data-view="agent" aria-labelledby="agentTitle">
-    <h1 class="title" id="agentTitle">Agent 连接</h1>
+    <h1 class="title" id="agentTitle" hidden>Agent 连接</h1>
     <div class="agent-grid">
       <section class="card settings replies" aria-labelledby="repliesTitle">
         <div class="row">
@@ -141,19 +130,29 @@
           <label for="agentHost">配置宿主</label>
           <select id="agentHost" disabled></select>
         </div>
-        <div class="profile-fields">
-          <label>语音模型<select id="profileModel" disabled></select></label>
-          <label><span id="agentVoiceLabel">音色</span><select id="agentVoice" disabled></select></label>
+        <div class="voice-profile">
+          <div class="dss-setting-row"><label for="profileModel">语音模型</label><select id="profileModel" disabled></select></div>
+          <div class="dss-setting-row">
+            <label id="agentVoiceLabel" for="agentVoice">音色</label>
+            <div class="agent-voice-field">
+              <select id="agentVoice" disabled></select>
+              <button class="ghost" id="agentChoose" type="button" aria-haspopup="dialog" hidden>更多在线音色与语言</button>
+            </div>
+          </div>
         </div>
         <p id="profileIssue" role="alert" hidden></p>
-        <p id="agentOnline" hidden><span></span> <button type="button" aria-haspopup="dialog">更多在线音色与语言</button>
-          <button type="button" id="agentBalance" hidden>查询积分余额</button></p>
+        <div id="agentOnline" hidden>
+          <div class="credit-line" id="agentBalance" hidden><span aria-live="polite"></span><button type="button" class="ghost">查询积分</button></div>
+          <p id="agentBilling"></p>
+        </div>
         <fieldset id="replyModes">
           <legend>回复方式</legend>
-          <label><input type="radio" name="replyMode" value="speak" checked>在本页播放<small>边生成边播，可暂停</small></label>
-          <label><input type="radio" name="replyMode" value="message">仅返回文件<small>交给 Agent，不自动播放</small></label>
+          <div class="dss-choice-options">
+          <label><input type="radio" name="replyMode" value="speak" checked><span class="dss-choice-face">在本页播放</span><small>边生成边播，可暂停</small></label>
+          <label><input type="radio" name="replyMode" value="message"><span class="dss-choice-face">仅返回文件</span><small>交给 Agent，不自动播放</small></label>
+          </div>
         </fieldset>
-        <label class="consent" id="returnOption"><input id="returnAudio" type="checkbox">同时将 WAV 文件返回给 Agent</label>
+        <label class="consent" id="returnOption">同时将 WAV 文件返回给 Agent<input id="returnAudio" type="checkbox"></label>
         <p id="fileHint">所有语音都保存到 data/outputs/。<span id="deliveryHint">仅播放时，Agent 只收到回执。</span></p>
         <div id="autoReply" hidden>
           <label for="autoMode">自动语音</label>
@@ -163,8 +162,8 @@
             <option value="probability">按概率</option>
             <option value="content" selected>按内容</option>
           </select>
-          <label hidden>每 <input id="autoEvery" type="number" min="1" max="100" required value="2" aria-label="每几次回复说一次"> 次说一次</label>
-          <label hidden><input id="autoChance" type="number" min="0" max="100" required value="50" aria-label="语音回复概率（百分比）"> %</label>
+          <label class="frequency" hidden>每 <input id="autoEvery" type="number" min="1" max="100" required value="2" aria-label="每几次回复说一次"> 次说一次</label>
+          <label class="frequency" hidden><input id="autoChance" type="number" min="0" max="100" required value="50" aria-label="语音回复概率（百分比）"> %</label>
           <select id="autoLevel" aria-label="主动程度" aria-describedby="autoHint">
             <option value="1">克制</option>
             <option value="2" selected>自然</option>
@@ -192,14 +191,15 @@
         <div class="row">宿主模型<a href="#library" id="agentModel">选择模型</a></div>
       </section>
       <section class="card config" aria-labelledby="configTitle">
-        <div class="row">
+        <div class="dss-toolbar">
           <h2 id="configTitle">MCP 连接配置</h2>
+          <span class="dss-toolbar-spacer"></span>
           <select id="clientFormat" aria-label="接入方式" disabled>
             <option value="json">通用 JSON</option>
             <option value="codex">Codex CLI</option>
             <option value="rule">自动语音规则</option>
           </select>
-          <button id="copyAgent" disabled><svg aria-hidden="true"><use href="#copy"/></svg><span>复制配置</span></button>
+          <button class="ghost" id="copyAgent" disabled><svg aria-hidden="true"><use href="#copy"/></svg><span>复制配置</span></button>
         </div>
         <pre id="agentConfig">等待本机服务…</pre>
         <p id="connectHelp"></p>
@@ -210,10 +210,10 @@
           <span id="live">正在读取</span>
         </div>
         <div class="meters">
-          <div id="cpu"><b>CPU</b><strong></strong><meter min="0" max="100" aria-label="CPU 使用率" hidden></meter><span></span></div>
-          <div id="ram"><b>内存</b><strong></strong><meter min="0" max="100" aria-label="内存占用率" hidden></meter><span></span></div>
-          <div id="gpu"><b>GPU</b><strong></strong><meter min="0" max="100" aria-label="GPU 使用率" hidden></meter><span></span></div>
-          <div id="vram"><b>显存</b><strong></strong><meter min="0" max="100" aria-label="显存占用率" hidden></meter><span></span></div>
+          <div id="cpu"><b>CPU</b><strong></strong><progress max="100" aria-label="CPU 使用率" hidden></progress><span></span></div>
+          <div id="ram"><b>内存</b><strong></strong><progress max="100" aria-label="内存占用率" hidden></progress><span></span></div>
+          <div id="gpu"><b>GPU</b><strong></strong><progress max="100" aria-label="GPU 使用率" hidden></progress><span></span></div>
+          <div id="vram"><b>显存</b><strong></strong><progress max="100" aria-label="显存占用率" hidden></progress><span></span></div>
         </div>
         <div class="service"><b>试听服务</b><span id="serviceCpu"></span><span id="serviceRam"></span></div>
       </section>
@@ -221,25 +221,23 @@
   </section>
   <section id="studioView" data-view="studio" aria-labelledby="studioTitle" hidden>
     <div class="row title">
-      <div class="row"><h1 id="studioTitle">语音室</h1>
+      <div class="row"><h1 id="studioTitle" hidden>语音室</h1>
         <button id="scriptOpen" class="outline" aria-haspopup="dialog" disabled>多角色台本</button>
       </div>
       <div class="identity">
         <label for="voice"><svg aria-hidden="true"><use href="#star"/></svg><span id="studioVoiceLabel">音色</span></label>
-        <div class="select-wrap">
-          <select id="voice" aria-describedby="reference" disabled><option value="">选择音色</option></select>
-          <svg aria-hidden="true"><use href="#down"/></svg>
-        </div>
+        <select id="voice" aria-describedby="reference" disabled><option value="">选择音色</option></select>
         <span id="reference"></span>
         <button id="clone" class="outline" disabled><svg aria-hidden="true"><use href="#plus"/></svg>克隆音色</button>
       </div>
     </div>
     <p id="problem" role="alert" hidden></p>
     <div id="onlinePreview" hidden>
-      <div><strong id="voiceSource"></strong><span id="voiceCost" role="status"></span></div>
+      <div><strong id="voiceSource"></strong><span id="voiceCost" role="status"></span>
+        <div class="credit-line" id="studioBalance" hidden><span aria-live="polite"></span><button type="button" class="ghost">查询积分</button></div>
+      </div>
       <div class="voice-actions">
-        <button id="chooseOnline" class="outline" aria-haspopup="dialog" hidden>更多在线音色与语言</button>
-        <button id="studioBalance" class="outline" hidden>查询积分余额</button>
+        <button id="chooseOnline" class="ghost" aria-haspopup="dialog" hidden>更多在线音色与语言</button>
         <button id="syncOnline" class="outline" hidden>同步到 Breeze</button>
       </div>
     </div>
@@ -263,11 +261,7 @@
       </div>
       <div class="row compose-actions">
         <div class="model-picker">
-          <div class="select-wrap">
-            <svg aria-hidden="true"><use href="#layers"/></svg>
-            <select id="model" aria-label="当前模型" disabled><option value="">选择模型</option></select>
-            <svg aria-hidden="true"><use href="#down"/></svg>
-          </div>
+          <select id="model" aria-label="当前模型" disabled><option value="">选择模型</option></select>
           <a href="#library" id="openLibrary">模型库</a>
         </div>
         <label id="liveOption" title="MOSS-TTS、Breeze 和 Ming 按音频块播放，Kitten 和 Drama 3 按句段播放"><input type="checkbox" id="stream" checked>边生成边播</label>
@@ -290,7 +284,7 @@
   </section>
   <section id="musicView" data-view="music" aria-labelledby="musicTitle" hidden>
     <div class="row title">
-      <div class="row"><h1 id="musicTitle">音乐室</h1>
+      <div class="row"><h1 id="musicTitle" hidden>音乐室</h1>
         <button id="stemsOpen" class="outline" aria-haspopup="dialog" disabled>分轨作品</button>
       </div>
       <a href="#library" id="musicModel"><svg aria-hidden="true"><use href="#layers"/></svg>YuE2 · 3B<span id="musicState"></span></a>
@@ -300,18 +294,15 @@
       <div class="song-lyrics">
         <div class="row">
           <label for="lyrics"><svg aria-hidden="true"><use href="#pen"/></svg>歌词</label>
-          <div class="tools"><button id="songExample">试用示例</button><button id="clearLyrics">清空</button></div>
+          <div class="tools"><button class="ghost" id="songExample">试用示例</button><button class="ghost" id="clearLyrics"><svg aria-hidden="true"><use href="#clear"/></svg>清空</button></div>
         </div>
-          <textarea id="lyrics" rows="11" maxlength="2000" spellcheck="false" placeholder="输入歌词，用 [Verse] 和 [Chorus] 区分主歌与副歌…" aria-describedby="lyricsCount"></textarea>
+        <textarea id="lyrics" rows="11" maxlength="2000" spellcheck="false" placeholder="输入歌词，用 [Verse] 和 [Chorus] 区分主歌与副歌…" aria-describedby="lyricsCount"></textarea>
         <div class="row song-meta"><span>用 [Verse] 标记主歌，[Chorus] 标记副歌</span><span id="lyricsCount"></span></div>
       </div>
       <div class="song-style">
         <div class="row singer-row">
           <label for="singer"><svg aria-hidden="true"><use href="#star"/></svg>演唱音色</label>
-          <div class="select-wrap">
-            <select id="singer" aria-describedby="singerHint"><option value="">YuE2 原唱</option></select>
-            <svg aria-hidden="true"><use href="#down"/></svg>
-          </div>
+          <select id="singer" aria-describedby="singerHint"><option value="">YuE2 原唱</option></select>
         </div>
         <p id="singerHint" aria-live="polite"><a href="#studio" id="singerModel" hidden></a><span></span></p>
         <label for="songStyle"><svg aria-hidden="true"><use href="#wave"/></svg>曲风与编配</label>
@@ -320,7 +311,7 @@
           <summary>旋律与和弦<span id="scoreMode">自动编曲</span></summary>
           <label for="score">ABC 乐谱</label>
           <textarea id="score" rows="5" spellcheck="false" maxlength="24000" placeholder="留空自动创作。生成后可载入乐谱，修改旋律与和弦。"></textarea>
-          <div class="tools"><button id="useScore" disabled>载入上次乐谱</button><button id="clearScore" disabled>恢复自动</button></div>
+          <div class="tools"><button class="ghost" id="useScore" disabled>载入上次乐谱</button><button class="ghost" id="clearScore" disabled>恢复自动</button></div>
         </details>
         <div class="row song-actions">
           <span>48 kHz · 立体声</span>
@@ -339,7 +330,7 @@
   </section>
   <section id="libraryView" data-view="library" aria-labelledby="libraryTitle" hidden>
     <div class="row title library-heading">
-      <h1 id="libraryTitle">模型库<span id="installed"></span></h1>
+      <h1 id="libraryTitle"><span id="installed"></span></h1>
       <div class="row library-tools">
         <button id="proxy" class="outline" disabled><svg aria-hidden="true"><use href="#settings"/></svg>下载代理</button>
         <button id="scan" class="outline" disabled><svg aria-hidden="true"><use href="#reset"/></svg>重新扫描</button>
@@ -351,22 +342,31 @@
       <div class="row">
         <div>
           <h2 id="breezeTitle">Breeze 在线 <span id="cloudStatus" role="status">未启用</span></h2>
+          <div class="credit-line" id="breezeBalance" hidden><span aria-live="polite"></span><button type="button" class="ghost">查询积分</button></div>
           <p id="cloudSummary" class="hint">使用 Breeze 账户积分，无需下载模型或导入录音。</p>
         </div>
         <button id="cloudSettings" class="outline" aria-haspopup="dialog" disabled>连接设置</button>
       </div>
-      <div id="cloudModels" class="cloud-models" hidden></div>
+      <div id="cloudModels" class="cloud-models" hidden>
+        <label for="breezeModel">语音模型</label>
+        <select id="breezeModel" aria-label="Breeze 在线模型"></select>
+        <a href="#studio" hidden>选择音色 →</a>
+      </div>
     </section>
     <section id="mossPanel" class="card cloud-panel" aria-labelledby="mossTitle" hidden>
       <div class="row">
         <div>
           <h2 id="mossTitle">MOSS 在线 <span id="mossStatus" role="status">未启用</span></h2>
+          <div class="credit-line" id="mossBalance" hidden><span aria-live="polite"></span><button type="button" class="ghost">查询积分</button></div>
           <p id="mossSummary" class="hint"></p>
-          <button id="mossBalance" type="button" hidden>查询积分余额</button>
         </div>
         <button id="mossSettings" class="outline" aria-haspopup="dialog" disabled>连接设置</button>
       </div>
-      <div id="mossModels" class="cloud-models" hidden></div>
+      <div id="mossModels" class="cloud-models" hidden>
+        <label for="mossModel">语音模型</label>
+        <select id="mossModel" aria-label="MOSS 在线模型"></select>
+        <a href="#studio" hidden>选择音色 →</a>
+      </div>
     </section>
     <div id="voiceModels"></div>
     <div id="musicModels" hidden></div>
@@ -388,7 +388,7 @@
       <a href="https://github.com/nkxx188/Drama3-Studio" target="_blank" rel="noreferrer">Drama 3 Studio</a>
     </p>
   </section>
-</main>
+</div>
 <template id="modelRow">
   <article class="model-row">
     <div class="row-title">
@@ -435,7 +435,7 @@
     <audio preload="metadata"></audio>
   </section>
 </template>
-<dialog id="projectDialog" class="settings" aria-labelledby="projectHeading">
+<dialog id="projectDialog" class="settings" data-dss-select-port aria-labelledby="projectHeading">
   <div class="row"><h2 id="projectHeading">多角色台本</h2>
     <button class="close" aria-label="关闭作品"><svg aria-hidden="true"><use href="#close"/></svg></button>
   </div>
@@ -482,7 +482,7 @@
   <p id="projectRights" role="status"></p>
   <div class="project-play">
     <span id="nowPlaying"></span>
-    <audio controls controlslist="nodownload" id="projectPlayer" aria-label="作品试听" hidden></audio>
+    <audio data-transport id="projectPlayer" aria-label="作品试听" hidden></audio>
   </div>
   <div class="row">
     <p id="projectStatus" role="status"></p>
@@ -526,9 +526,10 @@
     <p>选一段清晰的单人独白，尽量避开音乐和混响。先保存在本机，之后可单独确认同步到 Breeze。逐字稿始终留在本机。</p>
     <label for="voiceName">音色名称</label>
     <input id="voiceName" type="text" maxlength="32" autocomplete="off" placeholder="也会用作文件夹名" required autofocus>
-    <label for="recording">参考录音 <span>5 至 30 秒 · WAV、MP3、FLAC · 最多 16 MB</span></label>
-    <input id="recording" type="file" accept=".wav,.mp3,.flac" required>
-    <audio id="preview" controls hidden preload="metadata" aria-label="试听参考录音"></audio>
+    <label for="chooseRecording">参考录音 <span id="recordingHint">5 至 30 秒 · WAV、MP3、FLAC · 最多 16 MB</span></label>
+    <button type="button" id="chooseRecording" aria-describedby="recordingHint cloneStatus">选择录音</button>
+    <input hidden id="recording" type="file" accept=".wav,.mp3,.flac" required>
+    <audio id="preview" data-transport hidden preload="metadata" aria-label="试听参考录音"></audio>
     <p id="qualityHint" role="status"></p>
     <label for="transcript">录音逐字稿</label>
     <textarea id="transcript" required rows="3" maxlength="500" placeholder="按原话填写，保留语气词和停顿。新台词在语音室里输入。"></textarea>
@@ -543,11 +544,11 @@
 <dialog id="proxyDialog" class="settings" aria-labelledby="proxyTitle">
   <form id="proxyForm">
     <div class="row"><h2 id="proxyTitle">下载代理</h2><button type="button" class="close" aria-label="关闭下载代理"><svg aria-hidden="true"><use href="#close"/></svg></button></div>
-    <p>用于下载模型、运行库和依赖。留空跟随系统和环境变量，录音与台词始终留在本机。</p>
+    <p>仅用于下载模型、运行库和依赖。录音与台词留在本机。</p>
     <label for="address">HTTP 代理地址</label>
     <input id="address" type="text" maxlength="270" placeholder="例如 http://127.0.0.1:7897" autocomplete="off" spellcheck="false" aria-describedby="proxyHint" autofocus>
     <p id="proxyHint"></p>
-    <p>测试会读取约 1 MB 的公开模型文件。保存后对新任务生效，下载中的任务可暂停后继续。</p>
+    <p class="dss-setting-hint">留空跟随系统和环境变量。测试读取约 1 MB 的公开文件。新设置对后续下载生效，已有任务可暂停后继续。</p>
     <p id="proxyStatus" role="status"></p>
     <div class="confirm-actions">
       <button type="button" class="outline" id="probe">测试连接</button>
@@ -639,7 +640,7 @@
     <button class="primary" id="enableMoss" disabled>启用在线</button>
   </div>
 </dialog>
-<dialog class="settings" id="syncDialog" aria-labelledby="syncTitle">
+<dialog class="settings" id="syncDialog" data-dss-select-port aria-labelledby="syncTitle">
   <div class="row">
     <h2 id="syncTitle">同步到 Breeze</h2>
     <button type="button" class="close" aria-label="关闭同步"><svg aria-hidden="true"><use href="#close"/></svg></button>
@@ -647,7 +648,7 @@
   <p id="syncRole"></p>
   <div class="sample-block">
     <div class="row"><strong>本机参考录音</strong><span id="syncDuration"></span></div>
-    <audio controls controlslist="nodownload" preload="metadata" id="syncReference" aria-label="试听待同步的本机录音"></audio>
+    <audio data-transport preload="metadata" id="syncReference" aria-label="试听待同步的本机录音"></audio>
   </div>
   <div id="syncSetup">
     <label for="syncLanguage">录音语言<span>保存后可单独设置朗读语言</span></label>
@@ -659,7 +660,7 @@
   <div id="syncResult" hidden>
     <div class="sample-block">
       <div class="row"><strong>在线克隆预览</strong><span id="syncUsage"></span></div>
-      <audio id="syncAudio" aria-label="试听在线克隆预览" controls preload="metadata"></audio>
+      <audio id="syncAudio" aria-label="试听在线克隆预览" data-transport preload="metadata"></audio>
     </div>
     <p class="cloud-note">保存后，Breeze 会保留音色名称、参考音频和平台转写，使用 1 个个人音色名额。保存不重复收取预览费。本机录音保持不变。</p>
   </div>
@@ -670,7 +671,7 @@
     <button type="button" class="primary" id="syncSave" hidden>保存到 Breeze</button>
   </div>
 </dialog>
-<dialog class="settings" id="pickerDialog" aria-labelledby="pickerTitle">
+<dialog class="settings" id="pickerDialog" data-dss-select-port aria-labelledby="pickerTitle">
   <div class="row">
     <h2 id="pickerTitle">选择在线音色</h2>
     <button class="close" aria-label="关闭"><svg aria-hidden="true"><use href="#close"/></svg></button>

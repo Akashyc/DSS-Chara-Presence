@@ -5,29 +5,24 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>灵魂具现 · 试镜</title>
   <link rel="stylesheet" href="./audition.css">
+  <script src="./nexus.js"></script>
   <script type="module" src="./audition.js"></script>
 </head>
 <body>
-  <header>
-    <svg viewBox="0 0 40 40" aria-hidden="true">
-      <circle cx="20" cy="20" r="8" fill="currentColor"/>
-      <ellipse cx="20" cy="20" rx="19" ry="7" transform="rotate(-30 20 20)" fill="none" stroke="currentColor" stroke-width="1.5"/>
-      <circle cx="32" cy="8" r="2.6" fill="currentColor"/>
-    </svg>
-    <h1>灵魂具现</h1><span>角色试镜</span>
+  <div id="sources">
     <button id="choose">选择模型</button>
     <button id="listen" hidden>选择 WAV</button>
     <input id="audio" type="file" accept=".wav" hidden>
     <button id="remove" hidden>移除声音</button>
-  </header>
+  </div>
   <output id="status" role="status" hidden></output>
-  <main>
+  <div id="stage">
     <section id="start">
       <h2>选择一个角色，或同时试镜两个版本</h2>
       <p>选择 VRM 角色，可再选一份 VRMA 动作。Live2D 清单与压缩包仅检查资源。</p>
       <p>文件只在本机读取，试镜不使用麦克风。</p>
     </section>
-  </main>
+  </div>
   <footer hidden>
     <div class="controls">
       <button id="play" aria-label="播放">播放</button>
@@ -39,7 +34,7 @@
   </footer>
   <template id="actor">
     <section class="track">
-      <div class="title"><span class="format"></span><h2></h2><button class="export">保存表情</button></div>
+      <div class="title"><span class="format"></span><h2></h2><button class="export" hidden>保存表情</button></div>
       <div class="scene"><canvas></canvas></div>
       <div class="details">
         <label>动作幅度 <input type="range" min="50" max="120" step="5" value="100"><span></span></label>
@@ -58,5 +53,12 @@
       </div>
     </section>
   </template>
+  <script>
+    DSSNexus.mount({
+      title: '灵魂具现', themeKey: 'dss-audition-theme', toolbar: [document.getElementById('status')],
+      rail: [document.getElementById('sources')],
+      tabs: [{id:'stage', title:'角色试镜', nodes:[document.getElementById('stage'),document.querySelector('footer')]}]
+    })
+  </script>
 </body>
 </html>

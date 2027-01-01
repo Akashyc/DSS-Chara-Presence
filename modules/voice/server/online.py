@@ -202,14 +202,32 @@ class Account:
                 if not isinstance(model, str) or lang not in self.info["models"].get(model, []):
                     raise InvalidInput("请选择当前在线模型支持的语言。")
                 return self._choose(voice, lang)
-            if action not in ("test", "enable", "refresh"):
+            if action not in ("test", "enable", "refresh", "balance"):
                 raise InvalidInput("未知的在线设置。")
+            if action == "balance":
+                self._ready()
             if action == "refresh" and not self.settings["enabled"]:
                 raise InvalidInput("请先启用 Breeze 在线。")
             if action == "enable" and not self.info:
                 raise InvalidInput("请先测试 Breeze 在线连接。")
             self.busy = True
+        if action == "balance":
+            return self._refresh_balance()
         self._refresh(action)
+
+    def _refresh_balance(self):
+        """仅更新已连接账户的积分和密钥额度，不重新载入模型、音色或切换账户。"""
+        try:
+            with self._client() as api:
+                current = api.balance()
+                with self.lock:
+                    self._ready()
+                    if current["id"] != self.info["id"]:
+                        raise breeze_blue.CredentialError("Windows 凭据已更换，请重新测试连接并选择音色。")
+                    self.info.update(current)
+        finally:
+            with self.lock:
+                self.busy = False
 
     def _choose(self, voice, language):
         key = choice_id(self.info["id"], voice, language)

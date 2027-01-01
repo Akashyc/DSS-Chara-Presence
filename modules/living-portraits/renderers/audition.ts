@@ -1,17 +1,27 @@
-import { invoke } from '@tauri-apps/api/core'
 import { VRMUtils } from '@pixiv/three-vrm'
+import { invoke } from '@tauri-apps/api/core'
+
 import { auditionMouth, closed, poseAt, vowels, type Audition, type Mouth } from './performance.ts'
 import { Voice } from './voice.ts'
 import { Actor, loadModel, loadMotion } from './vrm/actor.ts'
+
 import './audition.css'
+
+declare const DSSNexus: { confirmAction(message: string): Promise<boolean> }
 
 type Summary = {
   kind: 'vrm' | 'vrma' | 'live2d'
-  format: string, key: string, name: string
-  authors: string[], usage: string[], expressions: string[], actions: string[], notes: string[]
+  format: string
+  key: string
+  name: string
+  authors: string[]
+  usage: string[]
+  expressions: string[]
+  actions: string[]
+  notes: string[]
 }
-type Program = { models: Summary[], audition: Audition }
-type Track = { actor: Actor, slider: HTMLInputElement }
+type Program = { models: Summary[]; audition: Audition }
+type Track = { actor: Actor; slider: HTMLInputElement }
 
 const choose = document.querySelector<HTMLButtonElement>('#choose')!
 const play = document.querySelector<HTMLButtonElement>('#play')!
@@ -23,7 +33,7 @@ let voice: Voice | undefined
 let motionInfo: Summary | undefined
 const time = document.querySelector<HTMLInputElement>('#time')!
 const output = document.querySelector<HTMLOutputElement>('#status')!
-const main = document.querySelector('main')!
+const main = document.querySelector<HTMLElement>('#stage')!
 const footer = document.querySelector('footer')!
 const markers = document.querySelector<HTMLDivElement>('#markers')!
 const readout = document.querySelector<HTMLSpanElement>('#readout')!
@@ -48,19 +58,22 @@ function draw(ms = Number(time.value), measured?: Mouth, continuous = false) {
   time.value = String(ms)
   const clip = tracks[0].actor.duration > 0
   const phase = voice ? (measured ? '播放' : '停口') : clip ? '动作' : poseAt(ms, plan).phase
-  const mouth = voice ? measured ?? closed : clip ? undefined : auditionMouth(ms, plan)
+  const mouth = voice ? (measured ?? closed) : clip ? undefined : auditionMouth(ms, plan)
   if (voice) readout.dataset.mouth = String(mouth?.strength ?? 0)
-  for (const [index, {actor, slider}] of tracks.entries()) {
+  for (const [index, { actor, slider }] of tracks.entries()) {
     const issue = actor.draw(ms, plan, mouth, Number(slider.value) / 100, continuous)
-    if (!issue || markers.querySelector('[data-review="' + index + '"]')) continue
+    if (!issue || markers.querySelector(`[data-review="${index}"]`)) continue
     const button = document.createElement('button')
     button.dataset.review = String(index)
-    button.textContent = '角色 ' + (index + 1) + ' · 物理复看 ' + (ms / 1000).toFixed(2) + ' s'
-    button.title = issue + '，点击定位到发生前半秒，再按播放复看'
-    button.onclick = () => { pause(); scrub(Math.max(0, ms - 500)) }
+    button.textContent = `角色 ${index + 1} · 物理复看 ${(ms / 1000).toFixed(2)} s`
+    button.title = `${issue}，点击定位到发生前半秒，再按播放复看`
+    button.onclick = () => {
+      pause()
+      scrub(Math.max(0, ms - 500))
+    }
     markers.append(button)
   }
-  readout.textContent = phase + '   ' + (ms / 1000).toFixed(2) + ' / ' + (duration / 1000).toFixed(2) + ' s'
+  readout.textContent = `${phase}   ${(ms / 1000).toFixed(2)} / ${(duration / 1000).toFixed(2)} s`
   for (const marker of markers.querySelectorAll('button')) marker.ariaCurrent = String(marker.textContent === phase)
 }
 
@@ -83,18 +96,28 @@ play.onclick = () => {
   if (frame) return pause()
   if (Number(time.value) >= duration) time.value = '0'
   start = performance.now() - Number(time.value)
-  voice?.start(Number(time.value), () => { time.value = String(duration); pause() })
+  voice?.start(Number(time.value), () => {
+    time.value = String(duration)
+    pause()
+  })
   play.textContent = play.ariaLabel = '暂停'
   frame = requestAnimationFrame(tick)
 }
-stop.onclick = () => { pause(); scrub(0) }
+stop.onclick = () => {
+  pause()
+  scrub(0)
+}
 time.oninput = () => scrub(Number(time.value))
-window.addEventListener('resize', () => { if (!frame) draw() })
-document.addEventListener('visibilitychange', () => { if (document.hidden && frame) pause() })
+new ResizeObserver(() => {
+  if (!frame) draw()
+}).observe(main)
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && frame) pause()
+})
 window.addEventListener('pagehide', () => {
   pause()
   voice?.dispose()
-  for (const {actor} of tracks) actor.dispose()
+  for (const { actor } of tracks) actor.dispose()
 })
 
 function setupMarkers(clip: Summary | undefined) {
@@ -104,17 +127,25 @@ function setupMarkers(clip: Summary | undefined) {
     return
   }
   if (clip) {
-    markers.textContent = '动作 · ' + clip.name
+    markers.textContent = `动作 · ${clip.name}`
     return
   }
   const cues: [string, number][] = [
-    ['注视', 480], ['眨眼', 710], ['转头', 840], ['口型', plan.speakMs + 130], ['打断', plan.interruptMs],
-    ['招呼', plan.waveMs + 900], ['复位', plan.durationMs],
+    ['注视', 480],
+    ['眨眼', 710],
+    ['转头', 840],
+    ['口型', plan.speakMs + 130],
+    ['打断', plan.interruptMs],
+    ['招呼', plan.waveMs + 900],
+    ['复位', plan.durationMs]
   ]
   for (const [label, ms] of cues) {
     const button = document.createElement('button')
     button.textContent = label
-    button.onclick = () => { pause(); scrub(ms) }
+    button.onclick = () => {
+      pause()
+      scrub(ms)
+    }
     markers.append(button)
   }
   markers.append('无声试镜')
@@ -122,6 +153,7 @@ function setupMarkers(clip: Summary | undefined) {
 
 function enableExport(section: HTMLElement, model: Summary, actor: Actor) {
   const button = section.querySelector<HTMLButtonElement>('.export')!
+  button.hidden = false
   button.onclick = async () => {
     button.disabled = true
     output.hidden = true
@@ -129,7 +161,12 @@ function enableExport(section: HTMLElement, model: Summary, actor: Actor) {
       const snapshot = actor.snapshot()
       pause()
       const bytes = new Uint8Array(await (await snapshot).arrayBuffer())
-      if (!window.confirm([model.name, ...model.usage, '', '请核实角色及动作的使用许可。仅在本机另存当前角色的透明 PNG，未包含声音或其他角色。确认保存？'].join('\n'))) return
+      if (
+        !(await DSSNexus.confirmAction(
+          [model.name, ...model.usage, '', '请核实角色及动作的使用许可。仅在本机另存当前角色的透明 PNG，未包含声音或其他角色。确认保存？'].join('\n')
+        ))
+      )
+        return
       const saved = await invoke<boolean>('export_portrait', bytes)
       if (saved) {
         output.textContent = '表情已保存到本机。外发时请在原会话单独选择。'
@@ -149,11 +186,12 @@ function details(section: HTMLElement, model: Summary, warnings: string[]) {
   section.querySelector('.format')!.textContent = model.format
   const info = section.querySelector('.info')!
   const lines = [
-    model.authors.length && '作者 · ' + model.authors.join('、'),
+    model.authors.length && `作者 · ${model.authors.join('、')}`,
     ...model.usage,
-    model.actions.length && '动作 · ' + model.actions.join('、'),
-    model.expressions.length && '表情 · ' + model.expressions.join('、'),
-    ...model.notes, ...warnings
+    model.actions.length && `动作 · ${model.actions.join('、')}`,
+    model.expressions.length && `表情 · ${model.expressions.join('、')}`,
+    ...model.notes,
+    ...warnings
   ]
   for (const line of lines) {
     if (!line) continue
@@ -168,9 +206,9 @@ function setting(slider: HTMLInputElement, id: string, change?: () => void) {
   const saved = localStorage.getItem(id)
   if (saved) slider.value = saved
   const label = slider.nextElementSibling!
-  label.textContent = slider.value + '%'
+  label.textContent = `${slider.value}%`
   slider.oninput = () => {
-    label.textContent = slider.value + '%'
+    label.textContent = `${slider.value}%`
     change?.()
     draw()
   }
@@ -178,11 +216,13 @@ function setting(slider: HTMLInputElement, id: string, change?: () => void) {
   change?.()
 }
 
-function habits(section: HTMLElement, key: string, {actor, slider}: Track) {
-  const prefix = 'audition.v1.' + key
+function habits(section: HTMLElement, key: string, { actor, slider }: Track) {
+  const prefix = `audition.v1.${key}`
   setting(slider, prefix)
   const tempo = section.querySelector<HTMLInputElement>('.tempo')!
-  setting(tempo, prefix + '.tempo', () => { actor.tempo = Number(tempo.value) / 100 })
+  setting(tempo, `${prefix}.tempo`, () => {
+    actor.tempo = Number(tempo.value) / 100
+  })
   const smile = section.querySelector<HTMLSelectElement>('.smile')!
   const mouth = section.querySelector<HTMLSelectElement>('.vowel')!
   const available = actor.expressions.filter((s) => !/^(blink|look)/i.test(s))
@@ -193,7 +233,7 @@ function habits(section: HTMLElement, key: string, {actor, slider}: Track) {
     mouth.add(new Option(name, name))
   }
   const restore = (select: HTMLSelectElement, field: 'smile' | 'mouth') => {
-    const value = localStorage.getItem(prefix + '.' + field) ?? actor[field]
+    const value = localStorage.getItem(`${prefix}.${field}`) ?? actor[field]
     if (Array.from(select.options).some((o) => o.value === value)) select.value = value
     actor[field] = select.value
     select.onchange = () => {
@@ -203,9 +243,9 @@ function habits(section: HTMLElement, key: string, {actor, slider}: Track) {
         actor[other] = ''
         const conflict = other === 'mouth' ? mouth : smile
         conflict.value = ''
-        localStorage.setItem(prefix + '.' + other, '')
+        localStorage.setItem(`${prefix}.${other}`, '')
       }
-      localStorage.setItem(prefix + '.' + field, select.value)
+      localStorage.setItem(`${prefix}.${field}`, select.value)
       draw()
     }
   }
@@ -229,7 +269,10 @@ function resetTime() {
   draw(0)
 }
 
-listen.onclick = () => { pause(); audio.click() }
+listen.onclick = () => {
+  pause()
+  audio.click()
+}
 audio.onchange = async () => {
   const file = audio.files?.[0]
   if (!file) return
@@ -265,15 +308,15 @@ async function open(startup: boolean) {
   try {
     const program = await invoke<Program | null>('choose', { startup })
     if (!program) return
-    const binary = (model: Summary) => invoke<ArrayBuffer>('asset', {slot: program.models.indexOf(model), key: model.key})
-    const clip = program.models.find(m => m.kind === 'vrma')
+    const binary = (model: Summary) => invoke<ArrayBuffer>('asset', { slot: program.models.indexOf(model), key: model.key })
+    const clip = program.models.find((m) => m.kind === 'vrma')
     const motion = clip ? await loadMotion(await binary(clip)) : undefined
     const next = document.createDocumentFragment()
-    for (const model of program.models.filter(m => m.kind !== 'vrma')) {
+    for (const model of program.models.filter((m) => m.kind !== 'vrma')) {
       const section = template.content.firstElementChild!.cloneNode(true) as HTMLElement
       next.append(section)
       for (const panel of section.querySelectorAll('details')) {
-        panel.name = 'actor-' + program.models.indexOf(model)
+        panel.name = `actor-${program.models.indexOf(model)}`
       }
       const slider = section.querySelector('input')!
       section.querySelector('label')!.hidden = !!motion || model.kind === 'live2d'
@@ -285,28 +328,35 @@ async function open(startup: boolean) {
         continue
       }
       const canvas = section.querySelector('canvas')!
-      canvas.ariaLabel = model.name + ' · 本地试镜'
+      canvas.ariaLabel = `${model.name} · 本地试镜`
       const vrm = await loadModel(await binary(model))
       let actor: Actor
-      try { actor = new Actor(canvas, vrm, motion) }
-      catch (error) { VRMUtils.deepDispose(vrm.scene); throw error }
-      const track = {actor, slider}
+      try {
+        actor = new Actor(canvas, vrm, motion)
+      } catch (error) {
+        VRMUtils.deepDispose(vrm.scene)
+        throw error
+      }
+      const track = { actor, slider }
       staged.push(track)
       habits(section, model.key, track)
       details(section, model, actor.notes)
       enableExport(section, model, actor)
     }
-    for (const {actor} of tracks) actor.dispose()
+    for (const { actor } of tracks) actor.dispose()
     tracks = staged
     main.replaceChildren(next)
     plan = program.audition
     footer.hidden = !tracks.length
-    if (!tracks.length) { voice?.dispose(); voice = undefined }
+    if (!tracks.length) {
+      voice?.dispose()
+      voice = undefined
+    }
     motionInfo = clip
     resetTime()
   } catch (error) {
-    if (tracks !== staged) for (const {actor} of staged) actor.dispose()
-    output.textContent = '未能试镜 · ' + (error instanceof Error ? error.message : String(error))
+    if (tracks !== staged) for (const { actor } of staged) actor.dispose()
+    output.textContent = `未能试镜 · ${error instanceof Error ? error.message : String(error)}`
     output.hidden = false
   } finally {
     choose.disabled = listen.disabled = play.disabled = false
